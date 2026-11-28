@@ -407,6 +407,9 @@ class Unified:
         _unp = getattr(self, "_anchor_unprotected", None)  # домены вне защиты по опоре (заполняет _anchor_exceeds; None — гейт по опоре не вызывался)
         if _unp:  # есть незащищённые
             worst_info["gate_unprotected"] = [{"name": nm, "windows": w_, "why": why} for nm, w_, why in _unp]  # сообщить в отчёт: молчаливый пропуск скрывал дыру
+        _wd = getattr(self, "_worst_decision", None)  # решение гейта по наихудшему домену (заполняет _worst_exceeds; None — гейт не вызывался)
+        if _wd:  # решение есть
+            worst_info["gate"] = dict(_wd)  # причина отката: anchor (накопленный дрейф от опоры) / worst_growth (прирост) / ok; прежде сохранялся только прирост по среднему, и откат по опоре выглядел как откат при приросте 0.08
         if pre_layout_diag is not None:  # раскладка «до» есть
             _n_, v_diag = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
@@ -1409,10 +1412,12 @@ class Unified:
         grow, _nm = self._worst_domain_growth(pre_layout, (v_post, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
         if grow is None:  # наихудшего домена нет (раскладка изменилась)
             return False  # не блокирует
+        drift, nm_a = None, None  # дрейф от опоры и его домен (не определены, если гейт по опоре выключен)
         if self.ANCHOR_GATE:  # гейт по опоре включён: накопленный дрейф от CE при приёме
             hit, drift, nm_a = self._anchor_exceeds(v_post)  # превышение опоры
             self._anchor_worst = (drift, nm_a)  # диагностика: наихудший дрейф от опоры и домен
             if hit:  # какой-то домен ушёл от опоры больше допуска
+                self._worst_decision = {"gate": "anchor", "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a, "growth": float(grow), "growth_name": str(_nm)}  # записать ПРИЧИНУ отката: по опоре (какой домен и на сколько), а не только прирост по среднему
                 return True  # откат (накопление недопустимо)
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
             return grow > self.WORST_TOL_ROLLBACK  # превышен допуск
@@ -1421,7 +1426,9 @@ class Unified:
         a, b = int(b_pre[n_pre.index(_nm)]), int(b_pre[n_pre.index(_nm) + 1])  # срез окон наихудшего домена
         radius = paired_margin_eb(v_pre[a:b] - v_post[a:b], n_states=(min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre)), delta=0.05)  # радиус шума разности на его окнах
         self._worst_radius = float(radius)  # диагностика: радиус наихудшего домена
-        return grow - radius > self.WORST_TOL_ROLLBACK  # сертифицированное превышение: прирост за вычетом шума
+        beyond = bool(grow - radius > self.WORST_TOL_ROLLBACK)  # решение по приросту наихудшего домена
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом и дрейфом опоры)
+        return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения
