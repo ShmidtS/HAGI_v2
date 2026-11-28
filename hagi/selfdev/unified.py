@@ -372,7 +372,14 @@ class Unified:
             # выигрыше по-примерной CE на проверке относительно базового ранга
             # (нижняя граница нормального приближения > ADAPTER_MIN_GAIN).
             # HOLD — адаптер остаётся с B = 0 (тождество).
-            self._fit_domain_adapter(source)  # обучить адаптер домена и прогнать его через гейт
+            adapter_rep = self._fit_domain_adapter(source)  # обучить адаптер домена и прогнать его через гейт
+            # Итог гейта адаптера — в запись домена: попытка с наибольшей нижней границей (она решала гейт).
+            # Без записи отклонённый адаптер не оставлял следа: HOLD из-за малого выигрыша и HOLD из-за радиуса
+            # неразличимы в гроссбухе.
+            _best = max(adapter_rep["attempts"], key=lambda a: a["lower_bound"], default=None)  # лучшая попытка по нижней границе
+            entry["adapter"] = ({"status": adapter_rep["status"], "rank": int(_best["rank"]), "gain": round(float(_best["gain"]), 5),  # итог: статус, ранг, выигрыш ...
+                                 "lower": round(float(_best["lower_bound"]), 5), "radius": round(float(_best["gain"] - _best["lower_bound"]), 5)}  # ... нижняя граница и радиус
+                                if _best is not None else {"status": adapter_rep["status"], "rank": None, "gain": None, "lower": None, "radius": None})  # попыток не было
         # Гейт «кандидат против текущей модели»: измеренная CE на выборке СТАРЫХ
         # доменов — принимается только без недопустимой регрессии по ним
         # (улучшения на новом домене недостаточно: книга — ОДНА модель). Откат =
@@ -504,6 +511,7 @@ class Unified:
             "new_ce_before": new_ce_before,  # CE нового домена до обучения (перенос)
             "growth": growth,  # итог роста ёмкости
             "repair": repair,  # итог ремонта забывания
+            "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
             "regression": entry.get("regression", False),  # была ли регрессия
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
             "phases": {**_ph, "repair": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, ремонт)
