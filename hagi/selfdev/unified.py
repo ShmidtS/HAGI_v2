@@ -403,6 +403,9 @@ class Unified:
                      or self._worst_exceeds(pre_layout, source)))  # либо наихудший домен выше допуска
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False}  # диагностика наихудшего домена
+        _unp = getattr(self, "_anchor_unprotected", None)  # домены вне защиты по опоре (заполняет _anchor_exceeds; None — гейт по опоре не вызывался)
+        if _unp:  # есть незащищённые
+            worst_info["gate_unprotected"] = [{"name": nm, "windows": w_, "why": why} for nm, w_, why in _unp]  # сообщить в отчёт: молчаливый пропуск скрывал дыру
         if pre_layout_diag is not None:  # раскладка «до» есть
             _n_, v_diag = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
@@ -1321,12 +1324,15 @@ class Unified:
         всё равно даёт ~3% ложных срабатываний (замер, шум окна 1.6), при 64 и более — ноль."""
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
         worst, worst_name = float("-inf"), None  # наихудший прирост от опоры
+        unprotected: list = []  # домены, которых проверка по опоре НЕ защищает (сообщается в отчёт, а не пропускается молча)
         for i, nm in enumerate(names):  # по доменам вектора
             anchor = (self.domains.get(nm) or {}).get("gate_anchor")  # опора домена
             if anchor is None or i + 1 >= len(bounds):  # опоры нет
+                unprotected.append((nm, 0, ("rolled_back_no_anchor" if (self.domains.get(nm) or {}).get("rolled_back") else "no_anchor")))  # записать: без опоры; откатанные помечаются отдельно (они участвуют в повторе, но опоры не получают)
                 continue  # пропустить
             seg = v_post[int(bounds[i]):int(bounds[i + 1])]  # окна домена
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: радиус больше допуска — проверка слепа, пропустить (честнее, чем ложные откат)
+                unprotected.append((nm, len(seg), "few_windows"))  # записать: окон меньше порога, радиус больше любого урона
                 continue  # пропустить
             drift = float(seg.mean() - anchor); se = float(seg.std() / len(seg) ** 0.5)  # прирост от опоры и ошибка среднего
             if self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + b·L/n, L = ln(Bonf/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
@@ -1336,6 +1342,7 @@ class Unified:
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
             if scored > worst:  # хуже
                 worst, worst_name = scored, nm  # запомнить
+        self._anchor_unprotected = unprotected  # диагностика: домены вне защиты по опоре (попадает в отчёт приёма)
         return (worst > self.WORST_TOL_ROLLBACK), (None if worst_name is None else worst), worst_name  # превышение, величина, домен
 
     def emb_row_weight(self) -> "np.ndarray | None":
