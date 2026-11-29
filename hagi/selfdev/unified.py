@@ -731,6 +731,7 @@ class Unified:
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
     REPAIR_ROUNDS = 6       # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
     REPAIR_LR = 3e-4  # скорость обучения раунда переучивания: 3·10^−4
+    REPAIR_WORST = os.environ.get("HAGI_REPAIR_WORST", "1") == "1"  # раунд ремонта принимается, только если наихудший домен не ухудшился (RepairLoop.loop_f_le); 0 — прежнее правило (приём по одной средней). Замер по книге: в 58 из 389 принятых раундов наихудший домен ухудшился (худший случай +0.598 нат, 9 раз домен ушёл за допуск), средняя это скрывала (TailGate)
     REPAIR_BYTES = 400_000  # не более 400 000 байтов старых доменов на раунд
 
     def _repair_forgetting(self, exclude: str, pre, incumbent_state, pre_vec=None) -> dict:
@@ -809,7 +810,9 @@ class Unified:
                 margin = (paired_margin_eb(post_vec - new_vec, n_states=len(rounds) + 1)  # margin = eps для d = post − new (> 0 = лучше): eps = √(2·sig2·L/n) + 2·b·L/n, L = ln(2·n_states/0.05) ...
                           if (new_vec is not None and post_vec is not None) else float("inf"))  # ... либо +inf, если вектора нет (раунд отклоняется)
                 gain = None if new is None else post - new  # выигрыш: post − new (> 0 — CE на старых упала)
-                if gain is None or not (gain > margin):  # выигрыш не превысил границу
+                _wb, _wa = worst_drift(post_vec), worst_drift(new_vec)  # наихудший прирост CE домена до и после раунда (нат; None — срезов нет)
+                _worse = bool(self.REPAIR_WORST and _wb is not None and _wa is not None and _wa > _wb)  # наихудший домен ухудшился (RepairLoop.loop_f_le: наихудшая CE не возрастает)
+                if gain is None or not (gain > margin) or _worse:  # выигрыш не превысил границу либо наихудший домен ухудшился
                     with _t.no_grad():  # без градиентов
                         for q, s0 in zip(m.params(), snap):  # по параметрам и снимку
                             q.copy_(s0)  # вернуть параметр: q = снимок s0
