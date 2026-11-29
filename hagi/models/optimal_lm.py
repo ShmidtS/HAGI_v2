@@ -48,6 +48,12 @@ def _bypass_boost_default() -> float:
 
 BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после стольких одинаковых наблюдений
 BYPASS_T3_MIN = 6  # словарь 3 байтов — после стольких
+# Перевес трудных стартов при wrap (Hagi.Theory.HardStart: вес 1/(1 + c), c — частота 3-байтового контекста в bypass_t3).
+# ИЗМЕРЕНО И ОТКЛОНЕНО (живая книга, 6 доменов по 30 КБ, 4 эпохи, независимый хвост [80 %, 95 %)): при H = 4 хвост нейрона
+# ХУЖЕ на всех 6 доменах (крупнейший проигрыш +0.036 нат на ns_0100), при H = 8 — на 5 из 6; средний проигрыш ~ +0.009 нат.
+# Теория это предупреждает (hardStart_eval_biased): распределение обучающих потоков смещается в сторону редких контекстов
+# за счёт частых, и на независимом хвосте модель проигрывает. По умолчанию 0 — равномерные старты, поведение побитно прежнее.
+HARD_START = int(os.environ.get("HAGI_HARD_START", "0"))  # число кандидатов старта при wrap с перевесом трудных; 0 — равномерные старты (по умолчанию)
 BYPASS_T5_W, BYPASS_T3_W = 0.85, 0.65  # доли прибавки для 5- и 3-байтового словаря
 
 
@@ -740,7 +746,16 @@ class HagiOptimalLM:
                 stream_pos = stream_pos + seq_len  # сдвинуть потоки
                 wrap = stream_pos >= max_start  # поток дошёл до конца
                 if np.any(wrap):  # есть обернувшиеся
-                    stream_pos[wrap] = rng.integers(0, max(1, len(tr_arr) // 3), size=int(np.sum(wrap)))  # новые случайные старты
+                    _hi = max(1, len(tr_arr) // 3)  # верхняя граница стартов (первые треть данных)
+                    if HARD_START > 0:  # перевес трудных стартов (Hagi.Theory.HardStart): редкий контекст тяжелее
+                        _nw = int(np.sum(wrap))  # число потоков, которым нужен новый старт
+                        _cand = rng.integers(0, _hi, size=(_nw, HARD_START))  # по HARD_START равномерных кандидатов на поток
+                        _b3 = self.bypass_t3  # 3-байтовый словарь обхода: контекст -> [прогноз, счёт, сбой]
+                        _w = np.array([[1.0 / (1.0 + float(_b3.get(bytes(tr_arr[max(0, int(p) - 3): int(p)].tolist()), (0, 0, 0))[1])) for p in row] for row in _cand])  # вес 1/(1 + c_j): частота контекста перед стартом
+                        _w = _w / np.maximum(_w.sum(axis=1, keepdims=True), 1e-12)  # нормировать по потоку
+                        stream_pos[wrap] = np.array([row[rng.choice(HARD_START, p=wrow)] for row, wrow in zip(_cand, _w)], dtype=stream_pos.dtype).reshape(-1)[:_nw]  # выбранный старт на поток
+                    else:  # прежние равномерные старты (по умолчанию)
+                        stream_pos[wrap] = rng.integers(0, _hi, size=int(np.sum(wrap)))  # новые случайные старты
                     for bi in np.where(wrap)[0]:  # сброс состояния обернувшихся строк
                         carry["S1"][bi] = 0  # нулевое состояние
                         if carry["S2"] is not None: carry["S2"][bi] = 0  # нулевое
