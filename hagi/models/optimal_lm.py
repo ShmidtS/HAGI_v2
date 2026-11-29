@@ -997,6 +997,7 @@ class MirrorHedgeStreamPredictor:
         self.lz_anchors: dict[bytes, list[int]] = {}  # контекст 3..6 байтов -> позиции его концов (≤ 12 последних)
         self.st = StreamState(model) if model is not None else None  # побайтовое состояние модели (O(1) на байт)
         self._lg = np.zeros(256)  # последние логиты состояния
+        self.pre: "zip | None" = None  # предвычисленные состояния (логиты, скрытое) по позициям — пакетный проход вместо st.step
         self._last: tuple | None = None  # последние предсказания экспертов (до первого прогноза обновление весов пропускается)
         # Семантическая память (по мотивам SEMCACHE из cmix-neif-2.0 и PROPOSAL 36 формализации): пары
         # «выходное скрытое, следующий байт» уже закодированных позиций. На новой позиции K ближайших
@@ -1117,7 +1118,11 @@ class MirrorHedgeStreamPredictor:
                 lst = self.lz_anchors.setdefault(bytes(self.long_hist[-kl:]), []); lst.append(n_l); del lst[:-12]  # ≤ 12 позиций
         self.long_hist.append(s)  # добавить байт
         if self.st is not None:  # модель есть
-            self._lg = self.st.step(int(s))  # один шаг состояния O(1): логиты следующего байта
+            if self.pre is not None:  # пакетный проход: логиты и скрытое уже посчитаны одним forward_seq
+                nx = next(self.pre, None)  # логиты следующего байта и скрытое текущей позиции (после последнего байта предсказаний нет)
+                if nx is not None:  # не последний байт
+                    self._lg = nx[0]; self.st.h_out = nx[1]; self.st.n += 1  # то же состояние, что даёт step (проверено: расхождение 0.0)
+            else: self._lg = self.st.step(int(s))  # потоковый путь: один шаг состояния O(1)
 
 
 def hadamard_mat(n: int) -> np.ndarray:
@@ -1273,7 +1278,11 @@ class StreamState:
         self.h_out = f(d)  # выходное скрытое последней позиции (до первого шага — нули)
 
     def step(self, b: int) -> t.Tensor:
-        """Обработать байт b и вернуть логиты следующего байта (256). Равен forward_seq(ctx + [b])[:, -1]."""
+        """Обработать байт b и вернуть логиты следующего байта (256).
+
+        Равен forward_seq(поток)[i] после шага на байте i (предсказание байта i + 1): проверено на 2047
+        позициях живой книги, расхождение 0.0. Замер 516908f «пути разные» был ошибкой выравнивания
+        на одну позицию (прогноз байта i сравнивался с прогнозом байта i + 1)."""
         m = self.m; d, H, hd = self.d, self.H, self.hd  # размеры
         with t.no_grad():  # без графа
             self.hist.append(b); del self.hist[:-5]  # история: последние 5 байтов, включая текущий (как в forward_seq)

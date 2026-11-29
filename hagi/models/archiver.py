@@ -453,7 +453,8 @@ MAGIC6 = b"HAGI6"  # сигнатура потокового архива с х�
 
 
 def compress_stream_v2(model, data: bytes, eta: float = 0.25) -> bytes:
-    """Сжать data побайтно предиктором MirrorHedgeStreamPredictor (модель на окне + онлайн PPM 0..4).
+    """Сжать data предиктором MirrorHedgeStreamPredictor (нейрон + онлайн PPM 0..4 + LZP + семантическая память).
+        Нейрон считается одним пакетным проходом (поток кодеру известен заранее); символьная часть — онлайн по байтам.
         Без потерь: обновления предиктора зависят только от уже закодированных байтов."""
     import hashlib  # хеширование
     import struct  # упаковка заголовка
@@ -461,6 +462,13 @@ def compress_stream_v2(model, data: bytes, eta: float = 0.25) -> bytes:
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно и то же значение
     pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор с квантованным η
+    if data:  # непустой поток: логиты и скрытые всех позиций — ОДНИМ пакетным проходом (поток известен заранее)
+        import torch as _t  # тензор байтов
+        cap: dict = {}  # сюда forward_seq пишет скрытые всех позиций
+        with _t.no_grad():  # без графа
+            _lg = model.forward_seq(_t.as_tensor(np.frombuffer(data[:-1], dtype=np.uint8).astype(np.int64)[None, :], dtype=_t.long, device=model.device), capture=cap)  # логиты позиций 0..n−2
+        _h = cap[-1].detach().float().cpu()  # скрытые тех же позиций, (n − 1, d)
+        pr.pre = zip(_lg[0].detach().float().cpu(), _h)  # предиктор берёт готовое вместо побайтового шага
     enc = ArithEncoder()  # арифметический кодер
     for s in data:  # по байтам
         q = pr.predict_probs().astype(np.float32)  # распределение следующего байта
