@@ -249,23 +249,14 @@ def main() -> None:
         tasks = derive_tasks( model, k=u.k, seed=13 + st["chunks"] * 7, )  # вывести задачи из модели с контекстом k # зерно = 13 + 7·номер куска
   # дедупликация: хеш таблицы истинности — та же булева задача даёт ту же схему;
   # честный «повтор» вместо траты бюджета поиска
-        solved = ( {} )  # имя -> ранняя схема из прежних фиксаций (в этом файле только заполняется)
+        solved_tables = {}  # хеш таблицы -> сертифицированная схема из прошлых фиксаций
         netlist_path = ( CKPT_DIR / "processor_netlist.json" )  # путь списка схем процессора
         if netlist_path.exists():  # файл списка существует
             for tape in json.loads( netlist_path.read_text(encoding="utf-8") ):  # по всем прошлым фиксациям
-                for c in tape["circuits"]:  # по схемам фиксации
-                    solved[c["name"]] = c  # запомнить схему по её имени
-        circuits, reused = [], 0  # схемы этой итерации и число повторов
-        seen_tables = {}  # хеш таблицы -> имя задачи, уже увиденной в этой итерации
-  # индекс: хеш таблицы -> сертифицированная схема из прошлых фиксаций
-        solved_tables = {}  # хеш таблицы -> схема
-        netlist_path = ( CKPT_DIR / "processor_netlist.json" )  # путь списка схем (присваивается повторно)
-        if netlist_path.exists():  # файл списка существует
-            for tape in json.loads( netlist_path.read_text(encoding="utf-8") ):  # по всем прошлым фиксациям # прочитанный JSON
-                for c in tape["circuits"]:  # по схемам фиксации
+                for c in tape.get("circuits", []):  # по схемам фиксации (новый формат: только новые схемы)
                     th = c.get("truth_hash")  # хеш таблицы истинности или None
                     if th:  # хеш есть
-                        solved_tables[th] = c  # индексировать схему по хешу
+                        solved_tables.setdefault(th, c)  # индексировать схему по хешу: побеждает первая запись
         for i, task in enumerate(tasks):  # по задачам, i — номер
             thash = ( __import__("hashlib") .sha1( json.dumps( sorted( task["truth"].items() ), default=str, ).encode() ) .hexdigest()[:10] )  # thash = первые 10 hex-символов sha1 от JSON отсортированных пар таблицы # пары (вход, выход) таблицы в порядке сортировки # непривычные типы — через str; байты UTF-8
             if ( task.get("meta", {}).get("stage", 0) == 1 ):  # задача ступени 1 (двухбитный сумматор)

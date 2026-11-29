@@ -159,6 +159,27 @@ def _param_name(model, q) -> str:  # имя параметра q модели п
     return "blk?"  # не найден
 
 
+def _round8(x: Any) -> Any:  # округлить числа с плавающей точкой до 8 значащих цифр
+    """Относительная погрешность не выше 5e-8 — в 10^4 раз меньше допусков ремонта (0.003 ната)."""
+    if isinstance(x, float):  # число с плавающей точкой
+        return float(f"{x:.8g}")  # 8 значащих цифр (float, чтобы тип сохранился)
+    if isinstance(x, list):  # список
+        return [_round8(v) for v in x]  # округлить каждый элемент
+    if isinstance(x, dict):  # словарь
+        return {k: _round8(v) for k, v in x.items()}  # округлить каждое значение
+    return x  # прочее (строки, bool, None, int) — как есть
+
+
+def _ledger_text(domains: dict) -> str:  # текст книги доменов для записи на диск
+    """Одна запись на строку: и компактно, и читаемо (запись можно найти по имени домена).
+    Числа — с 8 значащими цифрами; в памяти self.domains остаётся полной точности."""
+    lines = []  # строки текста: по одной на домен
+    for name, entry in domains.items():  # по доменам в порядке вставки
+        lines.append(json.dumps(name, ensure_ascii=False) + ":" +  # имя домена
+                     json.dumps(_round8(entry), ensure_ascii=False, separators=(",", ":")))  # ...и компактная запись
+    return "{\n" + ",\n".join(lines) + "\n}"  # объект JSON: открывающая скобка, записи через запятую, закрывающая
+
+
 class Unified:
     """ЕДИНАЯ развивающаяся модель: тело, книга доменов и банк адаптеров."""
     # HAGI_ARCH=hnet выбирает HNetByteLM (измерено: CE по целым файлам 1.54 против
@@ -412,6 +433,16 @@ class Unified:
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False}  # диагностика наихудшего домена
         _unp = getattr(self, "_anchor_unprotected", None)  # домены вне защиты по опоре (заполняет _anchor_exceeds; None — гейт по опоре не вызывался)
         if _unp:  # есть незащищённые
+            _cnt: dict = {}  # причина -> число незащищённых доменов, у которых гейт не мерил ни одного окна
+            _flag = []  # незащищённые с окнами: гейт молчал при измеримых доменах — эти видны поимённо
+            for nm, w_, why in _unp:  # по незащищённым доменам
+                if w_:  # окна измеримы
+                    _flag.append({"name": nm, "windows": w_, "why": why})  # поимённо
+                else:  # окон нет (откатанные и подобные)
+                    _cnt[why] = _cnt.get(why, 0) + 1  # учесть в счётчике причины
+            worst_info["gate_unprotected"] = _cnt  # отчёт: свёртка причин; молчаливый пропуск не скрыт
+            if _flag:  # есть молчащие при измеримых окнах
+                worst_info["gate_unprotected_flagged"] = _flag  # поимённый список
             worst_info["gate_unprotected"] = [{"name": nm, "windows": w_, "why": why} for nm, w_, why in _unp]  # сообщить в отчёт: молчаливый пропуск скрывал дыру
         _wd = getattr(self, "_worst_decision", None)  # решение гейта по наихудшему домену (заполняет _worst_exceeds; None — гейт не вызывался)
         if _wd:  # решение есть
@@ -1611,9 +1642,7 @@ class Unified:
         _t.save(st, tmp)  # сохранить состояние во временный файл
         _replace_with_retry(tmp, _unified_pt())  # атомарно заменить файл модели (с повторами, если файл ненадолго занят)
         tmp_l = _ledger_js().with_suffix(".json.tmp")  # временный файл книги <имя>.json.tmp
-        tmp_l.write_text(  # записать книгу доменов ...
-            json.dumps(self.domains, ensure_ascii=False, indent=1),  # ... как JSON с отступом 1, неанглийские буквы как есть
-            encoding="utf-8")  # ... в utf-8
+        tmp_l.write_text(_ledger_text(self.domains), encoding="utf-8")  # книга: одна запись на строку, 6 значащих цифр
         _replace_with_retry(tmp_l, _ledger_js())  # атомарно заменить файл книги (с повторами)
         self._live_backup()  # резервная копия вне checkpoints/
 

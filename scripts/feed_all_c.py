@@ -109,17 +109,56 @@ def sample_bytes(p: str, size: int) -> bytes | None:
         return None  # сигнал, что файл прочитать не удалось
 
 
+def pack_seen(seen: dict) -> dict:  # компактный вид словаря обработанных путей
+    """Группирует по значению: метка -> строка хешей через запятую; число байтов -> "хеш:n,...".
+    Хеш — 12 hex-символов, запятой и двоеточия в нём нет. В памяти seen остаётся обычным словарём."""
+    tags: dict = {}  # метка ("nontext", "dup", "locked") -> список хешей
+    sizes: list = []  # список "хеш:n" для файлов, с которых взяты байты
+    for h, v in seen.items():  # по обработанным путям
+        if isinstance(v, int):  # путь отмечен числом байтов
+            sizes.append(f"{h}:{v}")  # пара "хеш:байты"
+        else:  # путь отмечен меткой
+            tags.setdefault(str(v), []).append(h)  # в группу метки
+    out = {tag: ",".join(hs) for tag, hs in tags.items()}  # метки -> строки хешей
+    if sizes:  # есть файлы с байтами
+        out["bytes"] = ",".join(sizes)  # отдельная группа
+    return out  # компактный словарь
+
+
+def unpack_seen(packed: dict) -> dict:  # обычный словарь хеш -> значение
+    """Обратно к pack_seen: группы меток и "хеш:n" разворачиваются в словарь путей."""
+    seen: dict = {}  # результат
+    for key, blob in (packed or {}).items():  # по группам
+        if not isinstance(blob, str):  # уже обычный словарь (старый формат)
+            return dict(packed)  # вернуть как есть
+        if key == "bytes":  # группа файлов с байтами
+            for item in blob.split(","):  # по парам
+                if item:  # непустая пара
+                    h, n = item.rsplit(":", 1)  # хеш и число байтов
+                    seen[h] = int(n)  # значение — число
+        else:  # группа метки
+            seen.update((h, key) for h in blob.split(",") if h)  # каждому хешу — метка
+    return seen  # обычный словарь
+
+
 def load_state() -> dict:
-    """Прочитать состояние просмотра из файла; если файла нет — начальное состояние с нулями."""
+    """Прочитать состояние просмотра из файла; если файла нет — начальное состояние с нулями.
+    Словарь seen на диске хранится компактно (pack_seen); здесь он разворачивается в обычный."""
     p = sweep_state_path()  # путь к файлу состояния
     if p.exists():  # файл состояния существует
-        return json.loads( p.read_text(encoding="utf-8") )  # разобрать JSON файла
-    return { "seen": {}, "visited": 0, "sampled": 0, "skipped_locked": 0, "bytes_ingested": 0, "chunks": 0, "cursor": None, }  # начальное состояние: хешей нет, все счётчики 0 # принято байтов 0, кусков 0, курсора нет
+        st = json.loads( p.read_text(encoding="utf-8") )  # разобрать JSON файла
+        if isinstance(st.get("seen"), dict):  # есть словарь обработанных путей
+            st["seen"] = unpack_seen(st["seen"])  # развёрнут в обычный словарь
+        return st  # состояние
+    return { "seen": {}, "visited": 0, "sampled": 0, "skipped_locked": 0, "bytes_ingested": 0, "chunks": 0, "cursor": None, }  # начальное состояние: хешей нет
 
 
 def save_state(st: dict) -> None:
-    """Записать состояние просмотра st в файл JSON."""
-    sweep_state_path().write_text( json.dumps(st, ensure_ascii=False), encoding="utf-8", )  # текст JSON без экранирования не-ASCII # в кодировке UTF-8
+    """Записать состояние просмотра st в файл JSON (seen — в компактном группированном виде)."""
+    out = dict(st)  # копия: сам st не меняется
+    if isinstance(out.get("seen"), dict):  # есть словарь обработанных путей
+        out["seen"] = pack_seen(out["seen"])  # компактный вид только для файла
+    sweep_state_path().write_text( json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", )  # компактный JSON без экранирования не-ASCII
 
 
 def main() -> None:

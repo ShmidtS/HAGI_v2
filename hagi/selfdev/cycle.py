@@ -13,12 +13,13 @@
   4. ЗАКРЕПЛЕНИЕ, commit: сертифицированные схемы дописываются в файл списка
      схем процессора processor_netlist.json.
 
-Каждая запись несёт сертификат — результат полной проверки таблицы
-истинности. Без сертификата схема не закрепляется: процессор строится только
-из доказанных схем.
+Новая схема несёт сертификат — результат полной проверки таблицы истинности.
+Без сертификата схема не закрепляется: процессор строится только из доказанных
+схем. Запись приёма: circuits — новые схемы (текст один раз), reused — счётчик
+повторов ранее сертифицированных по хешу таблицы истинности.
 
 Экспортирует: derive_tasks, compose_adder2, fusion_fastpath, weave_task,
-prev_gates, prev_netlist, commit, TAPEOUT, ROOT.
+commit, TAPEOUT, ROOT.
 """
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 
@@ -278,51 +279,37 @@ def weave_task(task: dict, pop_size: int = 100, generations: int = 3000,  # за
 
 # ---------- ЗАКРЕПЛЕНИЕ: записать сертифицированный список схем ----------
 
-def prev_gates(c: dict) -> int:  # число вентилей ранее решённой схемы
-    p = c.get("_reuse_of") or {}  # запись о повторном использовании или пустой словарь
-    return p.get("gates", 0)  # число вентилей из неё или 0
-
-def prev_netlist(c: dict) -> str:  # текст ранее сертифицированной схемы
-    return (c.get("_reuse_of") or {}).get("netlist", "")  # текст схемы из записи или пустая строка
-
 def commit(circuits: list[dict], chunk_id: str, ce: float) -> None:  # схемы, имя куска, кросс-энтропия на отложенных данных
     """Дописать в TAPEOUT запись о закреплении: идентификатор куска, отложенная
-    кросс-энтропия ce, время и список схем.
+        кросс-энтропия ce, время и исход по схемам.
 
-        Для схемы с "_reuse_of" (повтор ранее сертифицированной) записываются
-        число вентилей и текст прежней схемы и сертификат «REUSE …». Для новой
-        схемы: gates = len(best["gates"]), текст fabric.render(best) и
-        сертификат «exhaustive truth table: PASS». Старый список читается из
-        файла (или пуст), новая запись добавляется в конец."""
+        Новые схемы пишутся целиком (текст, сертификат, truth_hash) в circuits.
+        Повтор ранее сертифицированной схемы ("_reuse_of") не дублируется: в reused
+        лежит счётчик повторов по хешу таблицы истинности. Старый список читается
+        из файла (или пуст), новая запись добавляется в конец."""
     # читается прежний список из файла, если он существует, иначе пустой список
     # прежний список читается из файла, если он существует; иначе пустой список
     prev = json.loads(TAPEOUT.read_text(encoding="utf-8")) \
         if TAPEOUT.exists() else []  # если файла нет — прежний список пуст
-    tape = {  # запись закрепления
-        "chunk": chunk_id, "holdout_ce": ce,  # идентификатор куска и кросс-энтропия на отложенных данных
-        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),  # время в формате ГОД-МЕСЯЦ-ДЕНЬ ЧЧ:ММ:СС
-        "circuits": [  # по каждой схеме
-            ({"name": c["profile"], "seed": c["seed"],  # повтор: имя и зерно
-              "certified_gen": c["certified_gen"],  # поколение сертификации
-              "gates": prev_gates(c), "bits": c["bits"],  # число вентилей прежней схемы и стоимость в битах
-              "netlist": prev_netlist(c) if c.get("_reuse_of")  # текст прежней схемы, если это повтор
-                         else fabric.render(c["best"]),  # иначе текст новой схемы (в этой ветке не случается)
-              "certificate":  # сертификат
-                  "REUSE of certified circuit (exhaustive PASS)"  # для повтора
-                  if c.get("_reuse_of")  # если это повтор
-                  else "exhaustive truth table: PASS"}  # иначе полная проверка пройдена
-             if c.get("_reuse_of") else  # если это не повтор
-             {"name": c["profile"], "seed": c["seed"],  # новая схема: имя и зерно
-              "certified_gen": c["certified_gen"],  # поколение сертификации
-              "gates": len(c["best"]["gates"]),  # число вентилей = длина списка вентилей
-              "bits": c["bits"],  # стоимость в битах
-              "netlist": fabric.render(c["best"]),  # текст схемы
-              "certificate": "exhaustive truth table: PASS",  # сертификат: полная таблица истинности пройдена
-              "truth_hash": c.get("truth_hash")})  # отпечаток таблицы истинности
-            for c in circuits]}  # по всем схемам
+    reused = {}  # хеш таблицы -> число повторов схемы в этом приёме
+    fresh = []  # новые схемы приёма (с текстом и сертификатом)
+    for c in circuits:  # по всем схемам приёма
+        if c.get("_reuse_of"):  # повтор ранее сертифицированной схемы
+            th = c["_reuse_of"].get("truth_hash")  # хеш таблицы истинности прежней схемы
+            reused[th] = reused.get(th, 0) + 1  # учесть повтор (ключ None — у прежней схемы нет хеша)
+        else:  # новая схема
+            fresh.append({"name": c["profile"], "seed": c["seed"],  # имя и зерно
+                          "certified_gen": c["certified_gen"],  # поколение сертификации
+                          "gates": len(c["best"]["gates"]),  # число вентилей = длина списка вентилей
+                          "bits": c["bits"],  # стоимость в битах
+                          "netlist": fabric.render(c["best"]),  # текст схемы
+                          "certificate": "exhaustive truth table: PASS",  # сертификат: полная таблица истинности пройдена
+                          "truth_hash": c.get("truth_hash")})  # отпечаток таблицы истинности
+    tape = {"chunk": chunk_id, "ce": round(float(ce), 6),  # идентификатор куска и кросс-энтропия на отложенных данных
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),  # время в формате ГОД-МЕСЯЦ-ДЕНЬ ЧЧ:ММ:СС
+            "circuits": fresh, "reused": reused}  # новые схемы и счётчик повторов по хешу таблицы
     prev.append(tape)  # добавить запись в конец списка
-    # записать список в файл с небуферизованными символами вне ASCII и отступом 2
-    TAPEOUT.write_text(json.dumps(prev, ensure_ascii=False, indent=2),  # список в JSON: символы вне ASCII не экранируются, отступ 2
+    TAPEOUT.write_text(json.dumps(prev, ensure_ascii=False, separators=(",", ":")),  # компактный JSON: без пробелов и переносов
                        encoding="utf-8")  # кодировка UTF-8
 
 
