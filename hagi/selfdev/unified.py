@@ -941,6 +941,10 @@ class Unified:
             return {"status": "SKIP", "reason": "no_gpm" if not keys else "small"}  # расти не из-за чего
         if m.dim >= self.WIDEN_MAX_DIM:  # ширина у потолка
             return {"status": "SKIP", "reason": "cap", "dim": m.dim}  # дальше не растём
+        _ent = self.domains.get(source) or {}  # запись домена в книге
+        _tried = _ent.get("widen_tried")  # (ширина ДО прошлого расширения по этому домену, rho после него)
+        if _tried is not None:  # по этому домену уже расширяли
+            return {"status": "SKIP", "reason": "tried", "dim": m.dim, "rho_after": _tried[2]}  # рост не поднял rho_free выше порога: повторять до потолка нельзя
         delta = m.n_heads * 4  # шаг роста: 4 на голову (24 -> 32 при 2 головах), ширина головы целая
         if m.dim + delta > self.WIDEN_MAX_DIM:  # шаг не влезает в потолок
             return {"status": "SKIP", "reason": "cap", "dim": m.dim}  # не расти частично
@@ -980,6 +984,10 @@ class Unified:
             return rep  # без роста
         info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
         rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"])  # итог роста
+        # Замер (живая книга, ns_0223): после расширения на 8 rho_free 0.173 -> 0.214 -> 0.184 — порог не достигнут, и без
+        # этой записи триггер расширял до потолка на ОДНОМ и том же домене. rhoFree_eq_one_of_orth даёт rho = 1 только
+        # для градиента, ЦЕЛИКОМ ортогонального защите (horth); защищённая доля градиента остаётся защищённой и после роста.
+        self.domains.setdefault(source, {})["widen_tried"] = [int(info["d"][0]), int(m.dim), round(rho, 4)]  # запомнить: расширение по этому домену на этой ширине уже пробовалось
         return rep  # отчёт
 
     def _maybe_grow(self, source: str, data: bytes) -> dict:
