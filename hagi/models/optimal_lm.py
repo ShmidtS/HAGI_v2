@@ -650,6 +650,8 @@ class HagiOptimalLM:
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
         h0 = val_ce(); best_val = h0; best_snap = [p.detach().clone() for p in self.params()]  # до обучения
+        if len(tr_arr) < seq_len + 1:  # обучающая часть короче окна + цель: дополнить нулями (иначе срезы потоков короче окна)
+            tr_arr = np.concatenate([tr_arr, np.zeros(seq_len + 1 - len(tr_arr), dtype=tr_arr.dtype)])  # до длины окно + 1
         max_start = max(1, len(tr_arr) - seq_len - 1)  # число стартов
         warmup = max(1, int(round(_wf * total_steps)))  # число шагов разогрева масштаба шага (доля — из эволюции)
         stride = max(1, max_start // batch)  # шаг потока: batch потоков равномерно по домену
@@ -943,6 +945,7 @@ class MirrorHedgeStreamPredictor:
         self.lz_anchors: dict[bytes, list[int]] = {}  # контекст 3..6 байтов -> позиции его концов (≤ 12 последних)
         self.st = StreamState(model) if model is not None else None  # побайтовое состояние модели (O(1) на байт)
         self._lg = np.zeros(256)  # последние логиты состояния
+        self._last: tuple | None = None  # последние предсказания экспертов (до первого прогноза обновление весов пропускается)
         # Семантическая память (по мотивам SEMCACHE из cmix-neif-2.0 и PROPOSAL 36 формализации): пары
         # «выходное скрытое, следующий байт» уже закодированных позиций. На новой позиции K ближайших
         # по косинусу состояний голосуют своим байтом; доля голоса калибруется по потоку — она положительна

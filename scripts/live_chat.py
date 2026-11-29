@@ -1,24 +1,32 @@
-"""Живой чат с обучаемой моделью: отвечает и учится на каждой реплике в реальном времени.
+"""Живой чат с обучаемой моделью: нейронная и символьная части работают вместе.
 
-Модель — HagiOptimalLM из книги доменов (checkpoints/unified.pt). Книга загружается
-в память; работающий цикл не затрагивается (сохранение книги заблокировано).
-Каждая реплика пользователя: (1) модель отвечает (авторегрессионная генерация);
-(2) модель дообучается на реплике (train_certified, GPM-проекция ограничивает
-забывание старого); (3) печатается CE на реплике до и после — обучение видно;
-(4) диалог дописывается в checkpoints/inbox/live_<время>.chat — рабочий цикл
-выучит его в книгу (механизм [chat] в neuro_symbolic_cycle.py).
+Смесь экспертов — MirrorHedgeStreamPredictor (optimal_lm.py): нейронная модель
+на окне k, онлайн PPM порядков 0..4 (статистика контекста) и LZP (дальние
+повторы контекста); веса учатся по ошибке на каждом байте (Mirror-Hedge). На
+каждой реплике: (1) реплика подаётся предиктору побайтно (символьные эксперты
+учатся на ней сразу); (2) ответ сэмплируется из СМЕСИ; печатаются веса
+[нейро, PPM, LZP] — видно, кто из экспертов выигрывает; (3) нейронная модель
+дообучается на реплике градиентом (train_certified, GPM-проекция ограничивает
+забывание старого); печатается CE на реплике до и после.
 
-Команды: /stats — способности и состояние; /learn <текст> — учить без ответа;
-/ask <текст> — ответить без обучения; /temp <число> — температура генерации;
-/n <число> — длина ответа в байтах; /epochs <число> — эпох на реплику; /quit.
+Книга загружается в память; работающий цикл не затрагивается (сохранение
+заблокировано). Диалог дописывается в checkpoints/inbox/live_<время>.chat —
+рабочий цикл выучит его в книгу (механизм [chat] в neuro_symbolic_cycle.py).
+
+Команды: /stats — способности и веса экспертов; /learn <текст> — учить без
+ответа; /ask <текст> — ответить без обучения; /temp <число> — температура;
+/n <число> — длина ответа в байтах; /epochs <число> — эпох на реплику;
+/sym on|off — символьная смесь вкл/выкл (off — только нейронная); /quit.
 """
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 import os, sys, pathlib, time  # утилиты: окружение, поток, пути, время
+import numpy as np  # числовые массивы
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))  # корень проекта в пути импорта
 import torch as _t  # работа с тензорами
 import hagi.base.util as _BU  # пути к книге (CKPT_DIR)
 from hagi.selfdev import unified as _U  # книга доменов и модель
+from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # нейро-символьная смесь
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent  # корень проекта
 CKPT = ROOT / "checkpoints"  # каталог книги
@@ -37,7 +45,7 @@ def load_readonly() -> "_U.Unified":  # загрузить книгу, не тр
     return u  # готовый объект
 
 
-def ce_text(m, text: str) -> float:  # кросс-энтропия модели на тексте (нат/байт), режим генерации
+def ce_text(m, text: str) -> float:  # кросс-энтропия НЕЙРОННОЙ модели на тексте (нат/байт), режим генерации
     b = text.encode("utf-8")  # байты текста
     k = m.k  # длина контекста
     if len(b) < k + 2:  # текст короче окна
@@ -54,31 +62,42 @@ def ce_text(m, text: str) -> float:  # кросс-энтропия модели 
     return tot / max(1, n)  # средняя CE
 
 
-def abilities(u) -> list[str]:  # замер способностей на коротких текстах (CE, нат/байт)
-    m = u.model  # модель
-    T = {"английская проза": "The sun was setting behind the mountains when the travelers finally reached the small village at the end of the valley.",  # типы текста для замера
-         "python": "def fibonacci(n):\n    if n < 2:\n        return n\n    return fibonacci(n - 1) + fibonacci(n - 2)\n",  # программный код
-         "json": '{"name": "HAGI", "version": 2, "params": 28778, "gate": {"radius": 0.119}}\n',  # структурированный формат
-         "русская проза": "В лесу росла ёлка, зимой вокруг неё сияли снега, а летом пели птицы."}  # типы текста
-    out = []  # строки отчёта
-    for name, text in T.items():  # по типам
-        out.append("  {:18} CE {:.3f}".format(name, ce_text(m, text)))  # CE типа
-    return out  # отчёт
+def ce_mixture(P: MirrorHedgeStreamPredictor, text: str) -> float:  # CE СМЕСИ на тексте (нат/байт): предиктор учится по ходу
+    tot = 0.0; n = 0  # сумма CE и число позиций
+    for y in text.encode("utf-8"):  # по байтам текста
+        p = P.predict_probs(); p = np.maximum(p, 1e-12); p = p / p.sum()  # прогноз смеси (полный носитель, как в архиваторе)
+        tot += -float(np.log(p[y])); n += 1  # CE на байте
+        P.update(y)  # обновить экспертов фактическим байтом
+    return tot / max(1, n)  # средняя CE
+
+
+def sample_mixture(P: MirrorHedgeStreamPredictor, n_bytes: int, temp: float, seed: int) -> bytes:  # сэмплировать ответ из смеси
+    rng = np.random.default_rng(seed)  # генератор
+    out = bytearray()  # результат
+    for _ in range(int(n_bytes)):  # по байтам ответа
+        p = P.predict_probs(); p = np.maximum(p, 1e-12); p = p / p.sum()  # прогноз смеси (полный носитель)
+        if temp <= 1e-6:  # жадно
+            b = int(p.argmax())  # самый вероятный байт
+        else:  # по температуре
+            lp = np.log(p) / float(temp); q = np.exp(lp - lp.max()); q = q / q.sum()  # Temperatures: логиты = log p
+            b = int(rng.choice(256, p=q))  # выбрать байт
+        out.append(b); P.update(b)  # добавить и обновить экспертов (ответ тоже опыт)
+    return bytes(out)  # ответ байтами
 
 
 def main() -> None:  # главный цикл чата
     u = load_readonly()  # загрузить модель (копия в памяти)
     m = u.model  # модель
+    P = MirrorHedgeStreamPredictor(m)  # нейро-символьная смесь (один предиктор на модель: он держит состояние модели)
     doms = sum(1 for s in u.domains if s.split("_")[-1].isdigit())  # число доменов в книге
     log = CKPT / "inbox" / ("live_" + time.strftime("%Y%m%d_%H%M%S") + ".chat")  # файл диалога для цикла
     log.parent.mkdir(parents=True, exist_ok=True)  # каталог ящика
-    state = {"temp": 0.8, "n": 96, "epochs": 2}  # настройки: температура, длина ответа, эпох на реплику
+    state = {"temp": 0.8, "n": 96, "epochs": 2, "sym": True}  # настройки: температура, длина ответа, эпох на реплику, символьная смесь
     print("=" * 72)  # шапка
     print("ЖИВОЙ ЧАТ С ОБУЧАЕМОЙ МОДЕЛЬЮ HAGI (книга: {} доменов, {} параметров)".format(doms, sum(q.numel() for q in m.params())))  # заголовок
-    print("Модель отвечает генерацией байтов и УЧИТСЯ на каждой реплике ({} эпох(и)).".format(state["epochs"]))  # как работает
+    print("Нейронная и символьная части работают ВМЕСТЕ: смесь [нейро, PPM, LZP], веса учатся по ошибке.")  # как работает
     print("Книга на диске не меняется; диалог уходит в {} (цикл выучит его).".format(log.relative_to(ROOT)))  # куда пишется диалог
-    print("/stats /learn <текст> /ask <текст> /temp <t> /n <байты> /epochs <e> /quit")  # команды
-    print("CE до -> после на реплике: видно, чему модель научилась на ней.")  # что означает CE
+    print("/stats /learn <текст> /ask <текст> /temp <t> /n <байты> /epochs <e> /sym on|off /quit")  # команды
     print("=" * 72, flush=True)  # конец шапки
     hist = ""  # контекст диалога (для генерации с памятью)
     turn = 0  # номер реплики
@@ -93,9 +112,13 @@ def main() -> None:  # главный цикл чата
         if msg in ("/quit", "/exit", "/q"):  # выход
             break  # выйти
         if msg == "/stats":  # способности
-            print("СПОСОБНОСТИ (CE, нат/байт; случайное угадывание 5.545):")  # заголовок
-            for line in abilities(u): print(line)  # по типам
-            print("настройки: temp {} | длина {} Б | эпох {}".format(state["temp"], state["n"], state["epochs"]))  # настройки
+            w = P.weights  # текущие веса экспертов
+            print("ВЕСА ЭКСПЕРТОВ [нейро, PPM, LZP] = {}".format(np.round(w, 4)))  # кто выигрывает
+            for name, text in (("английская проза", "The sun was setting behind the mountains when the travelers finally reached the small village at the end of the valley."),  # типы текста
+                               ("python", "def fibonacci(n):\n    if n < 2:\n        return n\n    return fibonacci(n - 1) + fibonacci(n - 2)\n"),  # программный код
+                               ("повтор abc", "abcabcabcabcabcabcabcabcabcabcabcabcabcabcabc")):  # период 3
+                print("  {:18} CE нейро {:.3f} | CE смеси {:.3f}".format(name, ce_text(m, text), ce_mixture(MirrorHedgeStreamPredictor(m), text)))  # CE: нейро и смесь
+            print("настройки: temp {} | длина {} Б | эпох {} | символьная смесь {}".format(state["temp"], state["n"], state["epochs"], "вкл" if state["sym"] else "выкл"))  # настройки
             continue  # следующая реплика
         low = msg.lower()  # для команд без учёта регистра
         if low.startswith("/temp "):  # температура
@@ -110,6 +133,10 @@ def main() -> None:  # главный цикл чата
             try: state["epochs"] = max(0, int(msg.split(None, 1)[1]))  # целое >= 0
             except ValueError: print("формат: /epochs 2")  # ошибка
             continue  # следующая реплика
+        if low.startswith("/sym "):  # символьная смесь
+            state["sym"] = msg.split(None, 1)[1].strip().lower() in ("on", "1", "вкл", "да")  # разбор
+            print("символьная смесь: {}".format("вкл" if state["sym"] else "выкл (только нейронная)"))  # итог
+            continue  # следующая реплика
         learn = True; reply = True  # по умолчанию: учить и отвечать
         if low.startswith("/learn "):  # только учить
             msg = msg.split(None, 1)[1].strip(); reply = False  # без ответа
@@ -117,21 +144,29 @@ def main() -> None:  # главный цикл чата
             msg = msg.split(None, 1)[1].strip(); learn = False  # без обучения
         turn += 1  # счётчик реплик
         t0 = time.time()  # начало замера
-        ce0 = ce_text(m, msg) if len(msg.encode("utf-8")) >= m.k + 2 else float("nan")  # CE до (если текст длиннее окна)
+        ce0 = ce_text(m, msg) if len(msg.encode("utf-8")) >= m.k + 2 else float("nan")  # CE нейрона до (если текст длиннее окна)
+        w0 = P.weights.copy()  # веса экспертов до
+        ce_mix0 = ce_mixture(MirrorHedgeStreamPredictor(m), msg) if state["sym"] and len(msg.encode("utf-8")) >= 8 else float("nan")  # CE смеси на свежем предикторе (до опыта диалога)
         if reply:  # ответ модели
             prompt = (hist + "\n" + msg)[-m.k:] if hist else msg  # контекст: история + реплика, не длиннее окна
-            out = m.generate(prompt, n_bytes=state["n"], temp=state["temp"], seed=turn)  # генерация ответа
+            if state["sym"]:  # символьная смесь
+                for b in prompt.encode("utf-8"): P.predict_probs(); P.update(b)  # подать реплику предиктору: символьные эксперты учатся на ней сразу
+                out = sample_mixture(P, state["n"], state["temp"], turn)  # ответ из смеси
+            else:  # только нейронная
+                out = m.generate(prompt, n_bytes=state["n"], temp=state["temp"], seed=turn)  # генерация нейромодели
             ans = out.decode("utf-8", errors="replace")  # в текст
             print("МОДЕЛЬ> " + ans.replace("\x00", "·").replace("\n", " ⏎ "), flush=True)  # печать ответа
         else:  # без ответа
             ans = ""  # пусто
-        if learn and state["epochs"] > 0 and len(msg.encode("utf-8")) >= 40:  # обучение (текст не короче 40 байт)
+        if learn and state["epochs"] > 0 and len(msg.encode("utf-8")) >= 40:  # нейронное дообучение (текст не короче 40 байт)
             r = m.train_certified(msg.encode("utf-8"), epochs=state["epochs"])  # дообучение на реплике (GPM-проекция внутри)
             ce1 = ce_text(m, msg) if ce0 == ce0 else float("nan")  # CE после
-            print("[учится: {:.1f}s | CE на реплике {:.3f} -> {:.3f} | контроль {:.3f} -> {:.3f} | веса: {}]".format(  # строка итога обучения
-                time.time() - t0, ce0, ce1, r["val_ce_before"], r["holdout_ce"], r.get("weights")), flush=True)  # итог обучения: время, ошибка до и после, контроль, выбранные веса
+            print("[учится: {:.1f}s | CE нейро на реплике {:.3f} -> {:.3f} | контроль {:.3f} -> {:.3f} | веса: {}]".format(  # итог нейронного обучения
+                time.time() - t0, ce0, ce1, r["val_ce_before"], r["holdout_ce"], r.get("weights")), flush=True)  # итог нейронного обучения
         elif learn:  # текст слишком короткий для обучения
-            print("[реплика короче 40 байт — учить не на чем]", flush=True)  # сообщение
+            print("[реплика короче 40 байт — нейрону учиться не на чем]", flush=True)  # сообщение
+        print("[символьная смесь: веса [нейро, PPM, LZP] {} -> {} | CE смеси на реплике (до опыта) {:.3f}]".format(  # итог символьного обучения
+            np.round(w0, 3), np.round(P.weights, 3), ce_mix0), flush=True)  # итог символьного обучения
         hist = (hist + "\n" + msg + "\n" + ans)[-m.k:]  # обновить историю (не длиннее окна)
         try:  # запись диалога для цикла
             with open(log, "a", encoding="utf-8") as fh:  # дописать
@@ -142,5 +177,5 @@ def main() -> None:  # главный цикл чата
     print("выход; диалог: {}".format(log if log.exists() else "не записан"))  # итог
 
 
-if __name__ == "__main__":  # запуск
+if __name__ == "__main__":  # главный запуск
     main()  # главный цикл
