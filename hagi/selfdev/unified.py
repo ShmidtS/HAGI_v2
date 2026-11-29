@@ -443,7 +443,6 @@ class Unified:
             worst_info["gate_unprotected"] = _cnt  # отчёт: свёртка причин; молчаливый пропуск не скрыт
             if _flag:  # есть молчащие при измеримых окнах
                 worst_info["gate_unprotected_flagged"] = _flag  # поимённый список
-            worst_info["gate_unprotected"] = [{"name": nm, "windows": w_, "why": why} for nm, w_, why in _unp]  # сообщить в отчёт: молчаливый пропуск скрывал дыру
         _wd = getattr(self, "_worst_decision", None)  # решение гейта по наихудшему домену (заполняет _worst_exceeds; None — гейт не вызывался)
         if _wd:  # решение есть
             worst_info["gate"] = dict(_wd)  # причина отката: anchor (накопленный дрейф от опоры) / worst_growth (прирост) / ok; прежде сохранялся только прирост по среднему, и откат по опоре выглядел как откат при приросте 0.08
