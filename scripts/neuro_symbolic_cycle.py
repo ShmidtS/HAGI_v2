@@ -242,6 +242,12 @@ def main() -> None:
         gr = r.get("growth") or {}  # итог роста ёмкости или пустой словарь
         if gr.get("status") in ("GROW", "ROLLBACK"):  # статус — рост или откат
             print( f"    growth: {gr.get('status')} blocks={gr.get('blocks')} " f"signal={gr.get('signal')} CE {gr.get('ce_before')}->{gr.get('ce_after')}", flush=True, )  # печать статуса и числа блоков # сигнала и CE до и после
+        wd = r.get("widen") or {}  # итог авто-роста ширины по насыщению защиты или пустой словарь
+        if wd.get("status") == "GROW":  # ширина ствола расширена
+            print( f"    widen: {wd.get('d', ['?','?'])[0]}->{wd.get('d', ['?','?'])[1]} rho_free={wd.get('rho')} worst={wd.get('worst')}", flush=True, )  # печать роста ширины, доли свободного градиента и самого насыщенного веса
+        _unp = (u.domains.get(r.get("source")) or {}).get("gate_unprotected")  # старые домены вне защиты гейта: причина -> число (запись книги)
+        if _unp:  # защита гейта молчит хоть для одного старого домена
+            print( "    gate unprotected: " + ", ".join( f"{k}={v}" for k, v in sorted(_unp.items(), key=lambda kv: str(kv[0])) ), flush=True, )  # печать по причинам: молчаливый пропуск не скрыт
 
         chunk, chunk_bytes, files_now = [], 0, 0  # обнулить накопитель куска
   # ---- 2+3. ВЫВОД + СБОРКА: самосборка схем ----
