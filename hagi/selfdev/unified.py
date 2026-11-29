@@ -444,6 +444,9 @@ class Unified:
             worst_info["gate_unprotected"] = _cnt  # отчёт: свёртка причин; молчаливый пропуск не скрыт
             if _flag:  # есть молчащие при измеримых окнах
                 worst_info["gate_unprotected_flagged"] = _flag  # поимённый список
+        _cd = getattr(self, "_catoni_diag", None)  # расхождение радиусов Бернстайна и Катони на старых доменах (заполняет _anchor_exceeds)
+        if _cd:  # домены с опорой есть
+            worst_info["catoni_diag"] = _cd  # диагностика в отчёт приёма: сколько дрейфов Бернстайн пропускает, а Катони видит
         _wd = getattr(self, "_worst_decision", None)  # решение гейта по наихудшему домену (заполняет _worst_exceeds; None — гейт не вызывался)
         if _wd:  # решение есть
             worst_info["gate"] = dict(_wd)  # причина отката: anchor (накопленный дрейф от опоры) / worst_growth (прирост) / ok; прежде сохранялся только прирост по среднему, и откат по опоре выглядел как откат при приросте 0.08
@@ -1449,6 +1452,7 @@ class Unified:
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
         worst, worst_name = float("-inf"), None  # наихудший прирост от опоры
         unprotected: list = []  # домены, которых проверка по опоре НЕ защищает (сообщается в отчёт, а не пропускается молча)
+        _cat: list = []  # диагностика Катони по доменам с опорой: (дрейф, число окон, сумма квадратов отклонений, радиус решения)
         for i, nm in enumerate(names):  # по доменам вектора
             anchor = (self.domains.get(nm) or {}).get("gate_anchor")  # опора домена
             if anchor is None or i + 1 >= len(bounds):  # опоры нет
@@ -1464,9 +1468,26 @@ class Unified:
                 scored = drift - paired_margin_eb(seg - anchor, n_states=(self.WORST_GATE_BONF or sum(1 for j, n_j in enumerate(names) if (self.domains.get(n_j) or {}).get("gate_anchor") is not None and j + 1 < len(bounds) and int(bounds[j + 1]) - int(bounds[j]) >= self.ANCHOR_MIN_WINDOWS)), delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
+            _dd = seg - anchor  # разность CE окон «текущая − опора» этого домена (для диагностики Катони)
+            _cat.append((drift, len(seg), float(((_dd - _dd.mean()) ** 2).sum()), max(0.0, drift - scored)))  # дрейф, окна, сумма квадратов, радиус решения = дрейф − запас
             if scored > worst:  # хуже
                 worst, worst_name = scored, nm  # запомнить
         self._anchor_unprotected = unprotected  # диагностика: домены вне защиты по опоре (попадает в отчёт приёма)
+        # ДИАГНОСТИКА (не решение): радиус Катони σ_upper·√(2·ln(K/α)/n) без члена max|d|. На живой книге он в ~1.8 раза меньше
+        # радиуса эмпирического Бернстайна и помечает старые домены с дрейфом, которые Бернстайн пропускает. Сама граница у
+        # primes не формализована (Probability/Catoni: «внешняя теорема»), а дисперсия здесь — верхняя ОЦЕНКА s²·(1 + 2/√N)
+        # по всем окнам книги, поэтому в правило отката не входит: только отчёт о расхождении двух радиусов.
+        self._catoni_diag = None  # нет доменов с опорой — диагностика пуста
+        if _cat and self.ANCHOR_RADIUS:  # домены с опорой есть и гейт по радиусу включён
+            _N = sum(c[1] for c in _cat)  # всего окон
+            _s2 = sum(c[2] for c in _cat) / max(1, _N - len(_cat))  # дисперсия отклонения от опоры по всем окнам книги
+            _K = max(1, self.WORST_GATE_BONF or len(_cat))  # число проверок (Бонферрони)
+            _sig_up = _s2 * (1.0 + 2.0 / max(1, _N) ** 0.5)  # верхняя оценка дисперсии с запасом 1 + 2/√N
+            _r_cat = [(_sig_up * 2.0 * float(np.log(_K / 0.05)) / c[1]) ** 0.5 for c in _cat]  # радиус Катони на домен: σ_upper·√(2·ln(K/α)/n)
+            _flag = [(round(c[0], 4), c[1]) for c, r in zip(_cat, _r_cat) if c[0] - r > self.WORST_TOL_ROLLBACK]  # домены, которые Катони пометил бы
+            self._catoni_diag = {"domains": len(_cat), "sigma2": round(_s2, 4), "catoni_radius_median": round(float(np.median(_r_cat)), 4), "eb_radius_median": round(float(np.median([c[3] for c in _cat])), 4),  # доменов, дисперсия, медианные радиусы
+                                "eb_blind": int(sum(1 for c in _cat if c[3] > self.WORST_TOL_ROLLBACK)), "eb_flagged": int(sum(1 for c in _cat if c[0] - c[3] > self.WORST_TOL_ROLLBACK)),  # Бернстайн: слепых доменов и помеченных
+                                "catoni_flagged": len(_flag), "catoni_top": sorted(_flag, reverse=True)[:5]}  # Катони: число помеченных и крупнейшие дрейфы
         return (worst > self.WORST_TOL_ROLLBACK), (None if worst_name is None else worst), worst_name  # превышение, величина, домен
 
     def emb_row_weight(self) -> "np.ndarray | None":

@@ -246,6 +246,9 @@ def main() -> None:
         if wd.get("status") == "GROW":  # ширина ствола расширена
             print( f"    widen: {wd.get('d', ['?','?'])[0]}->{wd.get('d', ['?','?'])[1]} rho_free={wd.get('rho')} worst={wd.get('worst')}", flush=True, )  # печать роста ширины, доли свободного градиента и самого насыщенного веса
         _unp = (u.domains.get(r.get("source")) or {}).get("gate_unprotected")  # старые домены вне защиты гейта: причина -> число (запись книги)
+        _cd = (u.domains.get(r.get("source")) or {}).get("catoni_diag")  # расхождение радиусов Бернстайна и Катони (запись книги)
+        if _cd and _cd.get("catoni_flagged"):  # Катони видит дрейфы, которые пропускает радиус решения
+            print( f"    gate diag: Бернстайн радиус {_cd.get('eb_radius_median')} — помечен {_cd.get('eb_flagged')} домен | Катони радиус {_cd.get('catoni_radius_median')} — пометил бы {_cd.get('catoni_flagged')} (дрейфы {[x[0] for x in _cd.get('catoni_top', [])]}) — решение за Бернстайном", flush=True, )  # печать расхождения: граница Катони не формализована, в решение не входит
         if _unp:  # защита гейта молчит хоть для одного старого домена
             print( "    gate unprotected: " + ", ".join( f"{k}={v}" for k, v in sorted(_unp.items(), key=lambda kv: str(kv[0])) ), flush=True, )  # печать по причинам: молчаливый пропуск не скрыт
 
