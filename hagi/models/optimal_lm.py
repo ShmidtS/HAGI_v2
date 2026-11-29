@@ -373,7 +373,7 @@ class HagiOptimalLM:
             from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
         r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout)  # обучить (GPM — из self.gpm_left)
-        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "steps": r["steps"],  # CE до и число шагов
+        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "steps": r["steps"], "holdout_neuro_ce": r.get("holdout_neuro_ce"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
@@ -612,6 +612,19 @@ class HagiOptimalLM:
             lg = lg + ((h_out @ A) @ B_adp) * sc  # низкоранговая добавка
         return lg  # логиты
 
+    def _mix_control(self, tr_arr: np.ndarray, va_arr: np.ndarray, v_starts: np.ndarray, seq_len: int) -> tuple[np.ndarray, np.ndarray] | None:  # вероятности PPM и LZP на контрольных позициях: [окно, позиция, байт]
+        """Символьные эксперты (PPM 0..4 + LZP) учатся по ОБУЧАЮЩЕЙ части, затем идут по контролю подряд; контроль им заранее не виден."""
+        if len(va_arr) < 2 or len(v_starts) == 0:  # контроля нет
+            return None  # смесь невозможна
+        P = MirrorHedgeStreamPredictor(None)  # только символьные эксперты
+        for c in tr_arr.tolist(): P.predict_probs(); P.update(int(c))  # обучающая часть
+        n_pos = len(va_arr) - 1  # число позиций контроля (предсказание байта i + 1)
+        pc = np.empty((n_pos, self.VOCAB), dtype=np.float32); pl = np.empty((n_pos, self.VOCAB), dtype=np.float32)  # PPM и LZP по позициям
+        for i in range(n_pos):  # по позициям контроля
+            P.predict_probs(); pc[i] = P._last[0]; pl[i] = P._last[1]; P.update(int(va_arr[i + 1]))  # распределения до фактического байта
+        idx = (v_starts[:, None] + np.arange(seq_len)[None, :])  # индексы позиций контроля для каждого окна
+        return pc[idx], pl[idx]  # [окно, позиция, байт]
+
     def train_optimal(self, data: bytes, epochs: int = 5, batch: int = 16, seq_len: int = 64,  # обучение
                       lr_muon: float | None = None, lr_adam: float | None = None, momentum: float | None = None, wd: float | None = None,  # шаги, момент, затухание: None — из эволюции (selfdev.evolve.current), иначе заданное значение
                       warmup_frac: float | None = None, min_scale: float | None = None, beta2: float | None = None, max_steps_per_epoch: int | None = None,  # предел масштаба и beta2 — из эволюции при None; потолок шагов на эпоху: None — выводится из данных (один проход потока), иначе внешний бюджет
@@ -646,7 +659,20 @@ class HagiOptimalLM:
         vx = t.as_tensor(np.stack([va_arr[s: s + seq_len] for s in v_starts]), dtype=t.long, device=self.device)  # входы
         vy = t.as_tensor(np.stack([va_arr[s + 1: s + 1 + seq_len] for s in v_starts]), dtype=t.long, device=self.device)  # цели
 
-        def val_ce() -> float:  # контрольная кросс-энтропия на контроле
+        sym_ctl = self._mix_control(tr_arr, va_arr, v_starts, seq_len) if os.environ.get("HAGI_MIX_VAL", "1") != "0" else None  # символьные эксперты контроля (None — контроль только по нейрону)
+        def val_ce() -> float:  # контрольная кросс-энтропия на контроле: смеси нейрона с PPM и LZP (веса экспертов — по ходу контроля, как в потоковом предикторе)
+            with t.no_grad():  # без графа
+                lg = self.forward_seq(vx)  # логиты контрольных окон
+                vyf = vy.reshape(-1); vyf_cpu = vyf.cpu().numpy()  # цели (на устройстве и на процессоре)
+                if sym_ctl is None:  # смесь в контроле выключена (HAGI_MIX_VAL=0)
+                    return float(t.nn.functional.cross_entropy(lg.reshape(-1, self.VOCAB), vyf))  # по нейрону
+                n_ctl = int(vyf_cpu.size); _ar = np.arange(n_ctl)  # число контрольных позиций и их индексы
+                pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)
+                pt = np.stack([pne_np, sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # нейрон, PPM, LZP
+                c = np.concatenate([np.zeros((3, 1)), np.cumsum(np.minimum(10.0, -np.log(np.maximum(pt, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
+                w = np.exp(-0.25 * (c - c.max(axis=0))); w = (1.0 - 0.01 * 3) * (w / w.sum(axis=0)) + 0.01  # веса Хеджа с полом 0.01 (η = 0.25, как в потоковом предикторе)
+                return float(-np.log(np.maximum((w * pt).sum(axis=0), 1e-12)).mean())  # ошибка смеси
+        def neuro_ce() -> float:  # кросс-энтропия ТОЛЬКО нейрона на контроле (для отчёта)
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
         h0 = val_ce(); best_val = h0; best_snap = [p.detach().clone() for p in self.params()]  # до обучения
@@ -730,7 +756,8 @@ class HagiOptimalLM:
                 with t.no_grad():  # без графа
                     for p, q in zip(self.params(), live): p.copy_(q)  # вернуть снимок
         self.spike_off = False  # после обучения спайкинг действует всегда (если задан)
-        return {"val_ce_before": h0, "val_ce_after": best_val, "steps": total_steps,  # итог: CE до/после и число шагов
+        _nh = neuro_ce()  # ошибка нейрона на контроле при выбранных весах
+        return {"val_ce_before": h0, "val_ce_after": best_val, "steps": total_steps, "holdout_neuro_ce": _nh,  # итог: CE до/после и число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
