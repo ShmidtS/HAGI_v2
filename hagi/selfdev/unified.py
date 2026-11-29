@@ -419,7 +419,7 @@ class Unified:
         if pre_layout_diag is not None:  # раскладка «до» есть
             _n_, v_diag = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
-            worst_info = {"worst_growth": w_g, "worst_name": w_n, "mean_gate_blind": bool(w_g is not None and w_g > self.WORST_TOL_ROLLBACK and not regression)}  # средний гейт пропустил, домен просел
+            worst_info.update(worst_growth=w_g, worst_name=w_n, mean_gate_blind=bool(w_g is not None and w_g > self.WORST_TOL_ROLLBACK and not regression))  # средний гейт пропустил, домен просел; update, а не присваивание: gate_unprotected и gate (записаны выше) сохраняются
         if regression:  # регрессия на старых доменах недопустима
             # откат на месте: Unified.load() создал бы новый объект модели и потерял
             # состояние адаптеров и замыкание оптимизатора
