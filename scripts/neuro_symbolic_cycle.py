@@ -284,6 +284,7 @@ def main() -> None:
             if ( thash in solved_tables ):  # задача уже решена в прошлой фиксации: честный повтор
                 prev = solved_tables[thash]  # прежняя схема
                 print( f"  fabric [{task['name']}]: SOLVED earlier " f"[{prev['name']}] — reusing certified circuit", flush=True, )  # печать: решена ранее # ...именем; используется сертифицированная схема # сразу сбросить вывод
+                reused += 1  # повтор ранее сертифицированной схемы: учтён в отчёте
                 circuits.append( { "profile": f"{task['name']}_{thash}", "seed": prev.get("seed", 0), "certified_gen": prev.get( "certified_gen" ), "best": None, "bits": prev.get("bits"), "_reuse_of": prev, } )  # новая запись: имя профиля # зерно прежней схемы или 0 # сертифицированное поколение прежней схемы # генома нет — схема берётся из прежней записи # стоимость в битах # ссылка на прежнюю схему
                 continue  # следующая задача
             res = weave_task( task, seed=5 + i )  # собрать схему эволюцией с зерном 5 + i или None
