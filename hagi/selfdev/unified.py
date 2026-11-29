@@ -321,6 +321,7 @@ class Unified:
         # Снимок весов ДО роста и обучения — по ИМЕНАМ параметров. Позиционный список ломался:
         # рост добавлял блок (params() удлинялся), обучение мог заменить объекты параметров (EMA),
         # и откат копировал чужие тензоры (RuntimeError 48 vs 24) либо не те веса.
+        widen = self._maybe_widen(source, data)  # авто-рост ширины по насыщению GPM (до снимка: расширение логиты не меняет)
         incumbent_state = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # имя -> копия веса
         incumbent_nblocks = len(getattr(self.model, "blocks", []))  # число блоков роста до приёма (откат снимает и блоки, добавленные за приём)
         incumbent_frozen = set(getattr(self.model, "frozen_blocks", set()))  # номера замороженных блоков до приёма
@@ -541,6 +542,7 @@ class Unified:
             "old_ce_pre": old_ce_pre,  # CE на старых доменах ДО приёма (накопление знаний: должна снижаться от чанка к чанку)
             "new_ce_before": new_ce_before,  # CE нового домена до обучения (перенос)
             "growth": growth,  # итог роста ёмкости
+            "widen": widen,  # итог авто-роста ширины по насыщению GPM
             "repair": repair,  # итог ремонта забывания
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
             "regression": entry.get("regression", False),  # была ли регрессия
@@ -695,6 +697,9 @@ class Unified:
     # есть улучшение, но всё ещё > 0 -> ещё один блок.
     MAX_BLOCKS = 4          # всего блоков (включая резерв на починку забывания)
     GROW_BLOCKS = int(os.environ.get("HAGI_GROW_BLOCKS", "2"))  # максимум блоков роста; рост включён: блок — точное тождество (W_d = 0), принимается только по гейту (выигрыш > Бернштейн + цена памяти), иначе откат. HAGI_GROW_BLOCKS=0 выключает
+    WIDEN = int(os.environ.get("HAGI_WIDEN", "1"))  # авто-рост ширины по насыщению GPM: 1 — включён, 0 — выключен
+    WIDEN_RHO = float(os.environ.get("HAGI_WIDEN_RHO", "0.25"))  # порог: доля градиента вне защиты ниже — расширяем
+    WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "64"))  # потолок ширины ствола
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
@@ -853,6 +858,7 @@ class Unified:
             новые координаты не защищены (их ещё никто не занимал). Возвращает старую и новую ширину."""
         import torch as _t  # тензоры
         from hagi.models.optimal_lm import grow_width as _gw  # расширение модели
+        import numpy as _np  # локальный импорт numpy
         m = self.model; d0 = m.dim  # прежняя ширина
         assert (d0 + delta) % m.n_heads == 0, "ширина головы должна остаться целой"  # условие роста
         _gw(m, delta)  # расширить модель (функция сохранена)
@@ -860,16 +866,31 @@ class Unified:
             for nm in ("A_h", "U_o", "B_h"):  # зависящие от ширины
                 q = getattr(fib, nm); out = _t.zeros((q.shape[0] + (delta if nm != "B_h" else 0), q.shape[1] + (delta if nm == "B_h" else 0)), dtype=q.dtype)  # новая форма
                 out[: q.shape[0], : q.shape[1]] = q.detach()  # старые значения на места
-                setattr(fib, nm, _t.nn.Parameter(out))  # заменить
+                setattr(fib, nm, _t.nn.Parameter(out.to(q.device)))  # заменить на устройстве волокна
         for key in ("gpm_left", "gpm_right"):  # базисы GPM: столбцы в пространстве входов/выходов ширины d0
             d = getattr(m, key, None)  # словарь
             if not d:  # нет
                 continue  # дальше
             for nm, U in list(d.items()):  # по базисам
+                if nm == "w_bnd" and U.shape[0] == 2 * d0:  # вес границы: вход [h, h_prev] шириной 2·d0 — та же раскладка блоков, что в grow_width
+                    out = _t.zeros((2 * (d0 + delta), U.shape[1]), dtype=U.dtype, device=U.device)  # новый базис на устройстве старого
+                    out[:d0] = U[:d0]; out[d0 + delta: d0 + delta + d0] = U[d0:]  # блок h и блок h_prev — на свои новые места
+                    d[nm] = out  # заменить
+                    continue  # дальше
                 if U.shape[0] != d0:  # не этой ширины (например, базис b_out или emb по выходу 256)
                     continue  # не трогать
-                out = _t.zeros((d0 + delta, U.shape[1]), dtype=U.dtype); out[:d0] = U  # расширить нулями: новые координаты вне защиты
+                out = _t.zeros((d0 + delta, U.shape[1]), dtype=U.dtype, device=U.device); out[:d0] = U  # расширить нулями на устройстве базиса (иначе на GPU шаг падает): новые координаты вне защиты
                 d[nm] = out  # заменить
+        self.dim = m.dim  # запомнить новую ширину (согласовано с model.dim — иначе сохранение/эволюция видят старую)
+        bank = getattr(self, "adapter_bank", None)  # банк доменных адаптеров: A (r, d), B (d, r), добавка h + (h @ Aᵀ) @ Bᵀ
+        if bank is not None and bank.d == d0:  # банк старой ширины
+            for ad in bank._adapters.values():  # по доменам
+                A, B_adp = (ad.A.detach() if isinstance(ad.A, _t.Tensor) else _np.asarray(ad.A)), (ad.B.detach() if isinstance(ad.B, _t.Tensor) else _np.asarray(ad.B))  # прежние веса (тензор или массив)
+                A1 = _t.zeros((A.shape[0], d0 + delta), dtype=A.dtype) if isinstance(A, _t.Tensor) else _np.zeros((A.shape[0], d0 + delta), dtype=A.dtype)  # новая A
+                B1 = _t.zeros((d0 + delta, B_adp.shape[1]), dtype=B_adp.dtype) if isinstance(B_adp, _t.Tensor) else _np.zeros((d0 + delta, B_adp.shape[1]), dtype=B_adp.dtype)  # новая B
+                A1[:, :d0] = A; B1[:d0] = B_adp  # старое на места: добавка (h @ Aᵀ) @ Bᵀ не меняется
+                ad.A, ad.B = A1.to(A.device) if isinstance(A, _t.Tensor) else A1, B1.to(B_adp.device) if isinstance(B_adp, _t.Tensor) else B1  # заменить (тензор — на своём устройстве)
+            bank.d = m.dim  # новая ширина банка
         return {"d": [d0, m.dim], "params": sum(q.numel() for q in m.params())}  # отчёт
 
     def grow_width(self, d_new: int, h_new: int) -> dict:
@@ -896,6 +917,67 @@ class Unified:
         return {"d": [d0, d1], "h": [m.hidden, h_new],  # вернуть старую/новую dim и hidden ...
                 "params": sum(q.numel() for q in self.model.params())}  # ... и число параметров Σ_q numel(q)
 
+
+    def _maybe_widen(self, source: str, data: bytes) -> dict:
+        """Авто-рост ШИРИНЫ ствола по насыщению защиты GPM ( обзор HAGI-Opt, пункт «GPM-триггер»).
+
+            source: домен, data: его байты. На пробном батче свежего домена считается градиент G
+            каждого матричного веса с базисом GPM U: rho_free = ||(I − UUᵀ)G||²_F / ||G||²_F — доля
+            градиента вне защищённого подпространства, агрегированная по весам. При rho_free < WIDEN_RHO
+            новый домен не помещается в свободные направления без забывания — ширина расширяется ТОЧНО
+            (grow_width_optimal: логиты не меняются, новые координаты вне защиты). Потолок WIDEN_MAX_DIM.
+            Выключено (HAGI_WIDEN=0), базисов нет, данных мало или ширина у потолка — SKIP."""
+        import torch as _t  # локальный импорт torch
+        import numpy as _np  # локальный импорт numpy
+        m = self.model  # модель
+        if not self.WIDEN or getattr(m, "ARCH", "") != "optimal":  # выключено или не та архитектура
+            return {"status": "SKIP", "reason": "off"}  # рост выключен
+        gpm = getattr(m, "gpm_left", None) or {}  # базисы защиты
+        keys = [nm for nm, U in gpm.items() if U is not None and U.shape[1] > 0]  # имена с непустым базисом
+        if not keys or len(data) < m.k + 4096:  # защиты ещё нет или данных мало
+            return {"status": "SKIP", "reason": "no_gpm" if not keys else "small"}  # расти не из-за чего
+        if m.dim >= self.WIDEN_MAX_DIM:  # ширина у потолка
+            return {"status": "SKIP", "reason": "cap", "dim": m.dim}  # дальше не растём
+        delta = m.n_heads * 4  # шаг роста: 4 на голову (24 -> 32 при 2 головах), ширина головы целая
+        if m.dim + delta > self.WIDEN_MAX_DIM:  # шаг не влезает в потолок
+            return {"status": "SKIP", "reason": "cap", "dim": m.dim}  # не расти частично
+        idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64)  # байты в индексы
+        n = len(idx) - m.k - 1  # число начал окон
+        pos = _np.random.default_rng(13).integers(m.k, n, 128)  # 128 начал, зерно 13
+        raw = _t.as_tensor(idx, dtype=_t.long, device=m.device)  # байты тензором
+        pt = _t.as_tensor(pos, dtype=_t.long, device=m.device)  # начала тензором
+        X = raw[pt[:, None] + _t.arange(m.k, device=m.device)[None, :]]  # окна пробного батча
+        y = raw[pt + m.k]  # следующие байты
+        for q in m.params(): q.grad = None  # очистить градиенты (у модели нет zero_grad)
+        _t.nn.functional.cross_entropy(m.logits(X), y).backward()  # градиент свежего домена
+        free = tot = 0.0  # суммы квадратов: вне защиты и весь градиент
+        worst = None  # самый насыщенный вес
+        with _t.no_grad():  # только чтение
+            for nm, q in zip(m.param_names(), m.params()):  # по параметрам
+                if nm not in gpm or q.ndim != 2 or q.grad is None:  # не матрица под защитой
+                    continue  # дальше
+                U = gpm[nm].to(q.device, _t.float64)  # базис (d_in, r)
+                G = q.grad.detach().to(_t.float64)  # градиент (d_out, d_in)
+                if U.shape[0] != G.shape[1]:  # базис другой ширины (например, emb по выходу 256)
+                    continue  # не трогать
+                Gp = G - (G @ U) @ U.T  # проекция на свободное дополнение
+                f, s = float((Gp * Gp).sum()), float((G * G).sum())  # энергии
+                if s <= 1e-30:  # нулевой градиент
+                    continue  # без информации
+                free += f; tot += s  # агрегат по энергии
+                r = f / s  # доля свободного у веса
+                if worst is None or r < worst[1]:  # минимум
+                    worst = (nm, r)  # самый насыщенный
+        for q in m.params(): q.grad = None  # градиенты пробы не нужны обучению
+        if tot <= 1e-30:  # градиента нет вообще
+            return {"status": "SKIP", "reason": "no_grad"}  # расти не из-за чего
+        rho = free / tot  # доля градиента свежего домена вне защиты
+        rep = {"status": "SKIP", "reason": "rho", "rho": round(rho, 4), "dim": m.dim, "worst": worst[0] if worst else None}  # отчёт
+        if rho >= self.WIDEN_RHO:  # свободных направлений хватает
+            return rep  # без роста
+        info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
+        rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"])  # итог роста
+        return rep  # отчёт
 
     def _maybe_grow(self, source: str, data: bytes) -> dict:
         """Добавить блок роста на свежем домене по теории допуска (запас = выигрыш − граница − цена памяти > 0).
