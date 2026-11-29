@@ -657,6 +657,22 @@ class HagiOptimalLM:
         stride = max(1, max_start // batch)  # шаг потока: batch потоков равномерно по домену
         stream_pos = np.array([(i * stride) % max_start for i in range(batch)], dtype=np.int64)  # позиции потоков
         carry: dict = {}  # переносимое состояние GDN (state-carry BPTT: длинный контекст без удлинения T)
+        mix_w = float(os.environ.get("HAGI_MIX_W", "1.0")); mix_st = {"pos": [-1] * batch, "P": [None] * batch}  # вес нейрона в потере смеси (1.0 — только нейрон); символьный предиктор каждого потока
+        def mixed_loss(lg: t.Tensor, by: t.Tensor, starts: np.ndarray) -> t.Tensor:  # потеря смеси: W·p_нейро + (1 − W)·p_симв на верном байте
+            if mix_w >= 1.0:  # смесь выключена — как прежде
+                return t.nn.functional.cross_entropy(lg.reshape(-1, self.VOCAB), by.reshape(-1))  # ошибка нейрона
+            by_np = by.detach().cpu().numpy(); ps = np.empty((batch, seq_len), dtype=np.float64)  # цели и вероятности символьной части
+            for bi, s_ in enumerate(starts.tolist()):  # по потокам (у каждого свой символьный предиктор и своя история)
+                P = mix_st["P"][bi]  # предиктор потока
+                if P is None or mix_st["pos"][bi] != s_:  # первый шаг или поток оборвался (новый старт): прогреть историей до старта
+                    P = mix_st["P"][bi] = MirrorHedgeStreamPredictor(None)  # только символьные эксперты
+                    for c in tr_arr[:s_].tolist(): P.predict_probs(); P.update(int(c))  # история до старта
+                for tt in range(seq_len):  # по позициям окна
+                    p = P.predict_probs(); p = np.maximum(p, 1e-12); c = int(by_np[bi, tt]); ps[bi, tt] = p[c] / p.sum(); P.update(c)  # вероятность верного байта у символьной части
+                mix_st["pos"][bi] = s_ + seq_len  # предиктор на позиции конца окна
+            pne = t.log_softmax(lg.double(), dim=-1).gather(-1, by[..., None])[..., 0].exp()  # вероятность нейрона на верном байте
+            psym = t.as_tensor(ps, device=lg.device)  # символьная часть
+            return -(mix_w * pne + (1.0 - mix_w) * psym).clamp_min(1e-12).log().mean()  # ошибка смеси
         self.bypass_fit(data[:cut])  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (контроль остаётся невидимым)
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
@@ -668,7 +684,7 @@ class HagiOptimalLM:
                 bx = t.as_tensor(np.stack([tr_arr[s: s + seq_len] for s in starts]), dtype=t.long, device=self.device)  # входы
                 by = t.as_tensor(np.stack([tr_arr[s + 1: s + 1 + seq_len] for s in starts]), dtype=t.long, device=self.device)  # цели
                 opt.zero_grad()  # сброс
-                loss = t.nn.functional.cross_entropy(self.forward_seq(bx, state=state).reshape(-1, self.VOCAB), by.reshape(-1))  # потеря по всем T позициям
+                loss = mixed_loss(self.forward_seq(bx, state=state), by, starts)  # потеря по всем T позициям (смесь с символьной частью при HAGI_MIX_W < 1)
                 if QAT_CODED_LAM > 0 and step >= total_steps - QAT_CODED_COOL: loss = loss + QAT_CODED_LAM * coded_size_term(self)  # доводка: веса, которые дешевле кодируются
                 carry = {"S1": state["S1"], "S2": state.get("S2")}  # новое состояние (detached)
                 stream_pos = stream_pos + seq_len  # сдвинуть потоки
@@ -1038,7 +1054,7 @@ class MirrorHedgeStreamPredictor:
         return mix if q is None else (1.0 - self.sem_last) * mix + self.sem_last * q  # смесь с калиброванной долей голоса
 
     def update(self, s: int) -> None:  # после фактического байта s
-        if self.sem_k > 0 and self.st.n > 0 and self._sem_h is not None:  # память включена и позиция была предсказана
+        if self.sem_k > 0 and self.st is not None and self.st.n > 0 and self._sem_h is not None:  # память включена, модель есть и позиция была предсказана
             self.sem_hist.append((self._sem_ok == s, self._sem_model_top == s)); del self.sem_hist[:-64]  # исход: кто угадал (None != s — не угадал)
             self.sem_mem.append((self._sem_h, s)); self._sem_h = None; del self.sem_mem[:-self.sem_cap]  # пара «скрытое, фактический байт»; память ограничена последними sem_cap позициями
         if self._last is not None:  # обновление весов экспертов (Mirror-Hedge по потерям)
