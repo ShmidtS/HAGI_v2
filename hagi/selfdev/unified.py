@@ -1431,10 +1431,12 @@ class Unified:
         from hagi.base.trunk_ops import paired_margin_eb  # радиус: эмпирический Бернстайн
         v_pre, b_pre, n_pre = pre_layout  # вектор «до», границы и имена доменов
         a, b = int(b_pre[n_pre.index(_nm)]), int(b_pre[n_pre.index(_nm) + 1])  # срез окон наихудшего домена
-        radius = paired_margin_eb(v_pre[a:b] - v_post[a:b], n_states=(min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre)), delta=0.05)  # радиус шума разности на его окнах
+        _d = v_pre[a:b] - v_post[a:b]  # разность CE окон наихудшего домена (до − после)
+        radius = paired_margin_eb(_d, n_states=(min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre)), delta=0.05)  # радиус шума разности на его окнах
+        _sig2, _b = float(np.var(_d, ddof=1)), float(np.abs(_d).max())  # множители радиуса (те же определения, что в paired_margin_eb): выборочная дисперсия и max|d|
         self._worst_radius = float(radius)  # диагностика: радиус наихудшего домена
         beyond = bool(grow - radius > self.WORST_TOL_ROLLBACK)  # решение по приросту наихудшего домена
-        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом и дрейфом опоры)
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
