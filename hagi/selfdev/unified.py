@@ -1346,7 +1346,7 @@ class Unified:
                 unprotected.append((nm, len(seg), "few_windows"))  # записать: окон меньше порога, радиус больше любого урона
                 continue  # пропустить
             drift = float(seg.mean() - anchor); se = float(seg.std() / len(seg) ** 0.5)  # прирост от опоры и ошибка среднего
-            if self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + b·L/n, L = ln(Bonf/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
+            if self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 from hagi.base.trunk_ops import paired_margin_eb  # радиус эмпирического Бернстайна
                 scored = drift - paired_margin_eb(seg - anchor, n_states=(self.WORST_GATE_BONF or sum(1 for j, n_j in enumerate(names) if (self.domains.get(n_j) or {}).get("gate_anchor") is not None and j + 1 < len(bounds) and int(bounds[j + 1]) - int(bounds[j]) >= self.ANCHOR_MIN_WINDOWS)), delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
             else:  # прежний запас
