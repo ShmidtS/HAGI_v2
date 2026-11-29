@@ -387,7 +387,7 @@ class HagiOptimalLM:
 
     def logits(self, ctx: t.Tensor) -> t.Tensor:  # логиты следующего байта (B, 256) с адаптером, если задан
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
-        h_out = rms_norm(self.forward_hidden(ctx), self.g_out)  # скрытое последней позиции
+        h_out = self._rms(self.forward_hidden(ctx), self.g_out)  # скрытое последней позиции
         h_out = self._apply_adapter(h_out)  # адаптер домена
         h_last = h_out[:, -1, :]  # последняя позиция
         lg = (h_last @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги
@@ -400,7 +400,7 @@ class HagiOptimalLM:
         return lg  # логиты
 
     def logits_with(self, ctx: t.Tensor, At: t.Tensor, Bt: t.Tensor) -> t.Tensor:  # логиты с явной парой адаптера
-        h_out = rms_norm(self.forward_hidden(ctx), self.g_out)[:, -1, :]  # скрытое последней позиции
+        h_out = self._rms(self.forward_hidden(ctx), self.g_out)[:, -1, :]  # скрытое последней позиции
         lg = ((h_out + (h_out @ At.T) @ Bt.T) @ self.emb.T) * self.out_scale + self.b_out  # с адаптером
         if self.use_bigram_logit_skip:  # скип
             lg = lg + self.B_u[ctx[:, -1]] @ self.B_v  # добавить
@@ -424,7 +424,7 @@ class HagiOptimalLM:
 
     def features(self, ctx: t.Tensor) -> t.Tensor:  # скрытое последней позиции (для голов дистилляции)
         with t.no_grad():  # без графа
-            return rms_norm(self.forward_hidden(ctx), self.g_out)[:, -1, :]  # форма: пакет, ширина
+            return self._rms(self.forward_hidden(ctx), self.g_out)[:, -1, :]  # форма: пакет, ширина
 
 
     ARCH = "optimal"  # имя архитектуры (для Unified.save/load)
@@ -461,8 +461,11 @@ class HagiOptimalLM:
         m, v = self.matrix_and_vec_params()  # группы
         return m + v  # одним списком
 
-    def _rms(self, x: t.Tensor, g: t.Tensor) -> t.Tensor:  # RMSNorm с eps модели
-        return rms_norm(x, g, getattr(self, "rms_eps", 1e-6))  # нормировка
+    def _rms(self, x: t.Tensor, g: t.Tensor) -> t.Tensor:  # RMSNorm с eps модели (все нормировки модели идут через неё)
+        """Нормировка с eps ИМЕННО этой модели. После точного роста ширины grow_width умножает rms_eps на d0/d1
+        (Net2Widen.rms_widen): с eps по умолчанию 1e-6 логиты после роста отличались бы на искусственную невязку
+        (rms_widen_needs_eps). До роста rms_eps = 1e-6 совпадает с умолчанием — поведение то же."""
+        return rms_norm(x, g, getattr(self, "rms_eps", 1e-6))  # нормировка с eps модели
 
     @staticmethod  # статический метод (без self)
     def _trie_put(d: dict, key: bytes, nxt: int) -> None:
@@ -537,7 +540,7 @@ class HagiOptimalLM:
         E = self.emb[x_seq]  # вложения байтов (B, T, d)
         acc = causal_lags(E, self.w_lag, self.LAGS)  # взвешенная сумма лагов
         if capture is not None: capture[id(self.W_loc)] = (E + acc).detach().reshape(-1, d)  # вход W_loc
-        x0 = rms_norm(E + acc @ self.W_loc, self.g_loc)  # локальный признак
+        x0 = self._rms(E + acc @ self.W_loc, self.g_loc)  # локальный признак
         x_m1 = t.cat([t.zeros((B, 1), dtype=t.long, device=x_seq.device), x_seq[:, : T - 1]], dim=1)  # предыдущий байт (0 на позиции 0)
         bi_idx = ((x_m1 * 131) ^ x_seq) % 256  # хэш пары байтов
         if capture is not None: capture[id(self.W_bi)] = self.E_bi[bi_idx].detach().reshape(-1, self.E_bi.shape[1])  # вход W_bi — вложения пары байтов
@@ -561,7 +564,7 @@ class HagiOptimalLM:
         if state is not None: state["S1"] = S1.detach().clone()  # финальное состояние (копия: in-place сброс строк не должен трогать граф)
         y1 = y1.permute(0, 2, 1, 3).reshape(B, T, d)  # в раскладку (B, T, d)
         if self.use_gdn_norm:  # нормировка
-            y1 = rms_norm(y1, self.g_gdn1)  # стабилизирует длинные последовательности
+            y1 = self._rms(y1, self.g_gdn1)  # стабилизирует длинные последовательности
         if capture is not None: capture[id(self.W_go)] = y1.detach().reshape(-1, d)  # вход W_go
         h = h + y1 @ self.W_go  # остаточное соединение
         if self.use_hier_gdn:  # уровень 2
@@ -580,10 +583,10 @@ class HagiOptimalLM:
             if state is not None: state["S2"] = S2.detach().clone()  # финальное состояние (копия)
             y2 = y2.permute(0, 2, 1, 3).reshape(B, T, d)  # в раскладку
             if self.use_gdn_norm:  # нормировка
-                y2 = rms_norm(y2, self.g_gdn2)  # стабилизация
+                y2 = self._rms(y2, self.g_gdn2)  # стабилизация
             if capture is not None: capture[id(self.W_ho)] = y2.detach().reshape(-1, d)  # вход W_ho
             h = h + y2 @ self.W_ho  # остаточное соединение
-        hn = self._spike(rms_norm(h, self.g_mlp))  # перед MLP (со спайкингом, если включён)
+        hn = self._spike(self._rms(h, self.g_mlp))  # перед MLP (со спайкингом, если включён)
         if capture is not None:  # входы W_gate и W_up
             for W in (self.W_gate, self.W_up): capture[id(W)] = hn.detach().reshape(-1, d)  # записать
         g_pre = hn @ self.W_gate  # вентиль
@@ -591,7 +594,7 @@ class HagiOptimalLM:
         h = h + mid @ self.W_down  # основной блок
         if capture is not None: capture[id(self.W_down)] = mid.detach().reshape(-1, mid.shape[-1])  # вход W_down
         for Wg, Wu, Wd in self.blocks:  # дополнительные блоки (zero-init W_down ⇒ тождество)
-            hnb = self._spike(rms_norm(h, self.g_mlp))  # нормированный остаток (со спайкингом, если включён)
+            hnb = self._spike(self._rms(h, self.g_mlp))  # нормированный остаток (со спайкингом, если включён)
             if capture is not None:  # входы блока
                 for W in (Wg, Wu): capture[id(W)] = hnb.detach().reshape(-1, d)  # записать
             g_pre = hnb @ Wg; mid_b = (g_pre * t.sigmoid(g_pre)) * (hnb @ Wu)  # SwiGLU внутри блока
@@ -600,7 +603,7 @@ class HagiOptimalLM:
         return h  # форма: пакет, время, ширина
 
     def forward_seq(self, x_seq: t.Tensor, state: dict | None = None, capture: dict | None = None) -> t.Tensor:  # логиты по всем позициям (B, T, 256); state — перенос состояния GDN между чанками
-        h_out = rms_norm(self.forward_hidden(x_seq, capture=capture, state=state), self.g_out)  # нормированный выход (словарь захвата передаётся внутрь)
+        h_out = self._rms(self.forward_hidden(x_seq, capture=capture, state=state), self.g_out)  # нормированный выход (словарь захвата передаётся внутрь)
         if capture is not None: capture[-1] = h_out.detach().reshape(-1, self.dim)  # вход softmax-головы emb (правое подпространство)
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
@@ -946,7 +949,7 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
     bx = t.as_tensor(np.stack([arr[s: s + 64] for s in starts]), dtype=t.long, device=model.device)  # входы
     by = t.as_tensor(np.stack([arr[s + 1: s + 65] for s in starts]), dtype=t.long, device=model.device)  # цели
     with t.no_grad():  # ствол заморожен
-        h_all = rms_norm(model.forward_hidden(bx), model.g_out)  # форма: окна, 64, ширина
+        h_all = model._rms(model.forward_hidden(bx), model.g_out)  # форма: окна, 64, ширина
         lg_base = (h_all @ model.emb.T) * model.out_scale + model.b_out  # логиты ствола
         if model.use_bigram_logit_skip:  # скип ствола
             lg_base = lg_base + model.B_u[bx] @ model.B_v  # добавить
@@ -970,7 +973,7 @@ def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None
         return float("nan")  # не определено
     x = t.as_tensor(arr[:-1], dtype=t.long, device=model.device)[None]; y = t.as_tensor(arr[1:], dtype=t.long, device=model.device)  # вход и цели
     with t.no_grad():  # без графа
-        h = rms_norm(model.forward_hidden(x), model.g_out)  # скрытое
+        h = model._rms(model.forward_hidden(x), model.g_out)  # скрытое
         lg = (h @ model.emb.T) * model.out_scale + model.b_out  # логиты ствола
         if model.use_bigram_logit_skip: lg = lg + model.B_u[x] @ model.B_v  # скип
         if fib is not None: lg = lg + fib.logits_delta(h, x)  # волокно
@@ -1292,7 +1295,7 @@ class StreamState:
                 if self.n >= lag:  # лаг уже есть в истории (до текущего байта)
                     acc = acc + self.e_buf[-lag] * m.w_lag[li]  # вклад
             self.e_buf = t.cat([self.e_buf[1:], e[None]], dim=0)  # сдвинуть буфер, добавить e
-            x0 = rms_norm(e + acc @ m.W_loc, m.g_loc)  # локальный признак
+            x0 = m._rms(e + acc @ m.W_loc, m.g_loc)  # локальный признак
             bi_idx = ((self.x_prev * 131) ^ b) % 256  # хэш пары (предыдущий, текущий)
             self.x_prev = b  # запомнить
             h = x0 + m.E_bi[bi_idx] @ m.W_bi  # с биграммным признаком
@@ -1309,7 +1312,7 @@ class StreamState:
             self.S1 = aS + bb[:, None, None] * ((v - Sk).unsqueeze(-1) @ k.unsqueeze(-2))  # запись: aS + β (v − aS k) kᵀ
             y1 = (self.S1 @ q.unsqueeze(-1)).squeeze(-1).reshape(d)  # выход уровня 1
             if m.use_gdn_norm:  # нормировка
-                y1 = rms_norm(y1, m.g_gdn1)  # стабилизация
+                y1 = m._rms(y1, m.g_gdn1)  # стабилизация
             h = h + y1 @ m.W_go  # остаток
             if m.use_hier_gdn:  # уровень 2
                 p_bnd = t.sigmoid(t.cat([h, self.h_prev]) @ m.w_bnd + m.b_bnd)  # вероятность границы, (1)
@@ -1324,14 +1327,14 @@ class StreamState:
                 self.S2 = aS2 + b2[:, None, None] * ((v2 - Sk2).unsqueeze(-1) @ k2.unsqueeze(-2))  # каноническая запись
                 y2 = (self.S2 @ q2.unsqueeze(-1)).squeeze(-1).reshape(d)  # выход
                 if m.use_gdn_norm:  # нормировка
-                    y2 = rms_norm(y2, m.g_gdn2)  # стабилизация
+                    y2 = m._rms(y2, m.g_gdn2)  # стабилизация
                 h = h + y2 @ m.W_ho  # остаток
                 self.h_prev = h_before  # h_prev следующего шага — скрытое ДО уровня 2 (как в forward_hidden: cat([h, h_prev]) с h_prev = h_t−1 после уровня 1)
-            hn = m._spike(rms_norm(h, m.g_mlp))  # перед MLP (со спайкингом, если включён — как в forward_hidden)
+            hn = m._spike(m._rms(h, m.g_mlp))  # перед MLP (со спайкингом, если включён — как в forward_hidden)
             h = h + swiglu(hn, m.W_gate, m.W_up, m.W_down)  # основной блок
             for Wg, Wu, Wd in m.blocks:  # дополнительные блоки
-                h = h + swiglu(m._spike(rms_norm(h, m.g_mlp)), Wg, Wu, Wd)  # добавить
-            h_out = rms_norm(h, m.g_out)  # выходное скрытое
+                h = h + swiglu(m._spike(m._rms(h, m.g_mlp)), Wg, Wu, Wd)  # добавить
+            h_out = m._rms(h, m.g_out)  # выходное скрытое
             self.h_out = h_out.detach().float().cpu()  # выходное скрытое позиции (ключ семантической памяти)
             h_out = m._apply_adapter(h_out[None])[0]  # доменный адаптер, если задан
             lg = (h_out @ m.emb.T) * m.out_scale + m.b_out  # логиты
