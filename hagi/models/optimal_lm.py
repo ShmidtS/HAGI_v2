@@ -352,10 +352,10 @@ class HagiOptimalLM:
             prompt = prompt.encode("utf-8")  # в байты
         if len(prompt) < self.k:  # контекст короче окна
             prompt = b" " * (self.k - len(prompt)) + prompt  # дополнить пробелами слева
-        g = t.Generator().manual_seed(int(seed))  # генератор
         buf = list(prompt[-self.k:])  # окно
         out = bytearray()  # результат
         with t.no_grad():  # без графа
+            g = t.Generator(device=self.device).manual_seed(int(seed))  # генератор на устройстве модели (сэмплирование на GPU требует генератор GPU)
             for _ in range(int(n_bytes)):  # по байтам
                 lg = self.forward_seq(t.as_tensor(buf, dtype=t.long)[None])[:, -1, :][0]  # логиты последней позиции
                 if temp <= 1e-6:  # жадно
@@ -640,6 +640,8 @@ class HagiOptimalLM:
         # прежние 32 первых окна покрывали лишь 2 КБ из десятков КБ хвоста нового домена, и оценка
         # контроля была шумной (замер в цикле: контроль 0.82 при CE всего хвоста 0.41).
         _n_val = min(VAL_WINDOWS, max(1, len(va_arr) // seq_len))  # число контрольных окон (VAL_WINDOWS из среды HAGI_VAL_WINDOWS)
+        if len(va_arr) < seq_len + 1:  # хвост контроля короче окна + цель (короткий текст): дополнить нулями, иначе входы и цели разной длины
+            va_arr = np.concatenate([va_arr, np.zeros(seq_len + 1 - len(va_arr), dtype=va_arr.dtype)])  # до длины окно + 1
         v_starts = (np.arange(0, max(1, len(va_arr) - seq_len - 1), seq_len)[:_n_val] if len(va_arr) // seq_len <= VAL_WINDOWS else (np.linspace(0, len(va_arr) - seq_len - 1, _n_val)).astype(np.int64))  # старты: подряд, если окон не больше лимита, иначе равномерно по хвосту
         vx = t.as_tensor(np.stack([va_arr[s: s + seq_len] for s in v_starts]), dtype=t.long, device=self.device)  # входы
         vy = t.as_tensor(np.stack([va_arr[s + 1: s + 1 + seq_len] for s in v_starts]), dtype=t.long, device=self.device)  # цели
