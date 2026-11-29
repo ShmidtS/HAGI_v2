@@ -493,8 +493,8 @@ class Unified:
         entry["regression"] = bool(regression)  # записать флаг регрессии
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # записать время обучения
-        if growth.get("status") == "GROW":  # вырос новый блок
-            entry["growth"] = growth  # записать итог роста
+        if growth.get("status") != "SKIP" or growth.get("reason") == "cap":  # блок прогрет (принят или снят) либо рост остановлен лимитом слотов
+            entry["growth"] = growth  # записать итог роста: причину остановки лимитом видно по книге
         if repair["rounds"]:  # были раунды ремонта
             entry["repair"] = repair  # записать итог ремонта
         self.save()  # сохранить веса и книгу
@@ -883,7 +883,7 @@ class Unified:
         # остаток — резерв починки забывания. При общем лимите рост за 4 куска
         # забрал все 4 слота, и починка 55 следующих кусков была заблокирована.
         if len(getattr(m, "blocks", [])) >= self.GROW_BLOCKS or len(data) < m.k + 4096:  # блоков уже >= GROW_BLOCKS либо данных меньше k + 4096
-            return {"status": "SKIP"}  # рост пропускается
+            return {"status": "SKIP", "reason": "cap" if len(getattr(m, "blocks", [])) >= self.GROW_BLOCKS else "small"}  # рост пропускается: cap — слоты роста заняты, small — данных меньше k + 4096
         idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64)  # байты в целые индексы [0..255]
         n = len(idx) - m.k - 1  # число валидных начал окон: n = len − k − 1
         # Сигнал ёмкости на пробном батче свежего домена
