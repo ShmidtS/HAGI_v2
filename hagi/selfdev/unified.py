@@ -496,6 +496,13 @@ class Unified:
         entry["tail_mean_post"] = tail_mean_post  # среднее по хвостам после
         if self.ANCHOR_GATE and not rolled_back:  # домен принят: запомнить опору — его CE на равномерной сетке окон (сопоставимо с замером гейта)
             entry["gate_anchor"] = self._domain_gate_ce(source)  # опора CE домена при приёме
+            if getattr(self, "PAIRED_ANCHOR", False):  # парная опора: вектор CE окон нового домена ИЗ ВЕКТОРА ГЕЙТА (те же окна, что проверяет гейт)
+                _pn, _pv = self._old_domains_ce_vec(exclude=None)  # вектор гейта после приёма (новый домен уже в книге)
+                if _pv is not None and source in (_pn or []):  # домен вошёл в вектор
+                    _bi = list(_pn).index(source); _bb = list(getattr(self, "_vec_bounds", []))  # индекс и границы раскладки
+                    if _bi + 1 < len(_bb):  # раскладка не оборвана
+                        entry["gate_anchor_vec"] = [float(x) for x in _pv[int(_bb[_bi]):int(_bb[_bi + 1])]]  # сегмент домена — вектор опоры
+                        entry["gate_anchor"] = float(np.mean(entry["gate_anchor_vec"]))  # скаляр — среднее того же вектора (согласован с парным)
         elif self.ANCHOR_GATE:  # домен откатован: опоры нет (знания не установлены)
             entry.pop("gate_anchor", None)  # убрать опору, если была
         # Честная мера переноса: CE на хвосте САМОГО домена (последние 8192 байтов, вне
@@ -713,6 +720,10 @@ class Unified:
     ANCHOR_GATE = os.environ.get("HAGI_ANCHOR_GATE", "1") == "1"  # гейт по опоре (включён): прирост CE старого домена считается от его CE при приёме (gate_anchor), а не от «до этого приёма» — видит накопление за много приёмов; только домены с опорой
     ANCHOR_SE_MULT = 4.0  # запас на шум в ошибках среднего (одна константа для условия и величины)
     ANCHOR_RADIUS = os.environ.get("HAGI_ANCHOR_RADIUS", "1") == "1"  # запас по опоре — односторонний радиус Бернстайна вместо 4·SE (PROPOSAL 38)
+    # Парная опора (PairedGain: разности «после − до» на ОДНИХ И ТЕХ ЖЕ окнах). Без вектора опоры радиус считается по отклонению
+    # окон от СКАЛЯРА опоры — это разброс окон домена (СКО ~1.9), а не шум изменения: на живой книге радиус 0.51 > допуска
+    # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
+    PAIRED_ANCHOR = os.environ.get("HAGI_PAIRED_ANCHOR", "0") == "1"  # парная опора: хранить ВЕКТОР CE окон и считать парный радиус
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
@@ -1442,12 +1453,15 @@ class Unified:
         made = 0  # счётчик
         for i, nm in enumerate(names):  # по доменам вектора
             entry = self.domains.get(nm) or {}  # запись книги
-            if entry.get("gate_anchor") is not None or entry.get("rolled_back") or i + 1 >= len(bounds):  # опора есть, домен откатан или раскладка оборвалась
+            _has_vec = entry.get("gate_anchor_vec") is not None  # вектор опоры уже записан
+            if (entry.get("gate_anchor") is not None and (not getattr(self, "PAIRED_ANCHOR", False) or _has_vec)) or entry.get("rolled_back") or i + 1 >= len(bounds):  # опора есть (и вектор при парной опоре), домен откатан или раскладка оборвана
                 continue  # пропустить
             seg = v_pre[int(bounds[i]):int(bounds[i + 1])]  # окна домена
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: проверка по нему всё равно слепа
                 continue  # пропустить
             entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_backfilled"] = True; made += 1  # опора на текущем состоянии
+            if getattr(self, "PAIRED_ANCHOR", False):  # парная опора: ВЕКТОР CE окон (для парного радиуса «после − до» на тех же окнах)
+                entry["gate_anchor_vec"] = [float(x) for x in seg]  # те же окна, что проверяет гейт
         return made  # итог
 
 
@@ -1458,9 +1472,11 @@ class Unified:
         гейт слеп к дрейфу и видит только разрушение ≥ ~1 ната.
         всё равно даёт ~3% ложных срабатываний (замер, шум окна 1.6), при 64 и более — ноль."""
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
+        from hagi.base.trunk_ops import paired_margin_eb  # радиус эмпирического Бернстайна (общий для решения и диагностики)
         worst, worst_name = float("-inf"), None  # наихудший прирост от опоры
         unprotected: list = []  # домены, которых проверка по опоре НЕ защищает (сообщается в отчёт, а не пропускается молча)
         _cat: list = []  # диагностика Катони по доменам с опорой: (дрейф, число окон, сумма квадратов отклонений, радиус решения)
+        _paired: list = []  # диагностика парной опоры: (домен, окна, дрейф, парный радиус, СКО разности)
         for i, nm in enumerate(names):  # по доменам вектора
             anchor = (self.domains.get(nm) or {}).get("gate_anchor")  # опора домена
             if anchor is None or i + 1 >= len(bounds):  # опоры нет
@@ -1471,8 +1487,13 @@ class Unified:
                 unprotected.append((nm, len(seg), "few_windows"))  # записать: окон меньше порога, радиус больше любого урона
                 continue  # пропустить
             drift = float(seg.mean() - anchor); se = float(seg.std() / len(seg) ** 0.5)  # прирост от опоры и ошибка среднего
-            if self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
-                from hagi.base.trunk_ops import paired_margin_eb  # радиус эмпирического Бернстайна
+            _avec = (self.domains.get(nm) or {}).get("gate_anchor_vec") if getattr(self, "PAIRED_ANCHOR", False) else None  # вектор опоры (парная проверка), если включена и сохранена
+            if _avec is not None and len(_avec) == len(seg):  # окна те же: парная разность «после − до» по каждому окну
+                _pd = np.asarray(seg, dtype=float) - np.asarray(_avec, dtype=float)  # разность CE на ОДНИХ И ТЕХ ЖЕ окнах
+                drift = float(_pd.mean()); se = float(_pd.std() / len(_pd) ** 0.5)  # прирост — среднее парных разностей
+                _paired.append((nm, len(seg), drift, float(paired_margin_eb(_pd, n_states=max(1, self.WORST_GATE_BONF or len(names)), delta=0.05)), float(_pd.std())))  # диагностика парного радиуса
+                scored = drift - _paired[-1][3]  # парный радиус: шум разности, а не разброс окон домена
+            elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 scored = drift - paired_margin_eb(seg - anchor, n_states=(self.WORST_GATE_BONF or sum(1 for j, n_j in enumerate(names) if (self.domains.get(n_j) or {}).get("gate_anchor") is not None and j + 1 < len(bounds) and int(bounds[j + 1]) - int(bounds[j]) >= self.ANCHOR_MIN_WINDOWS)), delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
@@ -1486,6 +1507,13 @@ class Unified:
         # primes не формализована (Probability/Catoni: «внешняя теорема»), а дисперсия здесь — верхняя ОЦЕНКА s²·(1 + 2/√N)
         # по всем окнам книги, поэтому в правило отката не входит: только отчёт о расхождении двух радиусов.
         self._catoni_diag = None  # нет доменов с опорой — диагностика пуста
+        self._paired_diag = None  # диагностика парной опоры: пуста, пока нет векторов опор
+        if _paired:  # есть домены с вектором опоры
+            _pr = np.array([p[3] for p in _paired])  # парные радиусы
+            self._paired_diag = {"domains": len(_paired), "radius_median": round(float(np.median(_pr)), 4), "radius_max": round(float(_pr.max()), 4),  # парный радиус
+                                 "blind": int((_pr > self.WORST_TOL_ROLLBACK).sum()), "flagged": int(sum(1 for p in _paired if p[2] - p[3] > self.WORST_TOL_ROLLBACK)),  # слепых и помеченных
+                                 "sd_median": round(float(np.median([p[4] for p in _paired])), 4),  # СКО парной разности — шум изменения модели
+                                 "top": sorted([(round(p[2], 4), p[0]) for p in _paired], reverse=True)[:5]}  # крупнейшие дрейфы
         if _cat and self.ANCHOR_RADIUS:  # домены с опорой есть и гейт по радиусу включён
             _N = sum(c[1] for c in _cat)  # всего окон
             _s2 = sum(c[2] for c in _cat) / max(1, _N - len(_cat))  # дисперсия отклонения от опоры по всем окнам книги
