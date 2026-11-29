@@ -374,7 +374,8 @@ class HagiOptimalLM:
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
         r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout)  # обучить (GPM — из self.gpm_left)
         return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "steps": r["steps"],  # CE до и число шагов
-                "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac")}  # порог спайкинга и доля нулей  # как у HNet
+                "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
+                "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
     # ---- доменный адаптер в стиле HNet: h_out ← h_out + (h_out @ Aᵀ) @ Bᵀ, A (r, d), B (d, r) ----
     def _apply_adapter(self, h_out: t.Tensor) -> t.Tensor:  # применить доменный адаптер к нормированному скрытому

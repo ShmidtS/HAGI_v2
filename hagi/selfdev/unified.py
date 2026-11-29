@@ -485,6 +485,7 @@ class Unified:
         rolled_back = bool(regression or tail_gate)  # приём откатан целиком (регрессия старых или рост средней CE хвостов): в модели веса ДО приёма
 
         entry["rolled_back"] = rolled_back  # признак: домен записан в книге, но модель его не обучала
+        entry["weights"] = " ".join(str(r.get("weights")) for r in reps)  # веса по повторам обучения (snapshot | ema): какие в модели
         entry["ce"] = (self._tail_ce(data) if rolled_back else ce)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
         entry["tail_gate"] = tail_gate  # признак отката по хвостам
         entry["tail_mean_pre"] = tail_mean_pre  # среднее по хвостам до приёма
