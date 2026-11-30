@@ -716,6 +716,7 @@ class HagiOptimalLM:
         mix_star = [1.0, None]  # вес нейрона в смеси (точный минимум на контроле) и CE ТОЛЬКО нейрона на последнем контроле
         best = [float("inf"), float("inf")]  # лучший кандидат: [CE нейрона, CE смеси] — снимок выбирается по ДВУМ условиям
         MIX_TOL = 1.01  # условие по смеси: CE смеси кандидата не хуже лучшей более чем на 1 % (относительно)
+        vec_n: np.ndarray = np.zeros(vy.shape[0]); vec_m: np.ndarray = np.zeros(vy.shape[0])  # потери по окнам последнего замера: нейрон и смесь (PairedGain: парные разности по окнам)
         def val_ce() -> float:  # контрольная кросс-энтропия на контроле: смесь нейрона с символьной частью, вес нейрона — минимум выпуклой F(W)
             with t.no_grad():  # без графа
                 lg = self.forward_seq(vx)  # логиты контрольных окон
@@ -723,6 +724,7 @@ class HagiOptimalLM:
                 if sym_ctl is None:  # смесь в контроле выключена (HAGI_MIX_VAL=0)
                     ce_n = float(t.nn.functional.cross_entropy(lg.reshape(-1, self.VOCAB), vyf))  # по нейрону
                     mix_star[1] = ce_n; best[1] = ce_n  # нейрон и смесь совпадают: условие по смеси тривиально
+                    vec_n[:] = (-np.log(t.softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[np.arange(vyf_cpu.size), vyf_cpu])).reshape(vy.shape[0], -1).mean(axis=1); vec_m[:] = vec_n.copy()  # потери по окнам (нейрон = смеси)
                     return ce_n  # по нейрону
                 n_ctl = int(vyf_cpu.size); _ar = np.arange(n_ctl)  # число контрольных позиций и их индексы
                 pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)
@@ -738,16 +740,25 @@ class HagiOptimalLM:
                     else: a_ = x1_  # F(x₁) > F(x₂): минимум в [x₁, b] — нужно строго меньше, границы не пересекаются
                 mix_star[0] = (a_ + b_) / 2  # вес нейрона — точный минимум на контроле
                 mix_star[1] = float(-np.log(np.maximum(pne_np, 1e-12)).mean())  # CE ТОЛЬКО нейрона на тех же логитах (без нового прохода)
+                vec_n[:] = (-np.log(np.maximum(pne_np, 1e-12))).reshape(vy.shape[0], -1).mean(axis=1); vec_m[:] = (-np.log(np.maximum(mix_star[0] * pne_np + (1.0 - mix_star[0]) * q, 1e-12))).reshape(vy.shape[0], -1).mean(axis=1)  # потери ПО ОКНАМ: нейрон и смесь (для парного радиуса)
                 return fW(mix_star[0])  # ошибка смеси в точке минимума
         def better(ce_n: float, ce_m: float) -> bool:  # кандидат лучше текущего лучшего: ДВА условия сразу
             # Выбор только по смеси слеп к ослаблению нейрона: ошибка смеси ≤ −log q − log(1 − W) при ЛЮБОМ нейроне, на
             # деградацию нейрона она реагирует не сильнее W·Δp/((1 − W)·q) (MixWeights.mix_gate_blind). Поэтому снимок
             # обязан улучшать нейрон, а смесь — не ухудшать (два условия, PairedGain.admit_two_conditions_false_le).
-            return ce_n < best[0] and ce_m <= best[1] * MIX_TOL  # нейрон строго лучше, смесь не хуже допуска
+            # Парный радиус (PairedGain.admit_two_conditions_false_le, PROPOSAL 53): кандидат лучше лучшего на ОДНИХ окнах
+            # контроля больше, чем радиус Бернштейна разности; дельта/2 на каждое условие => ложный приём <= alpha_mix + alpha_neu.
+            from hagi.base.trunk_ops import paired_margin_eb  # радиус разности по окнам
+            if not best_vec_ready[0] or len(vec_n) < 8:  # нет вектора лучшего (первый замер) или окон мало — точечное правило
+                return ce_n < best[0] and ce_m <= best[1] * MIX_TOL  # нейрон строго лучше, смесь не хуже допуска
+            d_n = best_vec[0] - vec_n; d_m = best_vec[1] - vec_m  # выигрыш по окнам (положительный = лучше)
+            r_n = paired_margin_eb(d_n, n_states=1, delta=0.025); r_m = paired_margin_eb(d_m, n_states=1, delta=0.025)  # радиусы, дельта/2 на условие
+            return bool(d_n.mean() - r_n > 0.0 and d_m.mean() - r_m > -MIX_TOL * best[1])  # нейрон значимо лучше, смесь не хуже допуска значимо
         def neuro_ce() -> float:  # кросс-энтропия ТОЛЬКО нейрона на контроле (для отчёта)
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
-        h0 = val_ce(); best_val = h0; best[:] = [mix_star[1], h0]; best_snap = [p.detach().clone() for p in self.params()]  # до обучения
+        best_vec: list = [np.zeros(vy.shape[0]), np.zeros(vy.shape[0])]; best_vec_ready = [False]  # потери лучшего по окнам и признак «вектор есть»
+        h0 = val_ce(); best_val = h0; best[:] = [mix_star[1], h0]; best_snap = [p.detach().clone() for p in self.params()]  # до обучения; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # и по окнам
         if len(tr_arr) < seq_len + 1:  # обучающая часть короче окна + цель: дополнить нулями (иначе срезы потоков короче окна)
             tr_arr = np.concatenate([tr_arr, np.zeros(seq_len + 1 - len(tr_arr), dtype=tr_arr.dtype)])  # до длины окно + 1
         max_start = max(1, len(tr_arr) - seq_len - 1)  # число стартов
@@ -804,7 +815,7 @@ class HagiOptimalLM:
                 loss.backward(); opt.step()  # градиент и шаг
                 if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
                     hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
-                    if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]  # снимок лучше по двум условиям
+                    if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок лучше по двум условиям (и по окнам)
                     if log_every and (step + 1) % log_every == 0: print(f"  шаг {step + 1}/{total_steps}: потеря {float(loss):.4f}, контроль {hv:.4f}", flush=True)  # прогресс
                 continue  # следующий шаг
             starts = rng.integers(0, max_start, size=batch)  # случайные старты
@@ -818,7 +829,7 @@ class HagiOptimalLM:
             if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
                 hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
                 if better(hn, hv):  # лучше по двум условиям
-                    best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]  # снимок
+                    best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок (и по окнам)
                 if log_every and (step + 1) % log_every == 0:  # печать
                     print(f"  шаг {step + 1}/{total_steps}: потеря {float(loss):.4f}, контроль {hv:.4f}", flush=True)  # прогресс
         with t.no_grad():  # восстановить лучший
@@ -835,7 +846,7 @@ class HagiOptimalLM:
             ev = val_ce(); en = mix_star[1]  # контроль средних весов: смесь и ТОЛЬКО нейрон
             _pick = {"snapshot": list(_snap), "ema": [float(en), float(ev)]}  # записать оба контроля: [нейрон, смесь]
             if better(en, ev):  # средние лучше снимка по двум условиям
-                best_val, picked, best[:] = ev, "ema", [en, ev]  # взять их
+                best_val, picked, best[:] = ev, "ema", [en, ev]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # взять их (и по окнам)
             else:  # снимок лучше
                 with t.no_grad():  # без графа
                     for p, q in zip(self.params(), live): p.copy_(q)  # вернуть снимок
