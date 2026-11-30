@@ -494,15 +494,10 @@ class Unified:
         entry["tail_gate"] = tail_gate  # признак отката по хвостам
         entry["tail_mean_pre"] = tail_mean_pre  # среднее по хвостам до приёма
         entry["tail_mean_post"] = tail_mean_post  # среднее по хвостам после
-        if self.ANCHOR_GATE and not rolled_back:  # домен принят: запомнить опору — его CE на равномерной сетке окон (сопоставимо с замером гейта)
-            entry["gate_anchor"] = self._domain_gate_ce(source)  # опора CE домена при приёме
-            if getattr(self, "PAIRED_ANCHOR", False):  # парная опора: вектор CE окон нового домена ИЗ ВЕКТОРА ГЕЙТА (те же окна, что проверяет гейт)
-                _pn, _pv = self._old_domains_ce_vec(exclude=None)  # вектор гейта после приёма (новый домен уже в книге)
-                if _pv is not None and source in (_pn or []):  # домен вошёл в вектор
-                    _bi = list(_pn).index(source); _bb = list(getattr(self, "_vec_bounds", []))  # индекс и границы раскладки
-                    if _bi + 1 < len(_bb):  # раскладка не оборвана
-                        entry["gate_anchor_vec"] = [float(x) for x in _pv[int(_bb[_bi]):int(_bb[_bi + 1])]]  # сегмент домена — вектор опоры
-                        entry["gate_anchor"] = float(np.mean(entry["gate_anchor_vec"]))  # скаляр — среднее того же вектора (согласован с парным)
+        if self.ANCHOR_GATE and not rolled_back:  # домен принят: опора — CE на ПОЛНОЙ стабильной сетке окон домена
+            _gv = self._domain_gate_ce_vec(source)  # вектор CE на полной сетке (срезы гейта — её подсетки: одни окна)
+            if _gv is not None:  # домен достаточно длинный
+                entry["gate_anchor"] = float(_gv.mean()); entry["gate_anchor_vec"] = [float(x) for x in _gv]  # скалярная и парная опора из одного вектора
         elif self.ANCHOR_GATE:  # домен откатован: опоры нет (знания не установлены)
             entry.pop("gate_anchor", None)  # убрать опору, если была
         # Честная мера переноса: CE на хвосте САМОГО домена (последние 8192 байтов, вне
@@ -732,8 +727,8 @@ class Unified:
     # Парная опора (PairedGain: разности «после − до» на ОДНИХ И ТЕХ ЖЕ окнах). Без вектора опоры радиус считается по отклонению
     # окон от СКАЛЯРА опоры — это разброс окон домена (СКО ~1.9), а не шум изменения: на живой книге радиус 0.51 > допуска
     # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
-    PAIRED_ANCHOR = os.environ.get("HAGI_PAIRED_ANCHOR", "0") == "1"  # парная опора: хранить ВЕКТОР CE окон и считать парный радиус
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
+    PAIRED_MIGRATE_PER_CALL = int(os.environ.get("HAGI_PAIRED_MIGRATE", "32"))  # сколько доменов за вызов перевести на парную опору (вектор на полной сетке)
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
@@ -1315,8 +1310,9 @@ class Unified:
             exclude: домен, который не меряем; max_domains: не более стольких
             доменов (None — настройка OLD_GATE_DOMAINS, 0 — все домены). Если доменов
             больше лимита — сначала обученные (с измеренной ce), остаток случайными
-            необученными; rng(11). Число окон на домен = OLD_GATE_WINDOWS / число доменов
-            (от 16 до 256). Ошибка разности CE на одних окнах убывает как 1/√(окон): при 2048
+            необученными; rng(11). Число окон на домен = OLD_GATE_WINDOWS / число доменов (16..4096);
+            начала — подмножество ПОЛНОЙ стабильной сетки домена (_gate_window_starts), поэтому окно
+            домена одно и то же между раскладками: парная разность «после − опора» всегда на одних окнах.
             (16 окон на домен из 138) она 0.16 ната и все превышения порога 0.25 — шум; при 32768
             (237 окон) она 0.044, и превышения значимы. В каждом домене равномерно распределённые
             неперекрывающиеся окна:
@@ -1358,8 +1354,7 @@ class Unified:
                 # ложный выигрыш). Условие независимости: шаг не меньше длины окна.
                 budget = self.OLD_GATE_WINDOWS; cap = 4096  # бюджет и потолок окон на домен (на книге радиус запаса: 975 окон -> 0.54, 4000 -> 0.18 ната)
                 w = int(min(cap, max(16, budget // max(1, len(sample)))))  # окон на домен: бюджет делится поровну, не меньше 16 и не больше потолка  # окон на домен: бюджет делится поровну, не меньше 16 и не больше 256 (при 32768 и 138 доменах — 237)
-                step = max(k, n // w)  # шаг начал: max(k, ⌊n/w⌋) — окна не перекрываются
-                sel = np.arange(0, n, step)[:w]  # начала 0, step, 2·step, ..., не более w
+                sel = self._gate_window_starts(n, w, k)  # начала окон — подмножество ПОЛНОЙ стабильной сетки домена (шаг не меньше k: окна не перекрываются)
                 X = np.stack([idx[i:i + k] for i in sel])  # окна X_i = idx[i..i+k−1]
                 y = idx[sel + k]  # ответы y_i = idx[i + k]
                 dev = getattr(self.model, "device", "cpu")  # устройство модели
@@ -1440,6 +1435,38 @@ class Unified:
                 worst, worst_name = grow, nm  # запомнить
         return (None, None) if worst_name is None else (worst, str(worst_name))  # итог
 
+    WINDOW_GRID_REF = 564  # опорное число окон полной сетки домена: бюджет 282600 / 501 домен — при текущей книге срезы побитно прежние
+
+    @classmethod  # позиции зависят только от (n, w, k) — одна сетка между раскладками (число доменов, exclude)
+    def _gate_window_positions(cls, n: int, w: int | None, k: int) -> tuple["np.ndarray", int]:  # (позиции, длина полной сетки)
+        """Позиции неперекрывающихся окон в полной стабильной сетке шага max(k, n // WINDOW_GRID_REF); при w —
+            каждое m-е окно, m = ceil(len / w), не более w (при w >= len — вся сетка). Любой срез — подмножество
+            одной сетки, поэтому парная разность «после − опора» всегда на одних и тех же окнах (PairedGain)."""
+        step = max(int(k), n // cls.WINDOW_GRID_REF); starts = np.arange(0, n, step)[:cls.WINDOW_GRID_REF]; nf = len(starts)  # полная сетка: не более WINDOW_GRID_REF окон
+        if w is None or int(w) >= nf:  # окно вмещает всю сетку
+            return np.arange(nf), nf  # вся сетка
+        m = int(-(-nf // int(w)))  # округление вверх: len / w
+        return np.arange(0, nf, m)[:int(w)], nf  # подсетка с шагом m — те же окна
+
+    @classmethod  # начала окон — та же сетка
+    def _gate_window_starts(cls, n: int, w: int | None = None, k: int = 64) -> "np.ndarray":  # начала окон
+        pos, _nf = cls._gate_window_positions(n, w, k); step = max(int(k), n // cls.WINDOW_GRID_REF)  # позиции и шаг
+        return pos * step  # начала = позиция * шаг
+
+    def _domain_gate_ce_vec(self, name: str) -> "np.ndarray | None":  # CE домена на ПОЛНОЙ стабильной сетке окон
+        """Вектор CE домена на полной стабильной сетке (та же сетка, что у гейта старых доменов):
+            среднее — скалярная опора, вектор — парная опора (радиус разности на одних окнах)."""
+        k_ = self.model.k  # длина контекста
+        idx = np.frombuffer(self._domain_bytes(name, self.domains.get(name, {})), dtype=np.uint8).astype(np.int64)  # индексы
+        if len(idx) < k_ + 64:  # короче контекста
+            return None  # не мерить
+        sel = self._gate_window_starts(len(idx) - k_, k=k_)  # полная сетка
+        dev = getattr(self.model, "device", "cpu"); t = self.model.t  # устройство и torch
+        X = np.stack([idx[i:i + k_] for i in sel]); y = idx[sel + k_]  # окна и ответы
+        with t.no_grad():  # без графа
+            ce = t.nn.functional.cross_entropy(self.model.logits(t.as_tensor(X, dtype=t.long, device=dev)), t.as_tensor(y, dtype=t.long, device=dev), reduction="none")  # CE по окнам
+        return ce.double().cpu().numpy()  # вектор float64
+
     def _domain_gate_ce(self, name: str, windows: int = 237) -> float | None:  # средняя CE домена на равномерной сетке окон
         """Средняя CE домена на равномерно распределённых неперекрывающихся окнах (та же конструкция, что у гейта старых доменов)."""
         import torch as _t  # тензоры
@@ -1462,18 +1489,23 @@ class Unified:
         поэтому сравнение парное по окнам). Опора фиксирует текущее состояние: накопленный дрейф
         остаётся, дальнейший прирост останавливается. Возвращает число достроенных опор."""
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
-        made = 0  # счётчик
+        made = 0; migrated = 0  # счётчики опор и миграций на парную опору
         for i, nm in enumerate(names):  # по доменам вектора
             entry = self.domains.get(nm) or {}  # запись книги
-            _has_vec = entry.get("gate_anchor_vec") is not None  # вектор опоры уже записан
-            if (entry.get("gate_anchor") is not None and (not getattr(self, "PAIRED_ANCHOR", False) or _has_vec)) or entry.get("rolled_back") or i + 1 >= len(bounds):  # опора есть (и вектор при парной опоре), домен откатан или раскладка оборвана
+            if entry.get("rolled_back") or i + 1 >= len(bounds):  # откатован или раскладка оборвана
                 continue  # пропустить
             seg = v_pre[int(bounds[i]):int(bounds[i + 1])]  # окна домена
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: проверка по нему всё равно слепа
                 continue  # пропустить
-            entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_backfilled"] = True; made += 1  # опора на текущем состоянии
-            if getattr(self, "PAIRED_ANCHOR", False):  # парная опора: ВЕКТОР CE окон (для парного радиуса «после − до» на тех же окнах)
-                entry["gate_anchor_vec"] = [float(x) for x in seg]  # те же окна, что проверяет гейт
+            if entry.get("gate_anchor") is None:  # опоры нет — скаляр из сегмента вектора «до» (на текущем состоянии)
+                entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_backfilled"] = True; made += 1  # опора на текущем состоянии
+            elif entry.get("gate_anchor_vec") is not None or migrated >= self.PAIRED_MIGRATE_PER_CALL:  # вектор уже есть либо лимит миграции за вызов
+                continue  # пропустить
+            migrated += 1; _bv = self._domain_gate_ce_vec(nm)  # вектор CE на полной сетке домена
+            if _bv is not None:  # домен достаточно длинный
+                # Опора фиксирует ТЕКУЩЕЕ состояние (как и при обратном достроении опор): накопленный дрейф остаётся,
+                # дальнейший прирост останавливается. Иначе исторический дрейф старого домена откатывал бы каждый новый приём.
+                entry["gate_anchor"] = float(_bv.mean()); entry["gate_anchor_vec"] = [float(x) for x in _bv]  # скаляр и вектор из одной сетки
         return made  # итог
 
 
@@ -1499,11 +1531,12 @@ class Unified:
                 unprotected.append((nm, len(seg), "few_windows"))  # записать: окон меньше порога, радиус больше любого урона
                 continue  # пропустить
             drift = float(seg.mean() - anchor); se = float(seg.std() / len(seg) ** 0.5)  # прирост от опоры и ошибка среднего
-            _avec = (self.domains.get(nm) or {}).get("gate_anchor_vec") if getattr(self, "PAIRED_ANCHOR", False) else None  # вектор опоры (парная проверка), если включена и сохранена
-            if _avec is not None and len(_avec) == len(seg):  # окна те же: парная разность «после − до» по каждому окну
-                _pd = np.asarray(seg, dtype=float) - np.asarray(_avec, dtype=float)  # разность CE на ОДНИХ И ТЕХ ЖЕ окнах
+            _afull = (self.domains.get(nm) or {}).get("gate_anchor_vec")  # опора на ПОЛНОЙ сетке (если записана)
+            _pos, _nf = ((self._gate_window_positions(len(self._domain_bytes(nm, self.domains[nm])) - self.model.k, len(seg), self.model.k)) if _afull is not None else (None, None))  # позиции окон seg в полной сетке — только если опора есть
+            if _afull is not None and _nf == len(_afull) and len(_pos) == len(seg):  # опора и сегмент — на одних окнах: парная разность «после − до»
+                _pd = np.asarray(seg, dtype=float) - np.asarray(_afull, dtype=float)[_pos]  # разность CE на ОДНИХ И ТЕХ ЖЕ окнах
                 drift = float(_pd.mean()); se = float(_pd.std() / len(_pd) ** 0.5)  # прирост — среднее парных разностей
-                _paired.append((nm, len(seg), drift, float(paired_margin_eb(_pd, n_states=max(1, self.WORST_GATE_BONF or len(names)), delta=0.05)), float(_pd.std())))  # диагностика парного радиуса
+                _paired.append((nm, len(seg), drift, float(paired_margin_eb(_pd, n_states=max(1, self.WORST_GATE_BONF or len(names)), delta=self.ANCHOR_ALPHA)), float(_pd.std())))  # диагностика парного радиуса
                 scored = drift - _paired[-1][3]  # парный радиус: шум разности, а не разброс окон домена
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 scored = drift - paired_margin_eb(seg - anchor, n_states=(self.WORST_GATE_BONF or sum(1 for j, n_j in enumerate(names) if (self.domains.get(n_j) or {}).get("gate_anchor") is not None and j + 1 < len(bounds) and int(bounds[j + 1]) - int(bounds[j]) >= self.ANCHOR_MIN_WINDOWS)), delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
@@ -1610,15 +1643,14 @@ class Unified:
                 return True  # откат (накопление недопустимо)
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
             return grow > self.WORST_TOL_ROLLBACK  # превышен допуск
-        from hagi.base.trunk_ops import paired_margin_eb, paired_margin_wr  # радиус: эмпирический Бернстайн (по умолчанию) или без возвращения (HAGI_RADIUS=wr)
+        from hagi.base.trunk_ops import paired_margin_eb  # доказуемый радиус разности: эмпирический Бернстайн
         v_pre, b_pre, n_pre = pre_layout  # вектор «до», границы и имена доменов
         a, b = int(b_pre[n_pre.index(_nm)]), int(b_pre[n_pre.index(_nm) + 1])  # срез окон наихудшего домена
         _d = v_pre[a:b] - v_post[a:b]  # разность CE окон наихудшего домена (до − после)
         _n_st = (min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre))  # число кандидатов в поправке Бонферрони
-        # Радиус шума разности: по умолчанию эмпирический Бернстайн (путь побитно прежний);
-        # HAGI_RADIUS=wr — ЭВРИСТИКА без возвращения (не сертификат: выборочная дисперсия, окна подряд): не зависит от max|d|,
-        # на живой книге теснее в ~1.6 раза (медиана 0.365 против 0.580 при n_states = 16), допуск 0.25 не снимает. Только эксперимент.
-        radius = (paired_margin_wr(_d, n_states=_n_st, delta=0.05) if os.environ.get("HAGI_RADIUS", "eb").strip().lower() == "wr" else paired_margin_eb(_d, n_states=_n_st, delta=0.05))  # радиус шума разности на его окнах
+        # Радиус шума разности — эмпирический Бернстайн с поправкой Бонферрони;
+        # эвристика без возвращения удалена: выборочная дисперсия и подряд идущие окна не дают сертификата.
+        radius = paired_margin_eb(_d, n_states=_n_st, delta=0.05)  # радиус шума разности
         _sig2, _b = float(np.var(_d, ddof=1)), float(np.abs(_d).max())  # множители радиуса (те же определения, что в paired_margin_eb): выборочная дисперсия и max|d|
         self._worst_radius = float(radius)  # диагностика: радиус наихудшего домена
         beyond = bool(grow - radius > self.WORST_TOL_ROLLBACK)  # решение по приросту наихудшего домена

@@ -74,7 +74,6 @@ EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк 
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "0") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
-ROTATE_GATE = os.environ.get("HAGI_ROTATE_GATE", "0") == "1"  # в quantize_model поворот Адамара матрицы решает когерентностный гейт rotate_gate_blocks (HadamardIncoherence.rotate_if_measured_better), а не глобальный use_had; ТОЛЬКО для матриц без второй стадии (см. _st2). По умолчанию ВЫКЛЮЧЕН: в живом режиме (bits 2, row_score, inputs — вторая стадия у всех прочих матриц) не применяется ни к одной матрице (разница 0); без второй стадии (EMB_ROWS2 0, без inputs) — −11.8…−16.8 % на 4 группах, но с row_score + inputs всего −4.5…−5.4 % (1 матрица). СОВМЕСТНО со второй стадией ВРЕДИТ: bits 2, EMB_ROWS2 128, row_score: +3.553 без гейта -> +4.152 с гейтом (поворот ломает согласование весов строк/входов в исходных координатах и остатка в повёрнутых); bits 2 без весов, EMB_ROWS2 128/192: +0.162/+0.293
 # Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
 # ИЗМЕРЕНО (живая книга, копия, ingest свежего домена с повтором, 501 старый): момент генома 0.865 против 0 —
 # names[-1] x12 эпох: worst_growth 0.127 -> 0.099, CE нового 0.9739 -> 0.9735; names[-4] x12: 0.698 -> 0.148,
@@ -210,24 +209,15 @@ class HybridMuonAdamW:
         self.gpm_right: dict[str, t.Tensor] = {}  # ИМЯ веса -> базис правого подпространства (столбцы)
         self._scale = 1.0  # множитель шага (косинусное расписание)
         # Экспоненциальное среднее весов (EMA): сглаживает шум шагов; в конце обучения сравнивается
-        # с лучшим снимком по контролю и берётся лучшее. Замер (3 зерна, код): лучший снимок
+        # с лучшим снимком по контролю и берётся лучшее. Замер (3 зерна, код): снимок без EMA
         # 0.545/0.531/0.499 против EMA 0.493/0.499/0.497.
-        self.use_ema = os.environ.get("HAGI_EMA", "1") != "0"  # включено по умолчанию; HAGI_EMA=0 выключает
-        self.ema: list[t.Tensor] | None = ([p.detach().clone().float() for p in self.mats + self.vecs] if self.use_ema else None)  # копии весов для среднего
-        # Сброс момента Muon при АНТИКОГЕРЕНТНОСТИ (HAGI_MOMENTUM_RESET=1; по умолчанию выключен — путь прежний).
-        # ИЗМЕРЕНО (живая книга, ingest свежего домена с повтором): _interleave_replay чередует куски по 4096, а batch потоков
-        # стартуют равномерно => в одном батче окна РАЗНЫХ доменов; буфер момента ~5·||g|| несёт смесь прежних батчей.
-        # Правило (ТЕОРЕМНОЕ, momentum_anticoh_of_strong): если mu·<buf, g> < −||g||², т.е. <g, g + mu·buf> < 0 — шаг вдоль
-        # момента первого порядка идёт ВВЕРХ — то buf := g (reset: m = g даёт ровно ||g||² тяги), иначе прежнее buf := mu·buf + g.
-        # Более слабое условие <buf, g> < 0 (момент лишь теряет сигнал, momentum_cross_domain) ИЗМЕРЕНО И ОТКЛОНЕНО: на живом
-        # прогоне (719 шаг·матрица) оно сбрасывает в 9.5 % случаев, из них 68 % — слабая антикогерентность (−0.2 < cos < 0,
-        # момент ещё полезен), теоремное — лишь 0.3 %. A/B names[-1] x12 (worst_growth): теоремный reset 0.085; слабый — 0.150;
-        # без сброса 0.127; mu = 0 — 0.099 (CE нового во всех ~0.974). Долю сбросов показывает momentum_resets (по МАТРИЦАМ, не шагам).
-        # Adam-ветка (vecs: exp_avg/exp_avg_sq) не затронута: Muon-матрицы в неё не входят, а её шаг и так принимается
-        # измеренным backtrackAccept. Момент генома 0.865 против 0 на трёх конфигурациях: worst_growth 0.127/0.698/0.170 против
-        # 0.099/0.148/0.132, CE нового не хуже (0.9735/1.1107/0.9731 против 0.9739/1.1117/0.9739).
-        self.momentum_reset = os.environ.get("HAGI_MOMENTUM_RESET", "0") == "1"  # сброс момента при антикогерентности
-        self.momentum_resets = 0  # счётчик сбросов, суммарно ПО МАТРИЦАМ за все шаги (диагностика; не число шагов)
+        self.ema: list[t.Tensor] = [p.detach().clone().float() for p in self.mats + self.vecs]  # копии весов для среднего
+        # Сброс момента Muon при антикогерентности: если mu·<buf, g> < −||g||², шаг вдоль
+        # момента первого порядка идёт вверх, поэтому buf := g; иначе прежнее buf := mu·buf + g.
+        # Правило доказано формально и измерено на живой книге: забывание ниже на 3/3 конфигурациях
+        # (0.085/0.526/0.118 против 0.127/0.698/0.170 без сброса), CE нового домена не хуже.
+        # Слабое условие <buf, g> < 0 отклонено: оно сбрасывает полезный момент (9.5 % шагов против 0.3 %).
+        self.momentum_resets = 0  # диагностика: число сбросов, суммарно по матрицам за все шаги
 
     def zero_grad(self) -> None:  # сбросить градиенты
         for p in self.mats + self.vecs:  # по всем параметрам
@@ -255,13 +245,12 @@ class HybridMuonAdamW:
                 Ul, Ur = self.gpm_left.get(self.names[idx]), self.gpm_right.get(self.names[idx])  # подпространства веса (по имени)
                 g = self._proj_out(p.grad.float(), Ul, Ur)  # градиент вне защищённого подпространства
                 buf = self.m_buf[idx]  # буфер момента
-                if self.momentum_reset and self.momentum * float((buf * g).sum()) < -float((g * g).sum()):  # ТЕОРЕМНОЕ условие: mu·<buf, g> < −||g||² — момент тянет ВВЕРХ; произведение вычисляется только при флаге
-                    buf.copy_(g)  # reset: m = g — полный сигнал нового батча
+                if self.momentum * float((buf * g).sum()) < -float((g * g).sum()):  # антикогерентность: момент тянет вверх
+                    buf.copy_(g)  # сброс: полный сигнал нового градиента
                     self.momentum_resets += 1  # учесть сброс
-                    upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация (buf = g)
-                else:  # когерентно (или сброс выключен) — прежний путь
+                else:  # когерентный момент сохраняется
                     buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
-                    upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация
+                upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
                 upd = self._proj_out(upd, Ul, Ur)  # шаг не заходит в подпространство
@@ -288,11 +277,10 @@ class HybridMuonAdamW:
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW с проекцией
                 p.copy_((p.float() - upd_v).to(p.dtype))  # записать
-            if self.ema is not None:  # EMA включён
                 d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99
-                with t.no_grad():  # без графа
-                    for e, p_ in zip(self.ema, self.mats + self.vecs):  # по всем параметрам (и без градиента тоже)
-                        e.mul_(d).add_((1.0 - d) * p_.detach().float())  # среднее: e умножить на d и прибавить (1−d)·p
+            with t.no_grad():  # без графа
+                for e, p_ in zip(self.ema, self.mats + self.vecs):  # по всем параметрам (и без градиента тоже)
+                    e.mul_(d).add_((1.0 - d) * p_.detach().float())  # среднее: e умножить на d и прибавить (1−d)·p
 
 
 class HagiOptimalLM:
@@ -739,8 +727,6 @@ class HagiOptimalLM:
             # Выбор только по смеси слеп к ослаблению нейрона: ошибка смеси ≤ −log q − log(1 − W) при ЛЮБОМ нейроне, на
             # деградацию нейрона она реагирует не сильнее W·Δp/((1 − W)·q) (MixWeights.mix_gate_blind). Поэтому снимок
             # обязан улучшать нейрон, а смесь — не ухудшать (два условия, PairedGain.admit_two_conditions_false_le).
-            if os.environ.get("HAGI_PICK", "two") == "mix":  # прежнее правило (только для сравнения на стенде): лучший по смеси
-                return ce_m < best[1]  # нейрон не учитывается — слепота mix_gate_blind
             return ce_n < best[0] and ce_m <= best[1] * MIX_TOL  # нейрон строго лучше, смесь не хуже допуска
         def neuro_ce() -> float:  # кросс-энтропия ТОЛЬКО нейрона на контроле (для отчёта)
             with t.no_grad():  # без графа
@@ -1306,24 +1292,29 @@ def quantize_model(model: "HagiOptimalLM", bits: int = 4, use_had: bool = True, 
         if not isinstance(p, t.nn.Parameter) or p.ndim != 2:  # только 2D
             continue  # дальше
         W = p.detach().cpu().numpy()  # в numpy
-        _had = use_had  # поворот этой матрицы: по умолчанию — глобальный флаг
         # вторая стадия этой матрицы будет? (условие дословно как ниже: emb с EMB_ROWS2; прочие с STAGE2_ROWS и inputs)
         _st2 = (name == "emb" and EMB_ROWS2 not in ("0", 0, False)) or (name != "emb" and STAGE2_ROWS and inputs is not None and inputs.get(name) is not None)  # типы операндов: str|int|bool — как в условии ниже
-        if ROTATE_GATE and not _st2:  # когерентностный гейт (HadamardIncoherence): только без второй стадии — с ней поворот ломает согласование весов строк/входов (исходные координаты) и остатка (повёрнутые): bits 2, EMB_ROWS2 128, row_score: +3.553 без гейта -> +4.152 с гейтом
-            from hagi.base.trunk_ops import rotate_gate_blocks  # гейт по блокам (rotate_if_measured_better)
-            _had = bool(rotate_gate_blocks(W)["rotate"])  # решение машины, не глобальный флаг
+        # Когерентностный гейт Адамара (HadamardIncoherence.rotate_if_measured_better): критерий — cohSq, не норма.
+        # Применяется ТОЛЬКО к словарю emb: его строки не вращаются (rotate_rows=False), поэтому вторая стадия
+        # (HadamardRotateInvariant.two_stage_rot_both) и вес строк row_score остаются в исходных координатах —
+        # поворот согласован. На прочих матрицах (поворот строк, inputs) гейт измеренно вредит CE: +0.36 nat
+        # (choose_emb_rows2, bits 2, row_score + inputs); на emb: 5.835 -> 5.305 (−9 %) при том же k.
+        from hagi.base.trunk_ops import rotate_gate_blocks  # гейт по блокам входной оси
+        _had = use_had or (name == "emb" and bool(rotate_gate_blocks(W)["rotate"]))  # решение машины по cohSq
         par, Q = quant_per_row(W, bits=bits, use_had=_had, rotate_rows=(name != "emb"))  # emb — по словарю не вращать
         if name == "emb" and EMB_ROWS2 not in ("0", 0, False):  # вторая стадия для строк словаря с наибольшей ошибкой (только при выгрузке)
             res = W - dequant_per_row(par, Q); contrib = (res.astype(np.float64) ** 2).sum(axis=1) * ((row_score or {}).get(name) if (row_score or {}).get(name) is not None else 1.0); order = np.argsort(-contrib)  # остаток первой стадии, умноженный на вес строки (если задан); строки по убыванию
             if EMB_ROWS2 == "auto" and (row_score or {}).get(name) is not None:  # auto с весами строк: вклады спадают круто (c_31/c_0 = 0.018 при частотном весе), относительный порог даёт 0-1 строку
                 raise ValueError("EMB_ROWS2=auto несовместим с row_score: задайте число строк или выберите k по цене (Unified.choose_emb_rows2)")  # явный отказ вместо молчаливого 0 строк
             n_rows = (int(sum(1 for i in order if contrib[i] >= EMB_ROWS2_MIN_FRAC * contrib[order[0]])) if EMB_ROWS2 == "auto" else int(EMB_ROWS2)); rows2 = order[:min(n_rows, W.shape[0])]  # auto — пока предельный вклад не ниже доли от наибольшего; иначе — заданное число
-            par2, Q2 = quant_per_row(res[rows2], bits=bits, use_had=use_had, rotate_rows=False)  # вторая стадия: квантование остатка (чего первая стадия не восстановила)
+            par2, Q2 = quant_per_row(res[rows2], bits=bits, use_had=_had, rotate_rows=False)  # вторая стадия: остаток в тех же координатах (входная ось повёрнута тем же H)
             par["rows2"] = [int(i) for i in rows2]; par["par2"] = par2; par["Q2"] = Q2; nbytes_extra = Q2.size * (2 if bits == 2 else 4) // 8 + par2["scales"].nbytes  # вторая стадия отдельно (основная Q не меняется); её объём
         n2 = STAGE2_ROWS if name != "emb" and inputs is not None and inputs.get(name) is not None else 0  # строк второй стадии для этой матрицы
         if n2 > 0:  # вторая стадия прочих матриц по эмпирическому вкладу в логит
             res = W - dequant_per_row(par, Q); X = np.asarray(inputs[name], dtype=np.float64)  # остаток и входы (N, in)
             contrib = (X ** 2).mean(axis=0) * (res ** 2).mean(axis=1); rows2 = np.argsort(-contrib)[:min(n2, W.shape[0])]  # строки с наибольшим средним квадратом вклада (вес хранится как вход×выход: строка — вход, вклад строки i = средний квадрат x_i · средний квадрат R[i, :])
+            X = np.asarray(inputs[name], dtype=np.float64)  # остаток и входы (N, in)
+            contrib = (X ** 2).mean(axis=0) * (res ** 2).mean(axis=1); rows2 = np.argsort(-contrib)[:min(n2, W.shape[0])]  # строки с наибольшим средним квадратом вклада (вес хранится как вход×выход: строка — вход, вклад строки i = средни
             par2, Q2 = quant_per_row(res[rows2], bits=bits, use_had=use_had, rotate_rows=(name != "emb"))  # вторая стадия: квантование остатка
             par["rows2"] = [int(i) for i in rows2]; par["par2"] = par2; par["Q2"] = Q2  # сохранить
             nbytes += Q2.size * (2 if bits == 2 else 4) // 8 + par2["scales"].nbytes  # её объём
