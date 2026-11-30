@@ -1284,7 +1284,6 @@ def quantize_model(model: "HagiOptimalLM", bits: int = 4, use_had: bool = True, 
             nbytes += Q2.size * (2 if bits == 2 else 4) // 8 + par2["scales"].nbytes  # её объём
         par["Q"] = Q; par["dtype"] = str(p.dtype); out[name] = par; nbytes += Q.size * (2 if bits == 2 else 4) // 8 + par["scales"].nbytes  # объём
         if name == "emb" and "Q2" in par:  # у словаря есть вторая стадия
-            nbytes += nbytes_extra  # прибавить её объём        if name == "emb" and "Q2" in par:  # у словаря есть вторая стадия
             nbytes += nbytes_extra  # прибавить её объём
     return out, nbytes  # вернуть
 
