@@ -110,6 +110,25 @@ def rotate_gate(w: np.ndarray) -> dict:  # w — вектор длины 2^k
     before, after = (coh_sq(w), coh_sq(hw))  # когерентности до и после: (cohSq(w), cohSq(H w))
     return {'cohSq_before': before, 'cohSq_after': after, 'rotate': after < before, 'energy_ratio': float((hw * hw).sum() / (w * w).sum()) if (w * w).sum() > 0 else 1.0}  # словарь: обе когерентности, решение rotate = after < before и отношение энергий ‖H w‖²/‖w‖² (1 при нулевой энергии)
 
+def rotate_gate_blocks(W: np.ndarray, block: int = 0) -> dict:  # W — матрица; block — размер блока входной оси (0 — наибольший из степеней двойки, делящий число столбцов, не выше 64)
+    """Когерентностный гейт Адамара для МАТРИЦЫ по блокам входной оси (HadamardIncoherence.rotate_if_measured_better,
+    обобщение rotate_gate с вектора длины 2^k на блочный поворот quant_per_row).
+
+        Для каждого блока b строк: rotate = (cohSq(H·b) < cohSq(b)). Возврат: share — доля блоков,
+        где поворот снижает когерентность; rotate = (share > 0.5); block — использованный размер.
+        rotate_hurts_constant: константный блок поворот концентрирует — такие гейт отбраковывает."""
+    W = np.asarray(W, dtype=float)  # в вещественную матрицу
+    c = W.shape[1] if W.ndim == 2 else 0  # число столбцов (входная ось)
+    bc = block if block > 0 else max((b for b in (64, 32, 16, 8, 4, 2) if c % b == 0), default=1)  # блок: как в quant_per_row
+    if W.ndim != 2 or bc <= 1:  # не матрица или поворот невозможен (степень двойки не делит)
+        return {'share': 0.0, 'rotate': False, 'block': bc, 'cohSq_before': coh_sq(W), 'cohSq_after': coh_sq(W)}  # гейт закрыт
+    H = sylvester(int(np.log2(bc))).astype(float)  # целочисленная Адамара размера bc
+    blk = W.reshape(W.shape[0], c // bc, bc); rot = (blk @ H).reshape(W.shape[0], c // bc, bc)  # блоки и повёрнутые блоки
+    better = np.array([coh_sq(rot[a, j]) < coh_sq(blk[a, j]) for a in range(W.shape[0]) for j in range(c // bc)])  # по блокам: поворот снижает когерентность
+    return {'share': float(better.mean()) if better.size else 0.0, 'rotate': bool(better.size and better.mean() > 0.5), 'block': bc,  # доля и решение
+            'cohSq_before': coh_sq(W), 'cohSq_after': coh_sq(rot.reshape(W.shape))}  # когерентности всей матрицы до и после (диагностика)
+
+
 # ---- РОСТ СТВОЛА ОСТАТОЧНЫМИ БЛОКАМИ ----
 
 class ResidualBlock:  # остаточный блок: y = x + γ·h(x)

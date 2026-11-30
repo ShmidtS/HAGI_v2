@@ -74,6 +74,7 @@ EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк 
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "0") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
+ROTATE_GATE = os.environ.get("HAGI_ROTATE_GATE", "1") == "1"  # в quantize_model поворот Адамара каждой матрицы решает когерентностный гейт rotate_gate_blocks (HadamardIncoherence.rotate_if_measured_better), а не глобальный use_had; 0 — прежний путь. Замер через реальную quantize_model (4 бита, 4 группы по 6 доменов, 115 200 окон каждая, живой путь use_had = False): потеря CE +0.891/+0.737/+0.768/+0.876 без поворота -> +0.786/+0.613/+0.734/+0.800 по гейту (−11.8 % / −16.8 % / −4.3 % / −8.7 %, лучше в 4 из 4), объём тот же (13 142 Б), повёрнуты 11 матриц из 22; поворот всюду = +4.965 (модель разрушена)
 QAT_CODED_LAM = float(os.environ.get("HAGI_QAT_CODED_LAM", "0"))  # вес слагаемого объёма кода на доводке (PROPOSAL 37): байты не меньше энтропии гистограммы уровней; 1e-2 — включено, 0 — выключено
 QAT_CODED_COOL = int(os.environ.get("HAGI_QAT_CODED_COOL", "20"))  # число последних шагов обучения с этим слагаемым
 _QAT_LEVELS = (-3.0, -1.0, 1.0, 3.0)  # уровни квантования с шагом 2 (по построчной шкале max|w|/3)
@@ -1267,7 +1268,11 @@ def quantize_model(model: "HagiOptimalLM", bits: int = 4, use_had: bool = True, 
         if not isinstance(p, t.nn.Parameter) or p.ndim != 2:  # только 2D
             continue  # дальше
         W = p.detach().cpu().numpy()  # в numpy
-        par, Q = quant_per_row(W, bits=bits, use_had=use_had, rotate_rows=(name != "emb"))  # emb — по словарю не вращать
+        _had = use_had  # поворот этой матрицы: по умолчанию — глобальный флаг
+        if ROTATE_GATE:  # когерентностный гейт (HadamardIncoherence): поворот только если он снижает когерентность более чем в половине блоков входной оси
+            from hagi.base.trunk_ops import rotate_gate_blocks  # гейт по блокам (rotate_if_measured_better)
+            _had = bool(rotate_gate_blocks(W)["rotate"])  # решение машины, не глобальный флаг
+        par, Q = quant_per_row(W, bits=bits, use_had=_had, rotate_rows=(name != "emb"))  # emb — по словарю не вращать
         if name == "emb" and EMB_ROWS2 not in ("0", 0, False):  # вторая стадия для строк словаря с наибольшей ошибкой (только при выгрузке)
             res = W - dequant_per_row(par, Q); contrib = (res.astype(np.float64) ** 2).sum(axis=1) * ((row_score or {}).get(name) if (row_score or {}).get(name) is not None else 1.0); order = np.argsort(-contrib)  # остаток первой стадии, умноженный на вес строки (если задан); строки по убыванию
             if EMB_ROWS2 == "auto" and (row_score or {}).get(name) is not None:  # auto с весами строк: вклады спадают круто (c_31/c_0 = 0.018 при частотном весе), относительный порог даёт 0-1 строку
