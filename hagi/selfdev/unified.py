@@ -1658,8 +1658,12 @@ class Unified:
         from hagi.base.trunk_ops import paired_margin_eb_clipped  # клип-EB (PairedGain.admit_false_le_clipped), пока только диагностика
         _cl = {c_: (lambda _r, _t: float(np.clip(_d, None, c_).mean() - _t - _r))(*paired_margin_eb_clipped(_d, c=c_, n_states=_n_st, delta=0.05)) for c_ in (1.0, 2.5)}  # нижняя граница выигрыша с b = 2c вместо max|d|; c — априорные константы
         _cl_scored = _cl[1.0]  # основная (c = 1.0)
-        beyond = bool(grow - radius > self.WORST_TOL_ROLLBACK)  # решение по приросту наихудшего домена
-        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": bool(-_cl_scored - self.WORST_TOL_ROLLBACK > 0.0), "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+        # Решение — Clipped-EB (PairedGain.admit_false_le_clipped + clip_lower_one_sided; clip_one_sided_le_sym:
+        # односторонний хвост <= симметричного, граница никогда не слабее прежней EB с b = max|d|). При тяжёлом хвосте
+        # (|d| до 6–14 nat) EB-радиус 0.9–2.1 пропускал прирост наихудшего домена 1.8 nat (mean_gate_blind);
+        # Clipped c = 1.0 (априорная константа) даёт b = 2c и измеренный отрицательный хвост.
+        beyond = bool(-_cl_scored - self.WORST_TOL_ROLLBACK > 0.0)  # прирост за вычетом сертифицированного шума (Clipped-EB)
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
