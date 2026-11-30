@@ -10,6 +10,7 @@ from __future__ import annotations  # аннотации не вычисляют
 
 import math  # квадратный корень, косинус, число пи
 import os  # переменные окружения
+import sys  # стандартный поток ошибок (предупреждения обучения)
 from typing import Any  # произвольный тип
 
 import numpy as np  # численные массивы
@@ -379,7 +380,7 @@ class HagiOptimalLM:
             from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
         r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout)  # обучить (GPM — из self.gpm_left)
-        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "steps": r["steps"], "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
+        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "steps": r["steps"], "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
@@ -796,7 +797,10 @@ class HagiOptimalLM:
                     for p, q in zip(self.params(), live): p.copy_(q)  # вернуть снимок
         self.spike_off = False  # после обучения спайкинг действует всегда (если задан)
         _nh = neuro_ce()  # ошибка нейрона на контроле при выбранных весах
-        return {"val_ce_before": h0, "val_ce_after": best_val, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после и число шагов
+        _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
+        if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
+            print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
+        return {"val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
