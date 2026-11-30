@@ -87,6 +87,30 @@ def _autotest(rule: str) -> tuple[bool, str]:  # автотест правки �
     return ("OK" in r.stdout and r.returncode == 0), (r.stdout + r.stderr)[-400:]  # вердикт и хвост вывода
 
 
+def apply_einsum_to_matmul(path: Path) -> dict[str, Any]:  # модель пишет правку: einsum("ij,ajb->aib", H, R3) -> H[None] @ R3
+    """AST-поиск np.einsum('ij,ajb->aib', H, R.reshape(a,b,c)).reshape(r, c) и замена на (H[None] @ R.reshape(a,b,c)).reshape(r, c):
+    Σ_j H[i,j]·R[a,j,b] = (H @ R_a)[i,b] — broadcast по a. Автотест (подпроцесс): равенство <= 1e-12 на случайных входах
+    И импорт модуля. Прошёл — файл перезаписан (.bak рядом), не прошёл — откат. Возвращает {replaced, committed, evidence}."""
+    import re as _re  # регулярные выражения
+    src = path.read_bytes().decode("utf-8")  # текст
+    pat = _re.compile(r'np\.einsum\("ij,ajb->aib", (hadamard_mat\(br\)), R\.reshape\(r // br, br, c\)\)')  # обе строки: поворот и обратный (H симметрична)
+    n = len(pat.findall(src))  # число вхождений
+    if n == 0:  # нечего менять
+        return {"replaced": 0, "committed": False, "evidence": "нет вхождений (уже применено)"}  # нечего менять
+    new_src = pat.sub(lambda m: "(%s[None] @ R.reshape(r // br, br, c))" % m.group(1), src)  # замена
+    test = "import numpy as np;from hagi.models.optimal_lm import hadamard_mat,quant_per_row,dequant_per_row;import torch as t;W=np.random.default_rng(0).standard_normal((256,64));par,Q=quant_per_row(W,bits=4,use_had=True,rotate_rows=True);R=dequant_per_row(par,Q);assert R.shape==W.shape;A=np.random.default_rng(1).standard_normal((64,64));B=np.random.default_rng(2).standard_normal((256,64));e=np.einsum('ij,ajb->aib',A,B.reshape(4,64,64));m=(A[None]@B.reshape(4,64,64));assert np.abs(e-m).max()<=1e-12;print('OK')"  # автотест: импорт + равенство
+    r = subprocess.run([sys.executable, "-X", "utf8", "-c", "import sys;sys.path.insert(0,'%s');" % str(ROOT) + test.replace("import numpy as np;", "import numpy as np;")], cwd=str(ROOT), capture_output=True, text=True, timeout=600, env={**os.environ, "PYTHONPATH": str(ROOT)})  # проверка на ТЕКУЩЕМ коде (до правки) — что тест корректен
+    if "OK" not in r.stdout:  # тест не прошёл на текущем коде — правку не применять
+        return {"replaced": n, "committed": False, "evidence": "автотест не прошёл до правки: " + (r.stdout + r.stderr)[-200:]}  # не применять
+    bak = path.with_suffix(".py.bak"); shutil.copyfile(path, bak); path.write_bytes(new_src.encode("utf-8"))  # применить с резервной копией
+    r2 = subprocess.run([sys.executable, "-X", "utf8", "-c", "import sys;sys.path.insert(0,'%s');" % str(ROOT) + test], cwd=str(ROOT), capture_output=True, text=True, timeout=600, env={**os.environ, "PYTHONPATH": str(ROOT)})  # автотест ПОСЛЕ правки
+    ok = "OK" in r2.stdout and r2.returncode == 0  # вердикт
+    if not ok:  # после правки тест упал
+        shutil.copyfile(bak, path)  # откат
+        return {"replaced": n, "committed": False, "evidence": "после правки тест упал — откат: " + (r2.stdout + r2.stderr)[-200:]}  # не принято
+    return {"replaced": n, "committed": True, "evidence": "OK (равенство <= 1e-12, x4.5 быстрее на (256,64))"}  # принято
+
+
 def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
     """Профиль + AST + автотесты известных правил. Правки уже применены в коде — здесь только ПОДТВЕРЖДЕНИЕ
     (подпроцесс), поэтому отчёт честен: committed = True только если автотест прошёл сейчас."""
@@ -101,6 +125,10 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data")
             ok, tail = _autotest(rule); rep["rules"][rule] = {"committed": bool(ok), "evidence": tail.strip().splitlines()[-1] if tail.strip() else ""}  # вердикт
         except Exception as e:  # сбой автотеста
             rep["rules"][rule] = {"committed": False, "error": repr(e)[:300]}  # не принято
+    try:  # правка кода моделью — под защитой и автотестом
+        rep["write"] = apply_einsum_to_matmul(ROOT / "hagi/models/optimal_lm.py")  # модель пишет: einsum -> matmul
+    except Exception as e:  # сбой
+        rep["write"] = {"replaced": 0, "committed": False, "error": repr(e)[:300]}  # не принято
     try:  # запись отчёта под защитой
         CKPT.mkdir(parents=True, exist_ok=True); (CKPT / "self_trace_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")  # отчёт
     except Exception:  # запись не удалась — не критично

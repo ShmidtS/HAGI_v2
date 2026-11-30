@@ -954,6 +954,8 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
         X = A.double().cpu().numpy(); d_in = X.shape[1]  # активации (N·T, d_in)
         U_old = gpm_left.get(k)  # прежний базис
         Uo = U_old.double().cpu().numpy() if U_old is not None and U_old.shape[1] > 0 else None  # в numpy
+        if Uo is not None and Uo.shape[0] != d_in:  # базис другой оси (аномалия книги: W_down после widen хранит базис выхода 64 при входе 48)
+            gpm_left.pop(k, None); Uo = None  # отброшен: некорректен по построению, будет перестроен по текущим активациям
         if Uo is not None:  # есть
             if Uo.shape[0] < d_in:  # после роста ширины — дополнить нулями
                 Up = np.zeros((d_in, Uo.shape[1])); Up[: Uo.shape[0]] = Uo; Uo = Up  # дополнить
@@ -1231,7 +1233,7 @@ def quant_per_row(W: np.ndarray, bits: int = 2, use_had: bool = True, rotate_row
     r, c = R.shape  # размеры
     if use_had:  # поворот Адамара
         br = max((b for b in (64, 32, 16, 8, 4, 2) if r % b == 0), default=1) if rotate_rows else 1  # блок строк
-        if br > 1: R = np.einsum("ij,ajb->aib", hadamard_mat(br), R.reshape(r // br, br, c)).reshape(r, c)  # по строкам
+        if br > 1: R = (hadamard_mat(br)[None] @ R.reshape(r // br, br, c)).reshape(r, c)  # по строкам
         bc = max((b for b in (64, 32, 16, 8, 4, 2) if c % b == 0), default=1)  # блок столбцов
         if bc > 1: R = (R.reshape(r, c // bc, bc) @ hadamard_mat(bc)).reshape(r, c)  # по столбцам
     n_st = max(1, int(stages))  # число стадий
@@ -1263,7 +1265,7 @@ def dequant_per_row(par: dict, Q: np.ndarray) -> np.ndarray:
         if bc > 1: R = (R.reshape(r, c // bc, bc) @ hadamard_mat(bc)).reshape(r, c)  # обратно
         if par["rotate_rows"]:  # по строкам
             br = max((b for b in (64, 32, 16, 8, 4, 2) if r % b == 0), default=1)  # блок
-            if br > 1: R = np.einsum("ij,ajb->aib", hadamard_mat(br), R.reshape(r // br, br, c)).reshape(r, c)  # обратно
+            if br > 1: R = (hadamard_mat(br)[None] @ R.reshape(r // br, br, c)).reshape(r, c)  # обратно
     if "rows2" in par:  # есть вторая стадия отдельных строк
         R[par["rows2"]] += dequant_per_row(par["par2"], par["Q2"])  # прибавить их остаточное квантование
     return R  # восстановленная матрица
