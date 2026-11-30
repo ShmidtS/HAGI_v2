@@ -75,6 +75,25 @@ STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк вто�
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "0") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
 ROTATE_GATE = os.environ.get("HAGI_ROTATE_GATE", "0") == "1"  # в quantize_model поворот Адамара матрицы решает когерентностный гейт rotate_gate_blocks (HadamardIncoherence.rotate_if_measured_better), а не глобальный use_had; ТОЛЬКО для матриц без второй стадии (см. _st2). По умолчанию ВЫКЛЮЧЕН: в живом режиме (bits 2, row_score, inputs — вторая стадия у всех прочих матриц) не применяется ни к одной матрице (разница 0); без второй стадии (EMB_ROWS2 0, без inputs) — −11.8…−16.8 % на 4 группах, но с row_score + inputs всего −4.5…−5.4 % (1 матрица). СОВМЕСТНО со второй стадией ВРЕДИТ: bits 2, EMB_ROWS2 128, row_score: +3.553 без гейта -> +4.152 с гейтом (поворот ломает согласование весов строк/входов в исходных координатах и остатка в повёрнутых); bits 2 без весов, EMB_ROWS2 128/192: +0.162/+0.293
+# Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
+# ИЗМЕРЕНО (живая книга, копия, ingest свежего домена с повтором, 501 старый): момент генома 0.865 против 0 —
+# names[-1] x12 эпох: worst_growth 0.127 -> 0.099, CE нового 0.9739 -> 0.9735; names[-4] x12: 0.698 -> 0.148,
+# CE 1.1117 -> 1.1107; names[-1] x60: 0.170 -> 0.132, CE 0.9739 -> 0.9731 (3 из 3: забывание меньше, новый не хуже).
+# Причина: чередование кусками по 4096 (_interleave_replay), seq_len = k = 64 => смена домена каждые 64 шага,
+# буфер момента ~5·||g|| несёт старый домен: cos(g_нового, направление) = 0.08–0.43 в 3 из 5 пар доменов
+# (внутри домена 0.99–1.00). Спуск вдоль момента доказуем только при когерентности градиента с моментом — на стыке её нет.
+# Эволюция по этой оси слепа: fitness на одном домене без повторов даёт ±0.01 со сменой знака.
+# Флаг слабее явного аргумента momentum (эволюция оценивает кандидатов с их собственным моментом).
+def _momentum_override() -> float | None:  # настройка момента Muon из окружения
+    """Момент Muon поверх генома эволюции: HAGI_MOMENTUM в [0, 1); пусто — выключен (момент из генома)."""
+    v = os.environ.get("HAGI_MOMENTUM", "").strip()  # значение окружения
+    if not v:  # флаг не задан — путь по умолчанию побитно прежний
+        return None  # момент берётся из генома
+    mo = float(v)  # число (ошибка значения — здесь, при импорте, а не из глубины обучения)
+    if not (0.0 <= mo < 1.0):  # момент вне диапазона: mu >= 1 — буфер расходится, mu < 0 — не момент
+        raise ValueError(f"HAGI_MOMENTUM должен быть в [0, 1), получено {mo}")  # явный отказ
+    return mo  # момент поверх генома
+MOMENTUM_OVERRIDE: float | None = _momentum_override()  # None — из генома; иначе — момент Muon для живого пути
 QAT_CODED_LAM = float(os.environ.get("HAGI_QAT_CODED_LAM", "0"))  # вес слагаемого объёма кода на доводке (PROPOSAL 37): байты не меньше энтропии гистограммы уровней; 1e-2 — включено, 0 — выключено
 QAT_CODED_COOL = int(os.environ.get("HAGI_QAT_CODED_COOL", "20"))  # число последних шагов обучения с этим слагаемым
 _QAT_LEVELS = (-3.0, -1.0, 1.0, 3.0)  # уровни квантования с шагом 2 (по построчной шкале max|w|/3)
@@ -650,7 +669,7 @@ class HagiOptimalLM:
         total_steps = max(1, epochs * steps_ep)  # всего шагов
         from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
         _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, wd, warmup_frac, min_scale, beta2)) else {}  # читать только если что-то не задано явно
-        _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else _ev["momentum"])  # разрешить значения
+        _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
         _wd = float(wd if wd is not None else _ev["wd"]); _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale if min_scale is not None else _ev["min_scale"]); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
         opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm, lr_adam=_la, momentum=_mo, wd=_wd, beta2=_b2)  # оптимизатор
         gpm = gpm_left if gpm_left is not None else getattr(self, "gpm_left", None)  # базисы: аргумент или атрибут модели (ключи — имена)
