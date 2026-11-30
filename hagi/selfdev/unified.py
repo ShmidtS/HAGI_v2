@@ -340,6 +340,8 @@ class Unified:
         old_ce_pre_early = (None if _pre_vec is None else float(_pre_vec.mean()))  # CE на старых доменах до обучения
         tail_mean_pre = self._tail_mean()  # средняя CE на хвостах всех доменов до обучения
         new_ce_before = self._tail_ce(data)  # CE на хвосте НОВЫХ данных до обучения: мера переноса (знает ли модель уже что-то о новом домене)
+        if new_ce_before is not None and new_ce_before >= 5.3 and epochs > 2:  # домен непредсказуем (CE у ln 256 = 5.55: печатный, но случайный — хеши/base64): полное обучение (~7 мин) заведомо кончается откатом (ns_0488–ns_0497: ROLLBACK x10, worst 1.7–2.8)
+            epochs = 2  # короткий приём: гейт по старым доменам и хвостам решает как прежде
         old_vec_pre = _pre_vec  # тот же вектор (профиль: повторный проход по книге = ~7 с на приём)
         self._backfill_gate_anchors(old_vec_pre)  # опора доменам, принятым до включения защиты: их CE на тех же окнах гейта сейчас
         pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для гейта по наихудшему домену

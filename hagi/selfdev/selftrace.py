@@ -45,24 +45,27 @@ def profile_ingest(epochs: int = 1, max_bytes: int = 60000, top: int = 25) -> di
     shutil.copytree(CKPT, tmp, ignore=shutil.ignore_patterns("audit", "*.bak", "*.log", "backup_*"))  # копия
     import hagi.base.util as _BU  # утилиты с путями
     from hagi.selfdev import unified as U  # единая модель
-    U.CKPT_DIR = tmp; _BU.CKPT_DIR = tmp  # книга — копия
-    u = U.Unified.load(); u._live_backup = lambda *a, **k: None; u.save = lambda *a, **k: None  # без записи в живую книгу
-    if hasattr(u.model, "sync_device"):  # у модели есть перенос на устройство
-        u.model.sync_device()  # устройство
-    names = sorted([s for s in u.domains if re.fullmatch(r"ns_\d+", s) and (u.domains[s] or {}).get("bytes")], key=lambda s: int(s[3:]))  # домены
-    fresh = names[-1]; data = bytes(u._domain_bytes(fresh, u.domains[fresh]))[:max_bytes]  # свежий домен
-    pr = cProfile.Profile(); pr.enable(); t0 = time.perf_counter(); u.ingest(fresh + "_trace", data, epochs=epochs, repeat=1); secs = time.perf_counter() - t0; pr.disable()  # приём под профилем
-    st = pstats.Stats(pr); st.sort_stats("cumulative")  # статистика
-    total = max(1e-9, float(sum(v[3] for v in st.stats.values() if v[3] > 0 and v[0] == 0)) or secs)  # грубая сумма
-    rows = []  # строки отчёта
-    for (fn, line, name), (cc, nc, tt, ct, _) in sorted(st.stats.items(), key=lambda kv: -kv[1][3])[: 400]:  # по убыванию cumtime
-        f = str(fn).replace("\\", "/")  # путь
-        if "/hagi/" not in f or ct < 0.5:  # только код hagi и заметное время
-            continue  # только код hagi и заметное время
-        rows.append({"file": f.split("/hagi/")[-1], "line": int(line), "func": name, "ncalls": int(nc), "cumtime": round(float(ct), 3), "share": round(float(ct) / secs, 4)})  # запись
-        if len(rows) >= top:  # достаточно
-            break  # достаточно
-    shutil.rmtree(tmp, ignore_errors=True)  # убрать копию
+    try:  # копия книги и восстановление путей живого цикца в любом случае
+        _saved = (U.CKPT_DIR, _BU.CKPT_DIR); U.CKPT_DIR = tmp; _BU.CKPT_DIR = tmp  # книга — копия (пути ЖИВОГО цикла запомнены для восстановления)
+        u = U.Unified.load(); u._live_backup = lambda *a, **k: None; u.save = lambda *a, **k: None  # без записи в живую книгу
+        if hasattr(u.model, "sync_device"):  # у модели есть перенос на устройство
+            u.model.sync_device()  # устройство
+        names = sorted([s for s in u.domains if re.fullmatch(r"ns_\d+", s) and (u.domains[s] or {}).get("bytes")], key=lambda s: int(s[3:]))  # домены
+        fresh = names[-1]; data = bytes(u._domain_bytes(fresh, u.domains[fresh]))[:max_bytes]  # свежий домен
+        pr = cProfile.Profile(); pr.enable(); t0 = time.perf_counter(); u.ingest(fresh + "_trace", data, epochs=epochs, repeat=1); secs = time.perf_counter() - t0; pr.disable()  # приём под профилем
+        st = pstats.Stats(pr); st.sort_stats("cumulative")  # статистика
+        total = max(1e-9, float(sum(v[3] for v in st.stats.values() if v[3] > 0 and v[0] == 0)) or secs)  # грубая сумма
+        rows = []  # строки отчёта
+        for (fn, line, name), (cc, nc, tt, ct, _) in sorted(st.stats.items(), key=lambda kv: -kv[1][3])[: 400]:  # по убыванию cumtime
+            f = str(fn).replace("\\", "/")  # путь
+            if "/hagi/" not in f or ct < 0.5:  # только код hagi и заметное время
+                continue  # только код hagi и заметное время
+            rows.append({"file": f.split("/hagi/")[-1], "line": int(line), "func": name, "ncalls": int(nc), "cumtime": round(float(ct), 3), "share": round(float(ct) / secs, 4)})  # запись
+            if len(rows) >= top:  # достаточно
+                break  # достаточно
+        shutil.rmtree(tmp, ignore_errors=True)  # убрать копию
+    finally:  # всегда
+        U.CKPT_DIR, _BU.CKPT_DIR = _saved  # вернуть пути живого цикла (до фикса цикл после трассировки писал в удаляемую копию — книга не обновлялась 2 часа)
     return {"seconds": round(secs, 1), "top": rows}  # итог
 
 
