@@ -1610,11 +1610,15 @@ class Unified:
                 return True  # откат (накопление недопустимо)
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
             return grow > self.WORST_TOL_ROLLBACK  # превышен допуск
-        from hagi.base.trunk_ops import paired_margin_eb  # радиус: эмпирический Бернстайн
+        from hagi.base.trunk_ops import paired_margin_eb, paired_margin_wr  # радиус: эмпирический Бернстайн (по умолчанию) или без возвращения (HAGI_RADIUS=wr)
         v_pre, b_pre, n_pre = pre_layout  # вектор «до», границы и имена доменов
         a, b = int(b_pre[n_pre.index(_nm)]), int(b_pre[n_pre.index(_nm) + 1])  # срез окон наихудшего домена
         _d = v_pre[a:b] - v_post[a:b]  # разность CE окон наихудшего домена (до − после)
-        radius = paired_margin_eb(_d, n_states=(min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre)), delta=0.05)  # радиус шума разности на его окнах
+        _n_st = (min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre))  # число кандидатов в поправке Бонферрони
+        # Радиус шума разности: по умолчанию эмпирический Бернстайн (путь побитно прежний);
+        # HAGI_RADIUS=wr — ЭВРИСТИКА без возвращения (не сертификат: выборочная дисперсия, окна подряд): не зависит от max|d|,
+        # на живой книге теснее в ~1.6 раза (медиана 0.365 против 0.580 при n_states = 16), допуск 0.25 не снимает. Только эксперимент.
+        radius = (paired_margin_wr(_d, n_states=_n_st, delta=0.05) if os.environ.get("HAGI_RADIUS", "eb").strip().lower() == "wr" else paired_margin_eb(_d, n_states=_n_st, delta=0.05))  # радиус шума разности на его окнах
         _sig2, _b = float(np.var(_d, ddof=1)), float(np.abs(_d).max())  # множители радиуса (те же определения, что в paired_margin_eb): выборочная дисперсия и max|d|
         self._worst_radius = float(radius)  # диагностика: радиус наихудшего домена
         beyond = bool(grow - radius > self.WORST_TOL_ROLLBACK)  # решение по приросту наихудшего домена

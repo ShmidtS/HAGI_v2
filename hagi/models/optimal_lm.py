@@ -214,6 +214,20 @@ class HybridMuonAdamW:
         # 0.545/0.531/0.499 против EMA 0.493/0.499/0.497.
         self.use_ema = os.environ.get("HAGI_EMA", "1") != "0"  # включено по умолчанию; HAGI_EMA=0 выключает
         self.ema: list[t.Tensor] | None = ([p.detach().clone().float() for p in self.mats + self.vecs] if self.use_ema else None)  # копии весов для среднего
+        # Сброс момента Muon при АНТИКОГЕРЕНТНОСТИ (HAGI_MOMENTUM_RESET=1; по умолчанию выключен — путь прежний).
+        # ИЗМЕРЕНО (живая книга, ingest свежего домена с повтором): _interleave_replay чередует куски по 4096, а batch потоков
+        # стартуют равномерно => в одном батче окна РАЗНЫХ доменов; буфер момента ~5·||g|| несёт смесь прежних батчей.
+        # Правило (ТЕОРЕМНОЕ, momentum_anticoh_of_strong): если mu·<buf, g> < −||g||², т.е. <g, g + mu·buf> < 0 — шаг вдоль
+        # момента первого порядка идёт ВВЕРХ — то buf := g (reset: m = g даёт ровно ||g||² тяги), иначе прежнее buf := mu·buf + g.
+        # Более слабое условие <buf, g> < 0 (момент лишь теряет сигнал, momentum_cross_domain) ИЗМЕРЕНО И ОТКЛОНЕНО: на живом
+        # прогоне (719 шаг·матрица) оно сбрасывает в 9.5 % случаев, из них 68 % — слабая антикогерентность (−0.2 < cos < 0,
+        # момент ещё полезен), теоремное — лишь 0.3 %. A/B names[-1] x12 (worst_growth): теоремный reset 0.085; слабый — 0.150;
+        # без сброса 0.127; mu = 0 — 0.099 (CE нового во всех ~0.974). Долю сбросов показывает momentum_resets (по МАТРИЦАМ, не шагам).
+        # Adam-ветка (vecs: exp_avg/exp_avg_sq) не затронута: Muon-матрицы в неё не входят, а её шаг и так принимается
+        # измеренным backtrackAccept. Момент генома 0.865 против 0 на трёх конфигурациях: worst_growth 0.127/0.698/0.170 против
+        # 0.099/0.148/0.132, CE нового не хуже (0.9735/1.1107/0.9731 против 0.9739/1.1117/0.9739).
+        self.momentum_reset = os.environ.get("HAGI_MOMENTUM_RESET", "0") == "1"  # сброс момента при антикогерентности
+        self.momentum_resets = 0  # счётчик сбросов, суммарно ПО МАТРИЦАМ за все шаги (диагностика; не число шагов)
 
     def zero_grad(self) -> None:  # сбросить градиенты
         for p in self.mats + self.vecs:  # по всем параметрам
@@ -241,8 +255,13 @@ class HybridMuonAdamW:
                 Ul, Ur = self.gpm_left.get(self.names[idx]), self.gpm_right.get(self.names[idx])  # подпространства веса (по имени)
                 g = self._proj_out(p.grad.float(), Ul, Ur)  # градиент вне защищённого подпространства
                 buf = self.m_buf[idx]  # буфер момента
-                buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
-                upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация
+                if self.momentum_reset and self.momentum * float((buf * g).sum()) < -float((g * g).sum()):  # ТЕОРЕМНОЕ условие: mu·<buf, g> < −||g||² — момент тянет ВВЕРХ; произведение вычисляется только при флаге
+                    buf.copy_(g)  # reset: m = g — полный сигнал нового батча
+                    self.momentum_resets += 1  # учесть сброс
+                    upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация (buf = g)
+                else:  # когерентно (или сброс выключен) — прежний путь
+                    buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
+                    upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
                 upd = self._proj_out(upd, Ul, Ur)  # шаг не заходит в подпространство
