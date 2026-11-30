@@ -1506,13 +1506,27 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         return none  # шага нет
     eta = -4.0 * a_sum / R2_sum  # η* = argmin параболы η·Σa + η²·ΣR²/8
     gain_pred = 2.0 * a_sum ** 2 / R2_sum / B  # гарантированное убывание 2·(Σa)²/ΣR², на образец
+    D_sq = float(sum((d_ ** 2).sum() for d_ in D))  # Σ‖D‖² по параметрам
+    lg0 = logits_fn(X).detach()  # логиты до шага (для остатка мажоризатора)
     with t.no_grad():  # применить шаг
-        for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta)  # шаг по направлению
+        for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta)  # шаг по направлению (η₀ = −4Σa/ΣR², ЛИНЕЙНЫЙ мажоризатор)
+        lg1 = logits_fn(X)  # логиты после η₀
+        # Сертификат нелинейного ствола (мажоризатор CE с остатком якобиана в конечной точке луча, формула записи алгоритмов 3.12a):
+        # CE(θ+ηD) ≤ CE(θ) − ηA + η²·(ΣR²/8 + 2ρ·Σ‖D‖²), ρ = ‖f(θ+η₀D) − f(θ) − η₀·JD‖² / (η₀²·Σ‖D‖²) — остаток
+        # измерен в ОДНОЙ точке η₀ (посылка монотонности ρ вдоль луча — эмпирическая). η_cert = A/C,
+        # A = −Σa, C = ΣR²/8 + 2ρ·Σ‖D‖²; η_cert = A/(2C), a-priori gain = A²/(4C) (контроль: ρ = 0 ⇒ η_cert = η₀).
+        # Если η_cert < η₀ — шаг переставляется на η_cert (клип, как η* → η_root в Bennett).
+        rho = float((lg1 - lg0 - eta * JD).pow(2).sum()) / max(1e-30, eta * eta * D_sq)  # ρ в точке η₀
+        C = R2_sum / 8.0 + 2.0 * rho * D_sq; A_pos = -a_sum  # C и A
+        eta_cert = A_pos / (2.0 * C) if C > 0 else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if C > 0 else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
+        if eta_cert < eta:  # нелинейный остаток требует более короткого шага
+            for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert - eta)  # переставить на η_cert
+            eta = eta_cert  # фактический шаг
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
         if ce1 > ce0:  # убывания нет (округление) — откат
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть
             ce1 = ce0  # CE прежняя
-    return {"eta": eta, "gain_pred": gain_pred, "ce_before": ce0, "ce_after": ce1, "gain": ce0 - ce1, "grad_norm_sq": A, "dir": [d.detach() for d in D]}  # итог (dir — направление, для расширения шага)
+    return {"eta": eta, "gain_pred": gain_cert, "ce_before": ce0, "ce_after": ce1, "gain": ce0 - ce1, "grad_norm_sq": A, "rho": rho, "eta_linear": -4.0 * a_sum / R2_sum, "dir": [d.detach() for d in D]}  # итог (dir — направление, для расширения шага)
 
 
 

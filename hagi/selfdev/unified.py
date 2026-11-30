@@ -196,6 +196,7 @@ class Unified:
         # CertifiedStepLM было фиксированное окно k=16).
         self.model = (lm_mod.make_lm(self.ARCH) if self.ARCH in ("hnet", "optimal")  # hnet/optimal: модель с её размерами по умолчанию (optimal — 24/48, k=64)
                         else lm_mod.make_lm(self.ARCH, dim, hidden))  # иначе: создать модель с шириной dim и hidden
+        self.k = int(self.model.k)  # контекст модели: optimal/hnet приносят СВОЙ k (64), а не аргумент — иначе _tail_ce и окна расходятся с моделью (а после load() k другой: CE «до/после» отличались на 0.033)
         self.domains: dict[str, dict[str, Any]] = {}  # книга доменов: имя -> {sha, bytes, ce, ...}
         # СВЕЖАЯ модель сохраняет КНИГУ доменов. Книга — это данные (источник
         # повторного обучения), а не веса: старт с пустой книгой обучал первые
