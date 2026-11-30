@@ -380,7 +380,7 @@ class HagiOptimalLM:
             from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
         r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout)  # обучить (GPM — из self.gpm_left)
-        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "steps": r["steps"], "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
+        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "pick": r.get("pick"), "steps": r["steps"], "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
@@ -785,11 +785,14 @@ class HagiOptimalLM:
                 p.copy_(s)  # вернуть
         picked = "snapshot"  # что выбрано по контролю: пока — лучший снимок
         ema = getattr(opt, "ema", None)  # средние веса оптимизатора
+        _pick = None  # диагностика выбора весов (только запись, решения не меняет): CE нейрона и CE смеси для снимка и средних
         if ema is not None:  # EMA включён — сравнить с лучшим снимком на контроле
             live = [p.detach().clone() for p in self.params()]  # текущие (лучший снимок)
+            _snap = (float(best[0]), float(best[1]))  # контроль лучшего снимка: нейрон и смесь
             with t.no_grad():  # без графа
                 for p, e in zip(self.params(), ema): p.copy_(e.to(p.dtype))  # поставить средние
             ev = val_ce(); en = mix_star[1]  # контроль средних весов: смесь и ТОЛЬКО нейрон
+            _pick = {"snapshot": list(_snap), "ema": [float(en), float(ev)]}  # записать оба контроля: [нейрон, смесь]
             if better(en, ev):  # средние лучше снимка по двум условиям
                 best_val, picked, best[:] = ev, "ema", [en, ev]  # взять их
             else:  # снимок лучше
@@ -800,7 +803,7 @@ class HagiOptimalLM:
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        return {"val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
