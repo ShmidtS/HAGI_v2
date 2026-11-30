@@ -534,6 +534,11 @@ class Unified:
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
         entry["regression"] = bool(regression)  # записать флаг регрессии
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
+        # Три валюты цели (MDLThreeCurrency: L_pred + λ_M·C_state + λ_R·R_protected) — ТОЛЬКО ЗАПИСЬ, решения не меняет.
+        # Мосты в наты: λ_M = ADMIT_MEM_COST (цена памяти при приёме блока) есть; λ_R (цена риска защищаемых задач)
+        # НЕ задан — свёртку не делаем, храним каждую валюту в её единицах. По книге (309 принятых приёмов):
+        # worst_growth > 0.25 у 77 — J3-гейт с λ_R ловил бы то, что пропускает гейт наихудшего с радиусом.
+        entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # записать время обучения
         if growth.get("status") != "SKIP" or growth.get("reason") == "cap":  # блок прогрет (принят или снят) либо рост остановлен лимитом слотов
             entry["growth"] = growth  # записать итог роста: причину остановки лимитом видно по книге
@@ -557,6 +562,7 @@ class Unified:
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
             "regression": entry.get("regression", False),  # была ли регрессия
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
+            "j3": entry.get("j3"),  # три валюты цели в явном виде (диагностика, без свёртки)
             "phases": {**_ph, "repair": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, ремонт)
             "train_steps": {k: v for k, v in reps[-1].items() if k.startswith("sec_")},  # время шагов обучения и замеров CE внутри train_guarded, с
             "seconds": round(time.perf_counter() - t0, 1),  # длительность: round(t_конца − t0, 1)
