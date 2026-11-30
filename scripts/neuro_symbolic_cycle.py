@@ -63,6 +63,7 @@ def main() -> None:
     recent: list[bytes] = ( [] )  # последние чанки (материал для эволюции алгоритма обучения)
     ev_counter = [0]  # счётчик чанков для эволюции (одно поколение раз в PERIOD)
     arch_counter = [ 0 ]  # счётчик чанков для эволюции архитектуры (проба раз в ARCH_PERIOD)
+    trace_counter = [0]  # счётчик приёмов для самотрассировки кода обучения
     while time.time() < deadline:  # пока не истекло предельное время
   # ---- 1. РОСТ: набрать кусок с C:/ (постоянный курсор) ----
         last_path = None  # последний пройденный путь (курсор возобновления)
@@ -338,6 +339,17 @@ def main() -> None:
                 print( f"  arch-evolve: {ar['decision']} | эталон {ar['base']:.4f} | пробы {ar['tried']}" + (f" | ширина {ar['d']}" if ar.get("d") else ""), flush=True, )  # решение и замеры # с новой шириной
         except Exception as _ae:  # ошибка пробы архитектуры
             print( "    [arch-evolve] skipped: " + repr(_ae)[:160], flush=True )  # причина пропуска
+  # ---- 5b. САМОТРАССИРОВКА КОДА ОБУЧЕНИЯ (раз в HAGI_SELFTRACE_EVERY приёмов) ----
+        # Модель измеряет свой код (cProfile ingest на копии книги, AST циклов) и подтверждает
+        # безопасные правки автотестом в подпроцессе (hagi/selfdev/selftrace.py); отчёт — self_trace_report.json.
+        try:  # сбой трассировки не прерывает цикл
+            from hagi.selfdev.selftrace import maybe_selftrace as _maybe_trace  # вызов с периодом
+            tr = _maybe_trace(trace_counter)  # отчёт или None
+            if tr:  # трассировка была
+                top = (tr.get("profile") or {}).get("top") or []  # горячие функции
+                print("  selftrace: %.0f с | правил принято %d/%d | топ: %s" % ((tr.get("profile") or {}).get("seconds", 0), sum(1 for v in tr.get("rules", {}).values() if v.get("committed")), len(tr.get("rules", {})), ", ".join("%s:%d %.0f%%" % (r["file"].split("/")[-1], r["line"], r["share"] * 100) for r in top[:3])), flush=True)  # строка самотрассировки
+        except Exception as _te:  # ошибка трассировки
+            print("    [selftrace] skipped: " + repr(_te)[:160], flush=True)  # причина пропуска
   # ---- сохранить состояние одной модели ----
         u.save()  # сохранить модель и книгу доменов
         save_state(st)  # сохранить состояние просмотра

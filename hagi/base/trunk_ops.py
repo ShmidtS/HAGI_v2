@@ -239,6 +239,26 @@ def paired_gain(before, after, z: float = 2.4):  # потери до и посл
     return float(d.mean()), float(d.mean() - z * se)  # возврат (mean(d), mean(d) − z·SE)
 
 
+def paired_margin_eb_clipped(d, c: float, n_states: int = 1, delta: float = 0.05) -> tuple[float, float]:
+    """Доказуемая односторонняя граница с клипом (PairedGain.admit_false_le_clipped, clip_lower_one_sided):
+        clip_c(d) = min(c, max(−c, d));  |clip − mean| <= 2c  =>  b = 2c вместо max|d|;
+        radius' = √(2·sig2'·L/n) + 2·(2c)·L/n,  sig2' — дисперсия клиппированных разностей;
+        tail = mean((−c − d)₊) — только ОТРИЦАТЕЛЬНЫЙ хвост (clip_lower_one_sided: штраф за большие
+        положительные d не берётся — clip_one_sided_le_sym: односторонний хвост <= симметричного).
+    Возвращает (radius', tail): приём, если mean(clip_c(d)) − tail − radius' > g₀.
+    При тяжёлом хвосте (|d| до 24.5 нат) радиус падает в 2–2.5 раза ценой измеренного хвоста.
+    c — априорная константа (не по выборке): иначе посылка EB о фиксированном диапазоне нарушена."""
+    d = _np.asarray(d, dtype=float)  # d в вещественный массив
+    n = len(d)  # n — число разностей
+    if n < 2 or not _np.isfinite(d).all() or not (c > 0.0):  # меньше двух значений, нечисловое или недопустимый клип
+        return float("inf"), float("inf")  # бесконечная граница: принять нельзя
+    cl = _np.clip(d, -c, c)  # клип в [−c, c]
+    tail = float(_np.maximum(-c - d, 0.0).mean())  # отрицательный хвост: mean((−c − d)₊)
+    L = _np.log(2.0 * max(1, n_states) / delta)  # логарифм: L = ln(2·n_states/delta)
+    sig2 = float(cl.var(ddof=1))  # sig2' — дисперсия клиппированных
+    return float(_np.sqrt(2.0 * sig2 * L / n) + 2.0 * (2.0 * c) * L / n), tail  # (радиус с b = 2c, хвост)
+
+
 def paired_margin_eb(d, n_states: int = 1, delta: float = 0.05) -> float:  # d — разности потерь по окнам, n_states — число кандидатов, delta — уровень доверия
     """Доказуемая односторонняя граница для парного фильтра — граница среднего по
     эмпирическому Бернстайну:

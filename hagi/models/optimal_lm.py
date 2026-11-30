@@ -229,10 +229,14 @@ class HybridMuonAdamW:
 
     @staticmethod  # статический метод (без self)
     def _proj_out(x: t.Tensor, Ul: t.Tensor | None, Ur: t.Tensor | None) -> t.Tensor:  # проекция на дополнение
-        if Ul is not None and Ul.shape[1] > 0:  # есть левое подпространство
-            x = x - Ul @ (Ul.T @ x)  # убрать компоненту в Ul
+        # Сторона проекции — по ФОРМЕ базиса (конвенция capture неоднородна по весам): базис первой оси x —
+        # левая проекция (как прежде: Ul·(Ulᵀ·x)); базис второй оси (вход по столбцам, напр. W_down 48×64
+        # с базисом 64×31 после widen hidden 48 / dim 64) — правая: (x·Ul)·Ulᵀ. При равных осях — левая (путь прежний).
+        # Иначе живой цикл падал: mat1 31×64 vs mat2 48×64.
+        if Ul is not None and Ul.shape[1] > 0:  # есть базис входного пространства
+            x = (x - (x @ Ul) @ Ul.T) if Ul.shape[0] == x.shape[1] and Ul.shape[0] != x.shape[0] else (x - Ul @ (Ul.T @ x))  # правая либо левая проекция
         if Ur is not None and Ur.shape[1] > 0:  # есть правое
-            x = x - (x @ Ur) @ Ur.T  # убрать компоненту в Ur
+            x = x - (x @ Ur) @ Ur.T  # убрать компоненту в Ur (как прежде)
         return x  # результат
 
     def step(self) -> None:  # один шаг
@@ -654,6 +658,14 @@ class HagiOptimalLM:
         """Символьные эксперты (PPM 0..4 + LZP) учатся по ОБУЧАЮЩЕЙ части, затем идут по контролю подряд; контроль им заранее не виден."""
         if len(va_arr) < 2 or len(v_starts) == 0:  # контроля нет
             return None  # смесь невозможна
+        # Кэш: символьная смесь — функция ТОЛЬКО данных (обучающая часть + контроль), модель не участвует;
+        # ремонт забывания вызывает train_optimal на тех же старых байтах 2–3 раза за приём (RETRAIN-раунды),
+        # профиль ingest: _mix_control = 49 % времени (51.8 с из 105). Ключ — хеш байтов, результат побитно тот же.
+        import hashlib as _hl  # хеш ключа
+        _key = (_hl.sha1(np.ascontiguousarray(tr_arr, dtype=np.int64).tobytes()).hexdigest(), _hl.sha1(np.ascontiguousarray(va_arr, dtype=np.int64).tobytes()).hexdigest(), int(seq_len), np.ascontiguousarray(v_starts).tobytes())  # ключ по данным
+        _cache = self.__dict__.setdefault("_mix_cache", {})  # кэш экземпляра: ключ -> результат (не более 8 записей)
+        if _key in _cache:  # те же данные
+            return _cache[_key]  # побитно прежний результат
         P = MirrorHedgeStreamPredictor(None)  # только символьные эксперты
         for c in tr_arr.tolist(): P.predict_probs(); P.update(int(c))  # обучающая часть
         n_pos = len(va_arr) - 1  # число позиций контроля (предсказание байта i + 1)
@@ -661,7 +673,10 @@ class HagiOptimalLM:
         for i in range(n_pos):  # по позициям контроля
             P.predict_probs(); pc[i] = P._last[0]; pl[i] = P._last[1]; P.update(int(va_arr[i + 1]))  # распределения до фактического байта
         idx = (v_starts[:, None] + np.arange(seq_len)[None, :])  # индексы позиций контроля для каждого окна
-        return pc[idx], pl[idx]  # [окно, позиция, байт]
+        _cache[_key] = (pc[idx], pl[idx])  # запомнить результат
+        for _old in list(_cache.keys())[:-8]:  # старее 8 записей (данные приёма и ремонта)
+            del _cache[_old]  # вытеснить
+        return _cache[_key]  # [окно, позиция, байт]
 
     def train_optimal(self, data: bytes, epochs: int = 5, batch: int = 16, seq_len: int = 64,  # обучение
                       lr_muon: float | None = None, lr_adam: float | None = None, momentum: float | None = None, wd: float | None = None,  # шаги, момент, затухание: None — из эволюции (selfdev.evolve.current), иначе заданное значение
@@ -891,6 +906,10 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
         if model.active_adapter is not None:  # адаптер — нулями вниз
             A, B_adp, s_ = model.active_adapter; model.active_adapter = (e2(A, d1, A.shape[1]), B_adp, s_)  # расширить
         model.dim = d1  # новая ширина
+        # SemCache: старые ключи дополнены нулями до новой ширины — косинус инвариантен (SemCache.cosSim_zeroPad_invariant),
+        # иначе память с ключами dim0 несовместима с новыми состояниями dim1.
+        if getattr(model, "sem_mem", None):  # память непуста
+            model.sem_mem = [(np.pad(h.astype(np.float64), (0, d1 - h.shape[0])), b) for h, b in model.sem_mem]  # нулевой паддинг
         model.adapter_dim = d1  # адаптеры применяются к новой ширине
         model.rms_eps = getattr(model, "rms_eps", 1e-6) * (d0 / d1)  # eps нормировки масштабируется как d0/d1 (точное равенство при малых активациях)
     model.sync_device()  # расширенные параметры — на устройство модели

@@ -335,10 +335,11 @@ class Unified:
         # обученную модель, и забывание было принципиально ненаблюдаемо.
         _ph["grow"] = round(time.perf_counter() - _tp, 1)  # длительность фазы роста, с
         _tp = time.perf_counter()  # начало замеров CE до обучения
-        old_ce_pre_early = self._old_domains_ce(exclude=source)  # CE на старых доменах до обучения
+        _pre_names, _pre_vec = self._old_domains_ce_vec(exclude=source)  # вектор CE старых доменов до обучения (ОДИН проход по книге; скаляр — его среднее)
+        old_ce_pre_early = (None if _pre_vec is None else float(_pre_vec.mean()))  # CE на старых доменах до обучения
         tail_mean_pre = self._tail_mean()  # средняя CE на хвостах всех доменов до обучения
         new_ce_before = self._tail_ce(data)  # CE на хвосте НОВЫХ данных до обучения: мера переноса (знает ли модель уже что-то о новом домене)
-        old_vec_pre = self._old_domains_ce_vec(exclude=source)[1]  # вектор CE по окнам тех же доменов до обучения (для распределения байтов ремонта)
+        old_vec_pre = _pre_vec  # тот же вектор (профиль: повторный проход по книге = ~7 с на приём)
         self._backfill_gate_anchors(old_vec_pre)  # опора доменам, принятым до включения защиты: их CE на тех же окнах гейта сейчас
         pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для гейта по наихудшему домену
         pre_layout_diag = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if old_vec_pre is not None else None  # раскладка «до» для диагностики (всегда)
@@ -775,8 +776,8 @@ class Unified:
             sets.append((X, y))  # добавить пару
         if not sets:  # ни одного пригодного домена
             return {"rounds": [], "why": "no_bytes"}  # пустой результат: байтов нет
-        post = self._old_domains_ce(exclude)  # CE на старых доменах после роста
-        post_vec = self._old_domains_ce_vec(exclude)[1]  # тот же замер вектором CE по окнам
+        post_vec = self._old_domains_ce_vec(exclude)[1]  # вектор CE по окнам старых доменов после роста (один проход)
+        post = (None if post_vec is None else float(post_vec.mean()))  # скаляр — среднее того же вектора
         rounds = []  # список протокола раундов
         if self.REPAIR_MODE == "replay":  # режим переучивания старых байтов
             # Замер (свежая модель рабочего размера, 60 кусков, CE на первых 10
@@ -1654,8 +1655,11 @@ class Unified:
         radius = paired_margin_eb(_d, n_states=_n_st, delta=0.05)  # радиус шума разности
         _sig2, _b = float(np.var(_d, ddof=1)), float(np.abs(_d).max())  # множители радиуса (те же определения, что в paired_margin_eb): выборочная дисперсия и max|d|
         self._worst_radius = float(radius)  # диагностика: радиус наихудшего домена
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # клип-EB (PairedGain.admit_false_le_clipped), пока только диагностика
+        _cl = {c_: (lambda _r, _t: float(np.clip(_d, None, c_).mean() - _t - _r))(*paired_margin_eb_clipped(_d, c=c_, n_states=_n_st, delta=0.05)) for c_ in (1.0, 2.5)}  # нижняя граница выигрыша с b = 2c вместо max|d|; c — априорные константы
+        _cl_scored = _cl[1.0]  # основная (c = 1.0)
         beyond = bool(grow - radius > self.WORST_TOL_ROLLBACK)  # решение по приросту наихудшего домена
-        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": bool(-_cl_scored - self.WORST_TOL_ROLLBACK > 0.0), "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
