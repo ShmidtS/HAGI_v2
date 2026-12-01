@@ -766,9 +766,9 @@ class HagiOptimalLM:
         ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип c = |d_i| <= c (размах R = 2c)
         ANY_G = 0.10  # минимальный детектируемый дрейф g (nat/окно): λ = ln(1+g) максимизирует λ·g − ψ(λ) при E d = g
         ANY_LAM = math.log(1.0 + ANY_G) / ANY_CLIP  # λ: шаг Y_i = λ·d_i, λ·M = ln(1+g) < 3 (M = c) — в диапазоне ψ-Бернштейна
-        ANY_KAPPA = (math.exp(ANY_LAM * ANY_CLIP) - 1.0 - ANY_LAM * ANY_CLIP) * ((2.0 * ANY_CLIP) ** 2 / 4.0) / (ANY_CLIP ** 2)  # κ = σ²_budget/M²·ψ(λM) (anytime_stop_shifted; σ²_budget = R²/4 — range-гарантия, не выборочная)
+        ANY_KAPPA = (math.exp(ANY_LAM * ANY_CLIP) - 1.0 - ANY_LAM * ANY_CLIP) / 4.0  # κ_w = σ²_budget/M²·ψ(λM) для ОДНОГО ОКНА = ОДНО НАБЛЮДЕНИЕ (13f, anytime_stop_window): Y_w = λ·mean_j d_j по окну, M = λc, σ²_budget = c²/4 (Поповичиу для среднего) => κ_w = ψ(λc)/4
         ANY_L = math.log(1.0 / ANY_DELTA)  # порог: Σ_t κ_t + ln(1/δ), t = ЧИСЛО ОКОН (любое наблюдение), без log n (Ville)
-        ANY_M0 = 128  # первых m окон κ — по бюджету σ²=R²/4; затем σ̂² по ПРОШЛЫМ окнам (ville_conditional: λ_t, κ_t по истории законны)
+        ANY_M0 = 128  # первых m окон κ — по бюджету c²/4; затем σ̂² по ПРОШЛЫМ окнам (ville_conditional: λ_t, κ_t по истории законны; окна независимы — шаг ≥ k)
         any_hist: list = []  # прошлые d_i (для σ̂²)
         any_tk = 0.0  # Σ κ_t (порог сдвига)
         h0 = val_ce(); best_val = h0; best[:] = [mix_star[1], h0]; best_snap = [p.detach().clone() for p in self.params()]  # до обучения; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # и по окнам
@@ -836,7 +836,7 @@ class HagiOptimalLM:
                         # ville_conditional: после m0 окон κ_t — по выборочной σ̂² ПРОШЛЫХ окон (ψ-Бернстайн: λ²σ̂²/(2(1−λM/3))); до m0 — по бюджету
                         _t0 = stop_sum[1]  # окон до этой проверки
                         _n_new = int(d_i.size)  # новых окон
-                        _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * (float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 1.0) / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = 1 = бюджет)
+                        _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * (float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 0.25) / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = c²/4 = бюджет)
                         _k_emp = min(_k_budget, _k_emp)  # никогда не слабее бюджета
                         _n_bud = max(0, ANY_M0 - _t0); _n_bud = min(_n_bud, _n_new); _n_emp = _n_new - _n_bud  # сколько окон с бюджетным/эмпирическим κ
                         any_tk += _n_bud * _k_budget + _n_emp * _k_emp  # сумма κ_t по окнам (порог сдвига)

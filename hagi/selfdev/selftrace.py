@@ -104,6 +104,9 @@ def propose_reuse_vectors(path: Path = ROOT / "hagi/selfdev/unified.py") -> list
 
 def _autotest(rule: str) -> tuple[bool, str]:  # автотест правки в подпроцессе
     """Правило прошло, если подпроцесс импортирует код и проверка равенства/ускорения вернула OK."""
+    if rule == "domains_batched":  # файловый автотест (один батч окон == по-доменный эталон, побитно)
+        r = subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "hagi/selfdev/_check_domains_batched.py")], cwd=str(ROOT), capture_output=True, text=True, timeout=600)  # подпроцесс
+        return ("OK" in r.stdout and r.returncode == 0), (r.stdout + r.stderr)[-400:]  # вердикт
     code = {  # тексты проверок (равенство + ускорение)
         "cache_pure_data": "import numpy as np,time;from hagi.models.optimal_lm import HagiOptimalLM;m=HagiOptimalLM(dim=16,hidden=32,seed=1);tr=np.frombuffer(bytes(range(256))*20,dtype=np.uint8).astype(np.int64);va=np.frombuffer(b'hello world '*30,dtype=np.uint8).astype(np.int64);vs=np.array([0,40,80,120]);a=m._mix_control(tr,va,vs,16);t0=time.perf_counter();b=m._mix_control(tr,va,vs,16);dt=time.perf_counter()-t0;assert all(np.array_equal(x,y) for x,y in zip(a,b)) and dt<0.01;print('OK')",  # кэш: тот же результат, повтор < 10 мс
         "ppm_hash_incremental": "from hagi.models.optimal_lm import _HASH_POW" + chr(10) + "h=[7,11,13,17,19,23,29,31];n=len(h);inc=[];ref=[]" + chr(10) + "for o in range(1,5):" + chr(10) + "    hh=0" + chr(10) + "    for b in h[n-o:n]: hh=(hh*257+b)&0xFFFFFFFFFFFFFFFF" + chr(10) + "    ref.append(hh)" + chr(10) + "    inc.append((h[n-o]*_HASH_POW[o-1]+(inc[-1] if o>1 else 0))&0xFFFFFFFFFFFFFFFF)" + chr(10) + "assert inc==ref;print('OK')",  # инкрементальный хэш PPM == свёртка (степени 257); побитное равенство _ctx_probs проверено на тексте и случайных байтах
@@ -153,7 +156,98 @@ def propose_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:  # м
     return out  # список
 
 
-def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data", "proj_linear_merge", "ppm_hash_incremental")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
+def _ab_time(src_before: str, src_after: str, bench: str, reps: int = 3) -> tuple[float, float, str]:  # A/B времени в подпроцессах
+    """Сравнение времени на стенде (печать строки T=секунды) в подпроцессах на двух версиях модуля."""
+    loader = "import sys,time,pathlib,importlib.util as iu" + chr(10) + "src=pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')" + chr(10) + "spec=iu.spec_from_loader('hagi.models.optimal_lm',loader=None);m=iu.module_from_spec(spec);sys.modules['hagi.models.optimal_lm']=m" + chr(10) + "exec(compile(src,'opt','exec'),m.__dict__)" + chr(10)  # загрузка версии модуля из файла (подпроцесс)
+    def run(src: str) -> float:  # один прогон на версии
+        tmp = ROOT / ".omc" / "_ab_mod.py"; tmp.parent.mkdir(exist_ok=True); tmp.write_text(src, encoding="utf-8")  # временный файл версии
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", loader + bench, str(tmp)], cwd=str(ROOT), capture_output=True, text=True, timeout=600)  # прогон
+        vals = [l for l in r.stdout.splitlines() if l.startswith("T=")]  # строки времени
+        return float(vals[-1][2:]) if vals else float("inf")  # секунды либо бесконечность (сбой)
+    tb = min(run(src_before) for _ in range(reps)); ta = min(run(src_after) for _ in range(reps))  # лучший из повторов
+    return tb, ta, ("x%.2f" % (tb / ta) if ta > 0 else "?")  # до, после, отношение
+
+
+_LOCAL_BIND_AUTOTEST = "import torch as t,numpy as np;from hagi.models.optimal_lm import HagiOptimalLM;m=HagiOptimalLM(dim=64,hidden=48,seed=1);m.sync_device();X=t.randint(0,256,(8,m.k),generator=t.Generator().manual_seed(3));a=m.forward_seq(X);print('OK' if float(a.double().sum().abs())>0 else 'BAD')"  # автотест: импорт + прогон forward_seq (печать OK)
+_LOCAL_BIND_BENCH = "import torch as t,time" + chr(10) + "m=m.HagiOptimalLM(dim=64,hidden=48,seed=1);m.sync_device();X=t.randint(0,256,(16,m.k));t0=time.perf_counter()" + chr(10) + "for _ in range(30): m.forward_seq(X)" + chr(10) + "print('T=%.6f'%(time.perf_counter()-t0))" + chr(10)  # стенд времени: 30 forward_seq (печать T=)
+
+
+def bind_hot_attrs(path: Path, profile: dict[str, Any]) -> list[dict[str, Any]]:  # модель пишет: локальная привязка горячих атрибутов
+    """Правило local_bind: в функции из топа профиля (>= 300 тыс. вызовов) цепочка атрибутов a.b.c встречается >= 3 раз
+    -> в начало тела `_lb_x = a.b.c` и замена вхождений (комментарии не трогаются). Автотест = импорт + прогон;
+    A/B времени на стенде forward_seq; применение только при выигрыше >= 3 %, иначе откат из .bak."""
+    import re  # регулярные выражения
+    from collections import Counter  # счётчик
+    out: list[dict[str, Any]] = []  # журнал решений
+    src = path.read_text(encoding="utf-8"); eol = "\r\n" if "\r\n" in src else "\n"; lines = src.split(eol)  # источник по строкам (CRLF сохраняется)
+    hot = [(r["func"], r["ncalls"]) for r in (profile or {}).get("top", []) if (r["ncalls"] >= 300_000 or r["share"] >= 0.05) and r["file"].endswith(path.name)]  # горячие функции файла: много вызовов ИЛИ >= 5 % времени
+    for fname, nc in hot:  # по горячим функциям
+        tree = ast.parse(src.replace(eol, "\n"))  # дерево (по LF)
+        fn = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == fname), None)  # определение
+        if fn is None or fn.end_lineno is None or fn.end_lineno <= fn.lineno + 1: continue  # нет или слишком коротка
+        lf = src.replace(eol, "\n").split("\n"); body = lf[fn.lineno - 1: fn.end_lineno]; body_src = "\n".join(body)  # тело по LF
+        attrs = re.findall(r"(?<![\w.])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)(?![\w(])", body_src)  # цепочки атрибутов (не вызовы)
+        cnt = Counter(attrs)  # частоты
+        args = {a_.arg for a_ in fn.args.args + fn.args.kwonlyargs}  # параметры функции: их атрибуты — не накладные (локальная ссылка уже есть)
+        stores = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}  # локальные переменные
+        mods = {"t", "np", "torch", "math", "time", "os", "re", "json", "pathlib", "Any", "Optional", "list", "dict", "tuple", "float", "int", "str", "bool"}  # модули/типы: не кандидаты
+        head = lambda a_: a_.split(".")[0]  # корень цепочки
+        cand = [a for a, c in cnt.items() if c >= 4 and not a.endswith((".shape", ".size", ".dtype", ".device")) and head(a) not in mods and head(a) not in args and head(a) not in stores and a.count(".") >= 2]  # кандидаты: только ЦЕПОЧКИ глубины >= 2 (self.x.y, model.opt.ema): >= 4 вхождений, не параметры и не локали
+        if not cand: continue  # нет кандидата
+        a = max(cand, key=lambda k: cnt[k])  # самый частый
+        if re.search(r"(?<![\w.])" + re.escape(a) + r"(?![\w.])\s*(=[^=]|\+=|-=|\*=)", body_src):  # атрибут присваивается — не трогать
+            out.append({"rule": "local_bind", "func": fname, "attr": a, "committed": False, "evidence": "атрибут присваивается"}); continue  # отказ
+        local = "_lb_" + a.replace(".", "_")  # имя локальной переменной
+        inner = body[1:]  # строки после def
+        k = 0  # позиция вставки
+        while k < len(inner) and (inner[k].strip() == "" or inner[k].strip().startswith("#") or inner[k].strip().startswith('"""')):  # пустые/комментарии/docstring-начало
+            if inner[k].strip().startswith('"""') and not (inner[k].strip().endswith('"""') and len(inner[k].strip()) > 3):  # многострочный docstring
+                k += 1  # за закрывающими кавычками docstring
+                while k < len(inner) and '"""' not in inner[k]: k += 1  # до закрытия
+            k += 1  # дальше
+        if k >= len(inner): continue  # пусто
+        ind2 = inner[k][: len(inner[k]) - len(inner[k].lstrip())]  # отступ тела
+        pat = re.compile(r"(?<![\w.])" + re.escape(a) + r"(?![\w.(\[])")  # точные вхождения (не вызовы, не индексы)
+        new_inner = inner[:k] + [ind2 + local + " = " + a + "  # привязка моделью (selftrace local_bind): " + str(cnt[a]) + " вхождений"] + [pat.sub(local, ln.split("#")[0]) + ("#" + ln.split("#", 1)[1] if "#" in ln else "") for ln in inner[k:]]  # вставить и заменить (вне комментариев)
+        new_lf = lf[: fn.lineno - 1] + [body[0]] + new_inner + lf[fn.end_lineno:]  # новый файл (LF)
+        new_src = eol.join(new_lf)  # в исходных переводах строк
+        if new_src == src: continue  # без изменений
+        try: ast.parse("\n".join(new_lf))  # синтаксис
+        except SyntaxError: out.append({"rule": "local_bind", "func": fname, "attr": a, "committed": False, "evidence": "синтаксис"}); continue  # отказ
+        bak = path.with_suffix(".py.bak"); shutil.copyfile(path, bak); path.write_bytes(new_src.encode("utf-8"))  # применить с резервной копией
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", _LOCAL_BIND_AUTOTEST], cwd=str(ROOT), capture_output=True, text=True, timeout=600)  # автотест
+        ok = "OK" in r.stdout  # вердикт
+        rec: dict[str, Any] = {"rule": "local_bind", "func": fname, "attr": a, "calls": nc, "hits": int(cnt[a])}  # запись
+        keep = False  # принять?
+        if ok:  # автотест прошёл — A/B времени
+            try: tb, ta, ratio = _ab_time(src, new_src, _LOCAL_BIND_BENCH); rec.update(t_before=round(tb, 4), t_after=round(ta, 4), ratio=ratio)  # замер
+            except Exception as e: rec["ab_error"] = repr(e)[:200]; tb = ta = 0.0  # сбой замера
+            keep = bool(ta and tb and ta <= tb * 0.97)  # выигрыш >= 3 %
+            rec["evidence"] = ("принято: автотест OK, " + rec.get("ratio", "?")) if keep else ("откат: выигрыша < 3 % (" + rec.get("ratio", "?") + ")")  # причина
+        else: rec["evidence"] = "откат: автотест " + (r.stdout + r.stderr)[-160:].replace("\n", " ")  # причина
+        rec["committed"] = keep  # вердикт
+        if keep: src = new_src  # оставить правку
+        else: shutil.copyfile(bak, path)  # откат
+        out.append(rec)  # в журнал
+    return out  # журнал решений модели
+
+
+def evolve() -> dict[str, Any]:  # активная петля модели: профиль -> кандидаты -> правка -> автотест -> A/B -> применение/откат
+    """Модель САМА оптимизирует свой код обучения: читает профиль, пишет кандидатов, проверяет автотестом и A/B времени,
+    применяет при выигрыше, иначе откатывает. Отчёт self_evolve_report.json — для совместного анализа с человеком."""
+    rep: dict[str, Any] = {"time": time.strftime("%Y-%m-%d %H:%M:%S")}  # отчёт
+    try:  # профиль под защитой
+        prof = profile_ingest(epochs=1, max_bytes=60000)  # лёгкий профиль
+        rep["profile"] = prof; rep["proposals"] = propose_from_profile(prof)  # профиль и предложения
+        rep["bind"] = bind_hot_attrs(ROOT / "hagi/models/optimal_lm.py", prof)  # правка атрибутов моделью
+    except Exception as e:  # защита
+        rep["error"] = repr(e)[:300]  # причина
+    try: CKPT.mkdir(parents=True, exist_ok=True); (CKPT / "self_evolve_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")  # отчёт
+    except Exception: pass  # не критично
+    return rep  # итог
+
+
+def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data", "proj_linear_merge", "ppm_hash_incremental", "domains_batched")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
     """Профиль + AST + автотесты известных правил. Правки уже применены в коде — здесь только ПОДТВЕРЖДЕНИЕ
     (подпроцесс), поэтому отчёт честен: committed = True только если автотест прошёл сейчас."""
     rep: dict[str, Any] = {"time": time.strftime("%Y-%m-%d %H:%M:%S")}  # отчёт
@@ -187,7 +281,9 @@ def maybe_selftrace(counter: list[int], every: int | None = None) -> dict[str, A
         return None  # не время
     counter[0] += 1  # счётчик
     try:  # под защитой
-        return self_optimize()  # отчёт
+        rep = self_optimize(); rep["evolve"] = evolve()  # отчёт трассировки + АКТИВНАЯ петля модели (профиль -> правка -> автотест -> A/B -> применение/откат)
+        rep["evolve_summary"] = [{"func": r.get("func"), "attr": r.get("attr"), "committed": r.get("committed"), "evidence": r.get("evidence")} for r in (rep["evolve"].get("bind") or [])]  # краткий журнал решений модели (для совместного анализа)
+        return rep  # отчёт
     except Exception:  # под защитой
         return {"error": traceback.format_exc()[-400:]}  # причина
 

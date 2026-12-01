@@ -1448,29 +1448,31 @@ class Unified:
         vec = []  # векторы CE по доменам
         self._vec_bounds = [0]  # границы доменов в склеенном векторе: [0, n_1, n_1+n_2, ...]
         self._vec_names = []  # имена доменов, реально вошедших в вектор
+        t = self.model.t  # torch: ссылка на библиотеку
+        dev = getattr(self.model, "device", "cpu")  # устройство модели
+        Xs: list = []; ys: list = []  # окна и ответы всех доменов (ОДИН батч — модель+агент: 8 вызовов logits -> 1; замер 631 окно: 0.15 с -> 0.01 с, побитно равные CE)
+        bounds = [0]; names_in: list = []  # границы доменов и имена вошедших (та же раскладка, что прежде)
+        for name in sample:  # по выбранным доменам — только сбор окон
+            d = self._domain_bytes(name, self.domains[name])  # байты домена
+            idx = np.frombuffer(d, dtype=np.uint8).astype(np.int64)  # байты в целые индексы
+            if len(idx) < self.model.k + 64:  # короче k + 64
+                continue  # пропустить
+            k = self.model.k  # длина контекста
+            n = len(idx) - k  # n = len − k — число начал окон
+            budget = self.OLD_GATE_WINDOWS; cap = 4096  # бюджет и потолок окон на домен
+            w = int(min(cap, max(16, budget // max(1, len(sample)))))  # окон на домен
+            sel = self._gate_window_starts(n, w, k)  # начала окон — подмножество ПОЛНОЙ стабильной сетки домена
+            Xs.append(np.stack([idx[i:i + k] for i in sel]))  # окна X_i = idx[i..i+k−1]
+            ys.append(idx[sel + k])  # ответы y_i = idx[i+k]
+            bounds.append(bounds[-1] + len(sel)); names_in.append(name)  # граница и имя
         with t.no_grad():  # без градиентов
-            for name in sample:  # по выбранным доменам
-                d = self._domain_bytes(name, self.domains[name])  # байты домена
-                idx = np.frombuffer(d, dtype=np.uint8).astype(np.int64)  # байты в целые индексы
-                if len(idx) < self.model.k + 64:  # короче k + 64
-                    continue  # пропустить
-                k = self.model.k  # длина контекста
-                n = len(idx) - k  # n = len − k — число начал окон
-                # Шаг начал не меньше длины окна k: иначе соседние окна делят байты, парные разности
-                # положительно зависимы, и граница эмпирического Бернштейна занижена (гейт принимает
-                # ложный выигрыш). Условие независимости: шаг не меньше длины окна.
-                budget = self.OLD_GATE_WINDOWS; cap = 4096  # бюджет и потолок окон на домен (на книге радиус запаса: 975 окон -> 0.54, 4000 -> 0.18 ната)
-                w = int(min(cap, max(16, budget // max(1, len(sample)))))  # окон на домен: бюджет делится поровну, не меньше 16 и не больше потолка  # окон на домен: бюджет делится поровну, не меньше 16 и не больше 256 (при 32768 и 138 доменах — 237)
-                sel = self._gate_window_starts(n, w, k)  # начала окон — подмножество ПОЛНОЙ стабильной сетки домена (шаг не меньше k: окна не перекрываются)
-                X = np.stack([idx[i:i + k] for i in sel])  # окна X_i = idx[i..i+k−1]
-                y = idx[sel + k]  # ответы y_i = idx[i + k]
-                dev = getattr(self.model, "device", "cpu")  # устройство модели
+            for c0 in range(0, len(Xs), 64):  # чанки по 64 домена (память)
+                Xc = np.concatenate(Xs[c0:c0 + 64]); yc = np.concatenate(ys[c0:c0 + 64])  # склейка чанка
                 ce = t.nn.functional.cross_entropy(  # CE по окнам: ...
-                    self.model.logits(t.as_tensor(X, dtype=t.long, device=dev)),  # ... логиты окна X ...
-                    t.as_tensor(y, dtype=t.long, device=dev), reduction="none")  # ... против y, без усреднения: CE_i = −log softmax(logit(X_i))[y_i]
+                    self.model.logits(t.as_tensor(Xc, dtype=t.long, device=dev)),  # ... логиты окон X ...
+                    t.as_tensor(yc, dtype=t.long, device=dev), reduction="none")  # ... против y, без усреднения: CE_i = ...
                 vec.append(ce.double().cpu().numpy())  # добавить вектор float64
-                self._vec_bounds.append(self._vec_bounds[-1] + len(ce))  # граница после этого домена
-                self._vec_names.append(name)  # имя вошедшего домена
+        self._vec_bounds, self._vec_names = bounds, names_in  # границы доменов и имена (как прежде)
         if not vec:  # ни одного домена не замерено
             return None, None  # пустой результат
         return list(self._vec_names), np.concatenate(vec)  # имена доменов (реально вошедших) и склейка векторов

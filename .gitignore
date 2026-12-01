@@ -133,3 +133,4 @@ training/literacy/corpus.txt
 # literacy training corpora (generated, large)
 training/literacy/*.txt
 checkpoints/literacy*.pt
+*.bak
