@@ -43,3 +43,21 @@ def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула
     assert m.bypass_l, "отсутствие файла не должно очищать словарь"  # пустой запрос
     m.bypass_save(tmp_path / "bypass_l.bin"); v = M.HagiOptimalLM(); v.bypass_l_load(tmp_path / "bypass_l.bin")  # сохранить и прочитать в новую модель
     assert v.bypass_l == m.bypass_l and all(len(k) == M.BYPASS_L for k in v.bypass_l), "словарь не совпал побитно после save/load"  # побитно
+
+
+def test_entropic_domains_are_noise_by_data():  # шумовой домен определяется по ДАННЫМ (перекрёстная энтропия порядка 1 между половинами), а не по CE модели
+    import os, tempfile, numpy as np  # окружение
+    from hagi.selfdev import unified as U  # цикл
+    old = os.environ.get("HAGI_CKPT_DIR"); os.environ["HAGI_CKPT_DIR"] = tempfile.mkdtemp()  # изолированный каталог
+    try:  # вернуть окружение
+        u = U.Unified(); (U.CKPT_DIR / "domains").mkdir(parents=True, exist_ok=True)  # пустой цикл
+        rs = np.random.RandomState(0)  # воспроизводимый шум
+        (U.CKPT_DIR / "domains" / "noise.bin").write_bytes(rs.randint(0, 256, 20000, dtype=np.uint8).tobytes()); (U.CKPT_DIR / "domains" / "text.bin").write_bytes(b"def f(x):\n    return x\n" * 500)  # шум и текст
+        e_noise, e_text = {}, {}  # записи
+        h_noise, h_text = u._h1("noise", e_noise), u._h1("text", e_text)  # энтропии
+        assert h_noise >= U.Unified.ENTROPIC_FRAC * float(np.log(256)) > h_text, f"шум {h_noise:.3f} должен быть выше порога, текст {h_text:.3f} — ниже"  # критерий
+        assert e_noise["h1"] == h_noise, "кэш не записан"  # кэш
+        assert u._h1("noise", e_noise) == h_noise, "повторное чтение должно брать кэш"  # кэш
+    finally:  # вернуть
+        if old is None: os.environ.pop("HAGI_CKPT_DIR", None)  # не было — убрать
+        else: os.environ["HAGI_CKPT_DIR"] = old  # прежнее

@@ -630,6 +630,22 @@ class Unified:
             "seconds": round(time.perf_counter() - t0, 1),  # длительность: round(t_конца − t0, 1)
         }
 
+    def _h1(self, name: str, entry: dict) -> float:  # энтропия 1-го порядка домена (нат/байт) с кэшем
+        """H1 = перекрёстная энтропия следующего байта по предыдущему (таблица по одной половине домена — проверка на другой); ln256 — чистый шум без обобщения. Кэш в entry['h1']."""
+        h = entry.get("h1")  # кэш
+        if h is None:  # не считали
+            a = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8).astype(np.int64)  # байты домена
+            if len(a) < 2000: h = float(np.log(256))  # слишком короткий — считать шумовым (судить не о чем)
+            else:  # иначе — прежнее значение
+                mid = len(a) // 2; A, B = a[:mid], a[mid:]  # две половины: оценка по одной — проверка на другой (несмещённо, без смещения МП вниз)
+                def xent(fit: np.ndarray, test: np.ndarray) -> float:  # перекрёстная энтропия порядка 1: таблица по fit, CE на test (неизвестный контекст — равномерный)
+                    cnt = np.zeros((256, 256), dtype=np.int64); np.add.at(cnt, (fit[:-1], fit[1:]), 1); tot = cnt.sum(1, keepdims=True)  # таблица переходов
+                    pr = (cnt + 0.5) / np.maximum(tot + 128, 1)  # сглаженные условные вероятности (Джеффрис: +1/2)
+                    return float(-np.log(pr[test[:-1], test[1:]]).mean())  # средняя перекрёстная энтропия
+                h = 0.5 * (xent(A, B) + xent(B, A))  # в обе стороны
+            entry["h1"] = h  # запомнить
+        return h  # энтропия
+
     def _domain_bytes(self, name: str, entry: dict) -> bytes:
         """Байты домена из дискового кэша <CKPT_DIR>/domains/<name>.bin.
 
@@ -790,6 +806,8 @@ class Unified:
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
+    WORST_SKIP_ENTROPIC = os.environ.get("HAGI_WORST_SKIP_ENTROPIC", "1") == "1"  # домены БЕЗ СТРУКТУРЫ (энтропия 1-го порядка >= 0.985·ln256 — свойство данных, а не модели) не судят в worst-гейте: у шума нечего забывать, CE на нём лишь колеблется вокруг равномерного
+    ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
     WORST_SKIP_RANDOM = os.environ.get("HAGI_WORST_SKIP_RANDOM", "0") == "1"  # домены с CE >= RANDOM_CE (несжимаемые) не участвуют в worst-гейте; выключено: A/B показал, что за несжимаемым стоит сжимаемый домен с тем же дрейфом (0.33-0.48); откатанные домены исключаются всегда
     RANDOM_CE = 5.3  # порог несжимаемости (ln 256 = 5.55): тот же, что сокращает эпохи
     WORST_MIN_BYTES = int(os.environ.get("HAGI_WORST_MIN_BYTES", "0"))  # домены короче (байт) не судят в worst-гейте (микро-домены critique 4 КБ: знания на 64 окнах, деградация 0.3 nat при любом приёме); в среднем CE остаются; 0 — выключено
@@ -1627,7 +1645,7 @@ class Unified:
         worst, worst_name = float("-inf"), None  # наихудший прирост и его домен
         for i, nm in enumerate(n_pre):  # по доменам
             a, b = int(b_pre[i]), int(b_pre[i + 1])  # границы окон домена
-            if (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
+            if (self.WORST_SKIP_ENTROPIC and self._h1(nm, self.domains.get(nm) or {}) >= self.ENTROPIC_FRAC * float(np.log(256))) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
                 continue  # пропустить (в среднем CE остаётся)
             grow = float(np.asarray(v_post[a:b], dtype=float).mean() - np.asarray(v_pre[a:b], dtype=float).mean())  # прирост CE домена
             if grow > worst:  # хуже
