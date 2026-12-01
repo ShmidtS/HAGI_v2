@@ -90,6 +90,41 @@ def _sha(b: bytes) -> str:
     return hashlib.sha1(b).hexdigest()[:10]  # sha1 от байтов -> hex-строка -> срез знаков 0..9
 
 
+def _code_rev() -> str:  # отпечаток кода процедуры обучения (та же процедура = тот же код)
+    h = hashlib.sha1()  # хеш
+    for f in (Path(__file__), Path(__file__).parent.parent / "models" / "optimal_lm.py"):  # unified и модель
+        h.update(f.read_bytes() if f.exists() else b"")  # по байтам
+    return h.hexdigest()[:10]  # короткий отпечаток
+
+
+def _neg_key(data: bytes, epochs: int, holdout: float, seed: int, repeat: int) -> str:  # ключ отрицательного сертификата
+    return _sha(data) + f":{epochs}:{holdout:.2f}:{seed}:{repeat}"  # данные + процедура
+
+
+def _neg_path() -> Path:  # путь реестра отрицательных сертификатов
+    """<CKPT_DIR>/unified_negative.json — «отрицательный результат тоже результат»: доказанно
+    неудачные (домен, процедура) повторно не обучаются при тех же исходных данных."""
+    return CKPT_DIR / "unified_negative.json"  # файл в каталоге контрольных точек
+
+
+def _neg_load() -> dict[str, Any]:  # прочитать реестр
+    p = _neg_path()  # путь
+    try:  # файл может отсутствовать или быть повреждён
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}  # прочитать
+        return d if isinstance(d, dict) else {}  # только словарь
+    except Exception:  # любая ошибка чтения — пустой реестр (не терять приём)
+        return {}  # пусто
+
+
+def _neg_save(d: dict[str, Any]) -> None:  # записать реестр атомарно
+    if not d:  # пусто
+        return  # не писать
+    p = _neg_path()  # путь
+    tmp = p.with_suffix(".tmp")  # временный файл
+    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")  # записать
+    os.replace(tmp, p)  # атомарная замена
+
+
 ADAPTER_MIN_GAIN = 0.005  # минимальный парный выигрыш адаптера: нижняя граница выигрыша должна превысить 0.005
 # Почему 0.005, а не цена байтов по MDL (lambda*dB = 8*ln2/N * 384 Б = 2.6e-5 ната при N = 78 МБ): адаптер — это 384 байта на домен, хранящиеся в книге вечно (336 адаптеров = 129 КБ). Код требует ощутимой отдачи за постоянное хранение, как и ADMIT_MEM_COST за слот блока: порог строже теории в ~190 раз, то есть это запас (5% радиуса при 4096 окнах), а не второй противоречащий порог — код не пропускает ничего из запрещённого теорией.
 # Что этот пол означает: MDL-цена вечных байт адаптера на эффективном объёме N_eff = 8*ln2*dB/floor = 426 КБ, то есть на горизонте ДВУХ приёмов (размер приёма 218 КБ). Принцип: адаптер должен окупить свои байты за два следующих приёма, а не за один архив книги. Горизонт один приём дал бы 0.0098, три — 0.0033.
@@ -347,9 +382,17 @@ class Unified:
         pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для гейта по наихудшему домену
         pre_layout_diag = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if old_vec_pre is not None else None  # раскладка «до» для диагностики (всегда)
         _ph["pre_ce"] = round(time.perf_counter() - _tp, 1)  # длительность замеров CE старых доменов до обучения, с
-        _tp = time.perf_counter()  # начало обучения
-        reps = []  # итоги повторов обучения
-        for rep_i in range(max(1, repeat)):  # по повторам, минимум 1
+        neg_key = _neg_key(combined, epochs, holdout_frac, 7 + len(self.domains) * 17, repeat)  # ключ отрицательного сертификата: данные, эпохи, доля контроля, семя, повторы, размер модели
+        _neg = _neg_load()  # реестр отрицательных результатов
+        _neg_hit = _neg.get(neg_key)  # тот же домен при той же процедуре уже доказанно провалился?
+        if _neg_hit is not None and _neg_hit.get("rolled_back") and _neg_hit.get("code_rev") == _code_rev():  # доказанный отрицательный сертификат на том же коде
+            entry["reused_negative"] = True  # «отрицательный результат — тоже результат»: не повторять обучение
+            entry.update({k: _neg_hit[k] for k in ("regression", "ce", "worst_growth", "worst_name") if k in _neg_hit})  # перенести вердикт
+            reps = [dict(_neg_hit.get("rep", {}))]  # итог повтора — сохранённый
+        else:  # обычный путь
+            reps = []  # итоги повторов обучения
+        for rep_i in range(0 if entry.get("reused_negative") else max(1, repeat)):  # по повторам, минимум 1 (0 — доказанный отрицательный сертификат повторно не обучается)
+
             reps.append(  # добавить итог повтора
                 self.model.train_certified(  # сертифицированное обучение
                     combined,  # на собранной выборке
@@ -424,7 +467,7 @@ class Unified:
         _tp = time.perf_counter()  # начало ремонта забывания
         old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)
         _post_vec = None  # worst-гейт сам измерит вектор (подмена _old_domains_ce в тестах не должна теряться)
-        regression = bool(  # регрессия есть, если ...
+        regression = bool(entry.get("reused_negative")) or bool(  # доказанный отрицательный сертификат: откат без повторного обучения; иначе — регрессия есть, если ...
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
             and (old_ce_post > old_ce_pre * 1.25  # ... и CE_после > 1.25·CE_до (среднее) ...
                  or self._worst_exceeds(pre_layout, source, _post_vec)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)
@@ -432,7 +475,7 @@ class Unified:
         if repair["rounds"]:  # были раунды ремонта
             old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после ремонта (контракт подмены)
             _post_vec = None  # worst-гейт измерит сам
-            regression = bool(  # регрессия пересчитывается по тому же правилу
+            regression = bool(entry.get("reused_negative")) or bool(  # сертификат остаётся в силе; иначе — по тому же правилу
                 old_ce_pre is not None and old_ce_post is not None  # обе CE измерены
                 and (old_ce_post > old_ce_pre * 1.25  # CE_после > 1.25·CE_до
                      or self._worst_exceeds(pre_layout, source, _post_vec)))  # либо наихудший домен выше допуска (тот же вектор)
@@ -534,6 +577,16 @@ class Unified:
                 update_gpm_bases(self.model, data, self.model.gpm_left)  # SVD входов матриц, 90% энергии
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
         entry["regression"] = bool(regression)  # записать флаг регрессии
+        if rolled_back and not entry.get("reused_negative"):  # отрицательный результат: запомнить, чтобы не повторять при тех же данных
+            _neg = _neg_load()  # свежий реестр (мог измениться)
+            _neg[neg_key] = {"rolled_back": True, "code_rev": _code_rev(), "regression": bool(regression), "ce": entry.get("ce"), "worst_growth": entry.get("worst_growth"), "worst_name": entry.get("worst_name"), "rep": {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in (reps[-1] if reps else {}).items() if isinstance(v, (int, float, str, bool, type(None)))}, "time": time.time()}  # вердикт и его причины
+            if len(_neg) > 512:  # предел реестра
+                for k_ in sorted(_neg, key=lambda k: _neg[k].get("time", 0))[: len(_neg) - 512]: _neg.pop(k_, None)  # удалить старейшие
+            _neg_save(_neg)  # сохранить
+        elif not rolled_back and _neg_hit is not None:  # та же процедура теперь принята — снять отметку
+            _neg = _neg_load(); _neg.pop(neg_key, None); _neg_save(_neg)  # обновить реестр
+        shrink = self._maybe_shrink(source) if (not rolled_back and self.SHRINK) else {"status": "SKIP"}  # самооптимизация размера: исключить блок роста, если экономия параметров окупает сертифицированный проигрыш CE
+        entry["shrink"] = shrink  # итог сокращения
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         # Три валюты цели (MDLThreeCurrency: L_pred + λ_M·C_state + λ_R·R_protected) — ТОЛЬКО ЗАПИСЬ, решения не меняет.
         # Мосты в наты: λ_M = ADMIT_MEM_COST (цена памяти при приёме блока) есть; λ_R (цена риска защищаемых задач)
@@ -559,6 +612,7 @@ class Unified:
             "new_ce_before": new_ce_before,  # CE нового домена до обучения (перенос)
             "growth": growth,  # итог роста ёмкости
             "widen": widen,  # итог авто-роста ширины по насыщению GPM
+            "shrink": shrink,  # итог сокращения глубины (MDL по сертификату)
             "repair": repair,  # итог ремонта забывания
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
             "regression": entry.get("regression", False),  # была ли регрессия
@@ -727,6 +781,7 @@ class Unified:
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
     WORST_GATE_MARGIN = os.environ.get("HAGI_WORST_GATE_MARGIN", "1") == "1"  # гейт по наихудшему домену сравнивает сертифицированный прирост (прирост − радиус шума разности), а не точечный; включён по умолчанию
     WORST_GATE_BONF = int(os.environ.get("HAGI_WORST_GATE_BONF", "16"))  # число доменов в поправке Бонферрони радиуса; 0 — все проверяемые (формальный сертификат на всю книгу). Осознанный компромисс: при 201 домене доля ложных откатов на книгу m·альфа/16 = 0.63, а не 0.05; полный Бонферрони при 2776 окнах стоит по чувствительности дорого (модель шума книги: урон 0.5 ната ловят 3% доменов против 41%, урон 0.6 — 68% против 98%, урон 0.8 — оба 100%), а защита от реального ущерба важнее полноты сертификата. Пересчёт по 108 записям гейта в книге (26-11-30, α/m при 397 доменах): радиус наихудшего 0.198 -> 0.271, опоры 0.513 -> 0.684; из 4 откатов с записью (3 по опоре, 1 по наихудшему — рост 2.096 нат) отменяются ВСЕ 4; 77 приёмов с ростом наихудшего > 0.25 и так прошли. Взвешенный вариант worst_gate_weighted_shifted (α_r = w_r·α, Σw ≤ 1) проверен и СНЯТ: по 108 записям σ² разнородна (0.117–3.937, CV 1.12), но вне выборки (веса по нечётным приёмам, проверка на чётных) max(growth − radius) +0.600 -> +0.618 — веса не переносятся, наихудший домен меняется от приёма к приёму; выигрыш +0.95 -> +0.17 был только при подгонке по уже случившемуся росту. Уточнение (9923f6f1): гейт наихудшего проверяет n_pre = 501 доменов вектора (все в книге), а не 77 — 77 это число ПРИЁМОВ с worst_growth > 0.25; радиус при честном α/501 растёт как sqrt(L(501)/L(16)) = x1.238 (медиана 0.198 -> 0.276), откат ns_0453 (+2.096 nat) отменяется при любом m >= 77 (радиус его 1.752 — тяжёлый хвост); защита держится на гейте по опоре
+    SHRINK = True  # самооптимизация размера: сокращение глубины по MDL-сертификату (всегда включено)
     ANCHOR_GATE = os.environ.get("HAGI_ANCHOR_GATE", "1") == "1"  # гейт по опоре (включён): прирост CE старого домена считается от его CE при приёме (gate_anchor), а не от «до этого приёма» — видит накопление за много приёмов; только домены с опорой
     ANCHOR_SE_MULT = 4.0  # запас на шум в ошибках среднего (одна константа для условия и величины)
     ANCHOR_RADIUS = os.environ.get("HAGI_ANCHOR_RADIUS", "1") == "1"  # запас по опоре — односторонний радиус Бернстайна вместо 4·SE (PROPOSAL 38)
@@ -944,6 +999,48 @@ class Unified:
         return {"d": [d0, d1], "h": [m.hidden, h_new],  # вернуть старую/новую dim и hidden ...
                 "params": sum(q.numel() for q in self.model.params())}  # ... и число параметров Σ_q numel(q)
 
+
+    def _maybe_shrink(self, source: str) -> dict:  # самооптимизация размера (сокращение глубины)
+        """Модель сама уменьшает свой размер: для каждого блока роста i>=1 — проба «блок выключен»
+        (W_down=0), вектор CE всех доменов книги на stable-сетке v_i против текущего v0;
+        d = v_i - v0, радиус m = paired_margin_eb_clipped(d, c=1.0) (никогда не слабее EB);
+        MDL-цена параметров блока: ARCH_LAMBDA nat на каждые 10% параметров. Принимается блок
+        с max gain = price - mean(d) - m, если gain > 0 (экономия доказанно окупает проигрыш);
+        тогда drop_block (физическое удаление, перенумерация GPM). Иначе — веса восстановлены."""
+        from hagi.selfdev.evolve import ARCH_LAMBDA  # цена параметра (нат на 10%)
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парный радиус
+        m = self.model; blocks = list(getattr(m, "blocks", []))  # блоки роста
+        if len(blocks) <= 1:  # один блок не трогаем (стабильность глубины)
+            return {"status": "SKIP", "reason": "one_block"}  # нечего сокращать
+        n_total = sum(q.numel() for q in m.params())  # всего параметров
+        _n, v0 = self._old_domains_ce_vec(exclude=None)  # текущий вектор CE (все домены, та же сетка)
+        if v0 is None:  # нет замера
+            return {"status": "SKIP", "reason": "no_vec"}  # отказ
+        best = None  # лучший кандидат (gain, i, mean_d, radius)
+        tried = []  # журнал проб
+        for i in range(1, len(blocks)):  # кандидаты — блоки 1..n-1
+            Wd = blocks[i][2]  # выход блока
+            saved = Wd.detach().clone()  # копия
+            m.t.zero_(Wd.data)  # выключить блок (вклад 0)
+            _n, vi = self._old_domains_ce_vec(exclude=None)  # вектор с выключенным блоком
+            Wd.data.copy_(saved)  # восстановить
+            if vi is None or len(vi) != len(v0):  # раскладка изменилась
+                continue  # не сравнивать
+            d = (vi - v0).astype(np.float64); d = np.clip(d, -1.0, 1.0)  # разность (клип как в worst_growth)
+            rad = float(paired_margin_eb_clipped(d, 1.0)[0])  # радиус (кортеж: радиус, ...)
+            md = float(d.mean())  # средний проигрыш
+            n_blk = sum(q.numel() for q in blocks[i])  # параметры блока
+            price = ARCH_LAMBDA * ((n_blk / n_total) / 0.10) if n_total else 0.0  # MDL-цена
+            gain = price - md - rad  # выигрыш
+            tried.append({"i": i, "mean_d": round(md, 4), "radius": round(rad, 4), "price": round(price, 4), "gain": round(gain, 4)})  # журнал
+            if gain > 0 and (best is None or gain > best[0]):  # окупается и лучше
+                best = (gain, i)  # кандидат
+        if best is None:  # ни один блок не окупается
+            return {"status": "HOLD", "tried": tried}  # размер оставить
+        from hagi.models.optimal_lm import drop_block  # физическое удаление
+        i = best[1]; n_before = n_total  # до
+        _ok = drop_block(m, i)  # удалить блок
+        return {"status": "DROP", "block": i, "gain": round(best[0], 4), "params": [n_before, sum(q.numel() for q in m.params())], "tried": tried}  # итог
 
     def _maybe_widen(self, source: str, data: bytes) -> dict:
         """Авто-рост ШИРИНЫ ствола по насыщению защиты GPM ( обзор HAGI-Opt, пункт «GPM-триггер»).
@@ -1637,6 +1734,8 @@ class Unified:
         больше WORST_TOL_ROLLBACK. Гейт выключен либо замера нет — False (решает среднее)."""
         if not self.WORST_GATE or pre_layout is None:  # выключен или нет раскладки «до»
             return False  # не блокирует
+        if v_post is None and getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source:  # только что измеренный тем же вызовом вектор
+            v_post = self._last_vec[2]; self._last_vec = None  # использовать и сбросить (одноразово)
         if v_post is None:  # вектор «после» не передан — вычислить (иначе повторный проход по книге ~10 с)
             _n, v_post = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
         grow, _nm = self._worst_domain_growth(pre_layout, (v_post, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
@@ -1679,6 +1778,7 @@ class Unified:
             Равна среднему вектора _old_domains_ce_vec по окнам; чистый
             замер, обучения здесь нет."""
         _, v = self._old_domains_ce_vec(exclude, max_domains)  # вектор CE по окнам старых доменов
+        self._last_vec = (exclude, max_domains, v)  # одноразовый кэш: worst-гейт сразу после этого не идёт по книге второй раз
         return None if v is None else float(v.mean())  # None либо mean_i CE_i
 
     def ingest_file(self, path: Path, epochs: int = 200, repeat: int = 2) -> dict:  # проглотить файл: имя = path.stem

@@ -952,6 +952,31 @@ def grow_depth(model: "HagiOptimalLM", seed: int = 0) -> int:
     return len(model.blocks)  # число блоков
 
 
+def drop_block(model: "HagiOptimalLM", i: int) -> int:  # исключить SwiGLU-блок роста (самооптимизация размера)
+    """Точное сокращение глубины: блок i удаляется ФИЗИЧЕСКИ (экономия параметров и времени forward),
+    базисы GPM и frozen_blocks перенумеровываются (blk{i+1}.* -> blk{i}.*). Возвращает 1, если удалён."""
+    if i < 0 or i >= len(model.blocks):  # нет такого блока
+        return 0  # ничего не сделано
+    model.blocks.pop(i)  # удалить кортеж (Wg, Wu, Wd) — mats() строится по blocks, параметры исчезают
+    for store in (getattr(model, "gpm_left", None), getattr(model, "gpm_right", None)):  # оба хранилища базисов
+        if store is None:  # хранилища нет
+            continue  # дальше
+        items = sorted(store.items())  # по именам
+        for nm, U in items:  # перенумерация: имена blk{j}.*
+            if not nm.startswith("blk"):  # не блок
+                continue  # не трогать
+            j = int(nm[3:].split(".")[0])  # номер блока
+            if j == i:  # удаляемый блок
+                store.pop(nm)  # его базисы больше не нужны
+            elif j > i:  # старшие сдвигаются вниз
+                store.pop(nm); store[nm.replace(f"blk{j}.", f"blk{j - 1}.", 1)] = U  # переименовать
+    fb = getattr(model, "frozen_blocks", None)  # замороженные
+    if isinstance(fb, set):  # есть
+        model.frozen_blocks = {j - 1 if j > i else j for j in fb if j != i}  # переиндексировать без i
+    model.sync_device()  # параметры на устройство
+    return 1  # удалён
+
+
 def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.Tensor],  # базисы защищённого подпространства (ИМЯ веса -> базис; по id после перезапуска не совпадали)
                      right_names: tuple[str, ...] | None = None,  # имена весов с правым базисом (softmax-голова: h_out @ emb.T); по умолчанию — из HAGI_GPM_RIGHT (замер: ранг 15 из 24 на emb душит новый домен — средний CE ствола 2.76 -> 3.34; включать осознанно)
                      energy_thresh: float = 0.90, max_rank_frac: float = 0.65) -> None:  # порог энергии и доля ранга
