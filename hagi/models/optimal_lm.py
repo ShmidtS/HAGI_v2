@@ -62,7 +62,7 @@ def _bypass_boost_default() -> float:
 
 
 BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после стольких одинаковых наблюдений
-BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "12"))  # длина дальнего ключа (байтов): замер holdout — 12 даёт 5.4 % новых позиций с точностью 89 %
+BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "24"))  # длина дальнего ключа (байтов): A/B holdout (полные t5/t3): 12 -> −0.58, 20 -> −0.71, 24 -> −0.73, 32 -> −0.76 nat (в пределах шума базовой линии); выбран 24
 BYPASS_L_MIN = int(os.environ.get("HAGI_BYPASS_L_MIN", "3"))  # порог голосов дальнего словаря
 BYPASS_L_MAX = int(os.environ.get("HAGI_BYPASS_L_MAX", str(60_000_000)))  # потолок числа записей до чистки (память ~6 ГБ)
 BYPASS_L_W = float(os.environ.get("HAGI_BYPASS_L_W", "1.0"))  # вес дальнего ответа
@@ -371,7 +371,7 @@ class HagiOptimalLM:
         self.spike_width = self.dim  # ширина, на которую делится сумма модулей порога: при росте ширины не меняется — новые нулевые каналы не сдвигают порог, функция сохраняется
         self.bypass_boost = _bypass_boost_default()  # прибавка к логиту точного словаря (0 — выключен)
         self.bypass_t5: dict[bytes, list] = {}  # 5-байтовый словарь: контекст -> [предсказание, счёт, сбой]
-        self.bypass_l: dict[bytes, list] = {}  # дальний словарь: 12 байтов -> [прогноз, голоса, сбой]; хранятся только повторённые контексты (>= 2 голосов)
+        self.bypass_l: dict[bytes, list] = {}  # дальний словарь: 24 байта -> [прогноз, голоса, сбой]; хранятся только повторённые контексты (>= 2 голосов)
         self.bypass_t3: dict[bytes, list] = {}  # 3-байтовый словарь: контекст -> [предсказание, счёт, сбой]
         self.sync_device()  # параметры — на устройство модели
 
@@ -587,30 +587,35 @@ class HagiOptimalLM:
             else: tl[key] = [data[i], 0, False]  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим)
         if len(tl) > BYPASS_L_MAX: self.bypass_l_prune()  # потолок памяти: убрать одиночные и опровергнутые (живые повторённые остаются)
 
+    def bypass_l_load(self, path) -> None:  # дальний словарь из файла (нет или не тот ключ — ничего не менять)
+        d = self.bypass_load(path, BYPASS_L)  # прочитать
+        if d is not None: self.bypass_l = d  # установить
+
     def bypass_l_prune(self) -> int:  # убрать мёртвый груз: опровергнутые и неповторённые контексты (счёт < 2 после первого голоса)
         """Оставить только живые повторённые контексты (счёт >= 2): одиночные больше не нужны — повтор уже был бы замечен при fit. Вернуть число удалённых."""
         keep = {k: v for k, v in self.bypass_l.items() if not v[2] and v[1] >= 2}  # живые повторённые
         n = len(self.bypass_l) - len(keep); self.bypass_l = keep  # заменить
         return n  # сколько удалено
 
-    def bypass_l_save(self, path) -> None:  # дальний словарь — компактный бинарный файл (ключ L байтов + прогноз + счёт + сбой), JSON слишком велик
-        """Сохранить дальний словарь в бинарный файл: заголовок L, затем записи ключ/прогноз/счёт/сбой подряд."""
+    def bypass_save(self, path, d: dict | None = None) -> None:  # словарь обхода — компактный бинарный файл (ключ L байтов + прогноз + счёт + сбой), JSON слишком велик; по умолчанию дальний
+        """Сохранить словарь обхода в бинарный файл: заголовок (длина ключа, число записей), затем записи ключ/прогноз/счёт/сбой подряд."""
         import struct  # упаковка записей
-        out = bytearray(struct.pack("<BH", BYPASS_L, len(self.bypass_l) & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
-        out += struct.pack("<I", len(self.bypass_l))  # полное число записей
-        for k, v in self.bypass_l.items(): out += k + struct.pack("<BH", v[0], min(v[1], 65535) & 0xFFFF) + bytes([1 if v[2] else 0])  # запись
+        d = self.bypass_l if d is None else d; L = len(next(iter(d))) if d else BYPASS_L  # словарь и длина его ключа
+        out = bytearray(struct.pack("<BH", L, len(d) & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
+        out += struct.pack("<I", len(d))  # полное число записей
+        for k, v in d.items(): out += k + struct.pack("<BH", v[0], min(v[1], 65535) & 0xFFFF) + bytes([1 if v[2] else 0])  # запись
         pathlib.Path(path).write_bytes(bytes(out))  # записать файл
 
-    def bypass_l_load(self, path) -> None:  # прочитать дальний словарь
-        """Восстановить дальний словарь из бинарного файла; несовпадающая длина ключа или отсутствие файла — ничего не делать."""
+    def bypass_load(self, path, L: int) -> dict | None:  # прочитать словарь обхода с ключом длины L
+        """Восстановить словарь обхода из бинарного файла; несовпадающая длина ключа или отсутствие файла — None."""
         import struct  # распаковка записей
-        if not pathlib.Path(path).exists(): return  # нет файла — пустой словарь
-        b = pathlib.Path(path).read_bytes(); L = struct.unpack_from("<B", b, 0)[0]  # длина ключа из файла
-        if L != BYPASS_L: return  # другая длина ключа — словарь не подходит
+        if not pathlib.Path(path).exists(): return None  # нет файла
+        b = pathlib.Path(path).read_bytes()  # байты файла
+        if struct.unpack_from("<B", b, 0)[0] != L: return None  # другая длина ключа — словарь не подходит
+        L = struct.unpack_from("<B", b, 0)[0]  # длина ключа из файла
         n = struct.unpack_from("<I", b, 3)[0]; d = {}; off = 7; rl = L + 4  # смещение и длина записи
         for _ in range(n): k = b[off:off + L]; pred, cnt = struct.unpack_from("<BH", b, off + L); dead = b[off + L + 3] == 1; d[k] = [pred, cnt, dead]; off += rl  # запись
-        self.bypass_l = d  # установить словарь
-        return d  # вернуть словарь
+        return d  # словарь
 
     def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
         """Прибавить к логитам уверенные ответы словарей: позиция t отвечает по байтам t−4..t
@@ -620,7 +625,7 @@ class HagiOptimalLM:
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
         formula = boost < 0  # режим формулы β* (по позиции)
-        eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3")); eps_l = float(os.environ.get("HAGI_BYPASS_EPS_L", "0.15"))  # целевая уверенность словаря (5/3) и дальнего (замер точности 88 %); вес w словаря входит в цель: P(S) = w·(1−ε)
+        eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3")); eps_l = float(os.environ.get("HAGI_BYPASS_EPS_L", "0.05"))  # целевая уверенность словаря (5/3) и дальнего (по A/B: 0.05 ≈ 0.02, оба лучше 0.15); вес w словаря входит в цель: P(S) = w·(1−ε)
         if formula: pass  # формула: цели используются ниже
 
         rows, cols, preds, vals, epses = [], [], [], [], []  # индексы, значения прибавки и цель уверенности по позиции
@@ -632,7 +637,7 @@ class HagiOptimalLM:
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
                     rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * (1.0 - eps))  # вес 5-байтового (прибавка — ниже)
                     continue  # 3-байтовый не спрашивается
-                if i >= BYPASS_L - 1:  # есть 12-байтовый контекст
+                if i >= BYPASS_L - 1:  # есть 24-байтовый контекст
                     e = t3l.get(row[i - BYPASS_L + 1:i + 1])  # дальний словарь
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый
                         rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * (1.0 - eps_l)); continue  # 3-байтовый не спрашивается

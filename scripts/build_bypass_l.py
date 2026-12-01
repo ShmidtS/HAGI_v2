@@ -1,4 +1,4 @@
-"""Построить дальний словарь (ключ 12 байтов) по всем доменам книги и сохранить checkpoints/bypass_l.bin.
+"""Построить дальний словарь (ключ 24 байта) по всем доменам книги и сохранить checkpoints/bypass_l.bin.
 Запуск один раз при миграции (или после смены HAGI_BYPASS_L): HAGI_DEVICE=cpu python scripts/build_bypass_l.py"""
 import sys, pathlib  # пути
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # корень проекта
@@ -16,7 +16,8 @@ def main() -> None:  # построение
         m.bypass_fit(np.frombuffer(p.read_bytes(), dtype=np.uint8).tobytes()); n += p.stat().st_size  # пополнить
         if len(doms) > 50 and doms.index(p) % 50 == 0: print(f"  {doms.index(p)}/{len(doms)} | l {len(m.bypass_l)}", flush=True)  # прогресс
     gone = m.bypass_l_prune()  # убрать одиночные и опровергнутые
-    out = CKPT_DIR / "bypass_l.bin"; m.bypass_l_save(out)  # сохранить
+    out = CKPT_DIR / "bypass_l.bin"; m.bypass_save(out)  # сохранить
+    m.bypass_save(CKPT_DIR / "bypass_t5.bin", m.bypass_t5); m.bypass_save(CKPT_DIR / "bypass_t3.bin", m.bypass_t3)  # 5- и 3-байтовые по всей книге (полнее JSON состояния)
     print(f"доменов {len(doms)} | байтов {n} | l живых {len(m.bypass_l)} (удалено {gone}) | файл {out} {out.stat().st_size / 1e6:.0f} МБ", flush=True)  # итог
 
 

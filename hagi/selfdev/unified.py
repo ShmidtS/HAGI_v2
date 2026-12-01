@@ -1988,7 +1988,7 @@ class Unified:
                             "t5": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t5.items()],  # 5-байтовый словарь: ключ в hex, предсказание, счёт, сбой
                             "t3": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t3.items()]}  # 3-байтовый словарь
         st["spike_k"] = getattr(self.model, "spike_k", None)  # порог спайкинга (None — выключен): режим переживает перезапуск
-        if hasattr(self.model, "bypass_l") and self.model.bypass_l: (CKPT_DIR / "bypass_l.bin").unlink(missing_ok=True); self.model.bypass_l_save(CKPT_DIR / "bypass_l.bin")  # дальний словарь — рядом с состоянием (JSON слишком велик)
+        if hasattr(self.model, "bypass_l") and self.model.bypass_l: (CKPT_DIR / "bypass_l.bin").unlink(missing_ok=True); self.model.bypass_save(CKPT_DIR / "bypass_l.bin")  # дальний словарь  # дальний словарь — рядом с состоянием (JSON слишком велик)
         st["frozen_blocks"] = sorted(getattr(self.model, "frozen_blocks", ()))  # номера замороженных блоков по возрастанию
         if getattr(self, "fibers", None):  # волокна доменов
             st["fibers"] = {dom: {n: p_.detach().cpu() for n, p_ in fib.__dict__.items() if isinstance(p_, _t.nn.Parameter)} for dom, fib in self.fibers.items()}  # домен -> параметры волокна
@@ -2163,6 +2163,9 @@ class Unified:
             u.model.bypass_t5 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t5"]}  # восстановить 5-байтовый словарь
             u.model.bypass_t3 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t3"]}  # и 3-байтовый  # восстановить его
         if hasattr(u.model, "bypass_l"): u.model.bypass_l_load(CKPT_DIR / "bypass_l.bin")  # дальний словарь из бинарного файла (нет — пустой)
+        for _nm, _attr, _ln in (("bypass_t5.bin", "bypass_t5", 5), ("bypass_t3.bin", "bypass_t3", 3)):  # 5- и 3-байтовый словари по ВСЕЙ книге (полнее, чем JSON состояния: там — только обучающая часть доменов)
+            _d = u.model.bypass_load(CKPT_DIR / _nm, _ln) if hasattr(u.model, "bypass_load") else None  # прочитать
+            if _d: setattr(u.model, _attr, _d)  # заменить (записей больше — словарь точный, только выигрывает)
         u.model.frozen_blocks = set(st.get("frozen_blocks", []))  # замороженные блоки: множество номеров (по умолчанию пустое)
         if hasattr(u.model, "sync_device"):  # у причинной модели есть единый перенос на устройство (у hnet его нет)
             u.model.sync_device()  # все тензоры модели (параметры, адаптер, базисы GPM) — на устройство модели: базисы загружены на процессоре, а градиент на GPU
