@@ -588,6 +588,8 @@ class Unified:
         elif not rolled_back and _neg_hit is not None:  # та же процедура теперь принята — снять отметку
             _neg = _neg_load(); _neg.pop(neg_key, None); _neg_save(_neg)  # обновить реестр
         self._shrink_i = getattr(self, "_shrink_i", 0) + 1  # счётчик приёмов: сокращение проверяется раз в SHRINK_EVERY (модель указала на 7 проходов по книге; 2 из них — shrink)
+        merge = self._merge_small_domains() if (self.MERGE and self.MERGE_EVERY > 0 and self._shrink_i % self.MERGE_EVERY == 0) else {"status": "SKIP", "reason": "off"}  # слияние мелких доменов (везде: и при откате — книга та же)
+        entry["merge"] = merge  # итог слияния
         shrink = self._maybe_shrink(source) if (not rolled_back and self.SHRINK and (self._shrink_i - 1) % self.SHRINK_EVERY == 0) else {"status": "SKIP", "reason": "every"}  # самооптимизация размера: исключить блок роста, если экономия параметров окупает сертифицированный проигрыш CE
         entry["shrink"] = shrink  # итог сокращения
         # Три валюты цели (MDLThreeCurrency: L_pred + λ_M·C_state + λ_R·R_protected) — ТОЛЬКО ЗАПИСЬ, решения не меняет.
@@ -616,6 +618,7 @@ class Unified:
             "new_ce_before": new_ce_before,  # CE нового домена до обучения (перенос)
             "growth": growth,  # итог роста ёмкости
             "widen": widen,  # итог авто-роста ширины по насыщению GPM
+            "merge": merge,  # итог слияния доменов
             "shrink": shrink,  # итог сокращения глубины (MDL по сертификату)
             "repair": repair,  # итог ремонта забывания
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
@@ -781,6 +784,7 @@ class Unified:
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
+    REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
@@ -791,6 +795,10 @@ class Unified:
     WORST_MIN_BYTES = int(os.environ.get("HAGI_WORST_MIN_BYTES", "0"))  # домены короче (байт) не судят в worst-гейте (микро-домены critique 4 КБ: знания на 64 окнах, деградация 0.3 nat при любом приёме); в среднем CE остаются; 0 — выключено
     WORST_GATE_MARGIN = os.environ.get("HAGI_WORST_GATE_MARGIN", "1") == "1"  # гейт по наихудшему домену сравнивает сертифицированный прирост (прирост − радиус шума разности), а не точечный; включён по умолчанию
     WORST_GATE_BONF = int(os.environ.get("HAGI_WORST_GATE_BONF", "16"))  # число доменов в поправке Бонферрони радиуса; 0 — все проверяемые (формальный сертификат на всю книгу). Осознанный компромисс: при 201 домене доля ложных откатов на книгу m·альфа/16 = 0.63, а не 0.05; полный Бонферрони при 2776 окнах стоит по чувствительности дорого (модель шума книги: урон 0.5 ната ловят 3% доменов против 41%, урон 0.6 — 68% против 98%, урон 0.8 — оба 100%), а защита от реального ущерба важнее полноты сертификата. Пересчёт по 108 записям гейта в книге (26-11-30, α/m при 397 доменах): радиус наихудшего 0.198 -> 0.271, опоры 0.513 -> 0.684; из 4 откатов с записью (3 по опоре, 1 по наихудшему — рост 2.096 нат) отменяются ВСЕ 4; 77 приёмов с ростом наихудшего > 0.25 и так прошли. Взвешенный вариант worst_gate_weighted_shifted (α_r = w_r·α, Σw ≤ 1) проверен и СНЯТ: по 108 записям σ² разнородна (0.117–3.937, CV 1.12), но вне выборки (веса по нечётным приёмам, проверка на чётных) max(growth − radius) +0.600 -> +0.618 — веса не переносятся, наихудший домен меняется от приёма к приёму; выигрыш +0.95 -> +0.17 был только при подгонке по уже случившемуся росту. Уточнение (9923f6f1): гейт наихудшего проверяет n_pre = 501 доменов вектора (все в книге), а не 77 — 77 это число ПРИЁМОВ с worst_growth > 0.25; радиус при честном α/501 растёт как sqrt(L(501)/L(16)) = x1.238 (медиана 0.198 -> 0.276), откат ns_0453 (+2.096 nat) отменяется при любом m >= 77 (радиус его 1.752 — тяжёлый хвост); защита держится на гейте по опоре
+    MERGE = os.environ.get("HAGI_MERGE", "1") == "1"  # слияние мелких доменов: модель сама решает, какие домены безопасно объединить (сертификат: CE конкатенации окон == среднее CE частей в пределах радиуса)
+    MERGE_MAX_BYTES = int(os.environ.get("HAGI_MERGE_MAX_BYTES", "8192"))  # кандидаты — домены не длиннее (микро-домены critique 4 КБ)
+    MERGE_TARGET_BYTES = int(os.environ.get("HAGI_MERGE_TARGET", "65536"))  # целевой размер составного домена
+    MERGE_EVERY = int(os.environ.get("HAGI_MERGE_EVERY", "1"))  # период (приёмов); 0 — выключено
     SHRINK_EVERY = int(os.environ.get("HAGI_SHRINK_EVERY", "8"))  # период проверки сокращения (приёмов)
     SHRINK = True  # самооптимизация размера: сокращение глубины по MDL-сертификату (всегда включено)
     ANCHOR_GATE = os.environ.get("HAGI_ANCHOR_GATE", "1") == "1"  # гейт по опоре (включён): прирост CE старого домена считается от его CE при приёме (gate_anchor), а не от «до этого приёма» — видит накопление за много приёмов; только домены с опорой
@@ -1011,6 +1019,52 @@ class Unified:
         return {"d": [d0, d1], "h": [m.hidden, h_new],  # вернуть старую/новую dim и hidden ...
                 "params": sum(q.numel() for q in self.model.params())}  # ... и число параметров Σ_q numel(q)
 
+
+    def _merge_small_domains(self) -> dict:  # слияние мелких доменов — решение модели по сертификату
+        """Модель сама решает, какие домены объединить. Кандидаты — домены не длиннее MERGE_MAX_BYTES, принятые
+        (не rolled_back), без активного использования в текущем приёме. Группа объединяется в ОДИН составной домен,
+        если выполнен сертификат: CE составного домена на ЕГО стабильной сетке равен (в пределах парного радиуса
+        paired_margin_eb) среднему CE частей на их сетках — т.е. перепредставление не потеряло и не скрыло знание
+        (модель та же, меняется только раскладка окон). Опора составного домена — свежий вектор на его сетке.
+        Адаптеры частей сохраняются в записи (merged_from); байты частей удаляются, .bak остаётся."""
+        import numpy as _np  # массивы
+        from hagi.base.trunk_ops import paired_margin_eb  # радиус
+        cands = [(n, e) for n, e in self.domains.items() if isinstance(e, dict) and not e.get("rolled_back") and 0 < int(e.get("bytes") or 0) <= self.MERGE_MAX_BYTES and e.get("ce") is not None and (CKPT_DIR / "domains" / f"{n}.bin").exists()]  # кандидаты
+        if len(cands) < 2:  # нечего объединять
+            return {"status": "SKIP", "reason": "few", "candidates": len(cands)}  # отказ
+        cands.sort(key=lambda ne: ne[1].get("trained_at") or "")  # по времени приёма: соседние по смыслу
+        group: list = []; total = 0  # группа и её размер
+        for n, e in cands:  # набрать группу до целевого размера
+            if group and total + int(e["bytes"]) > self.MERGE_TARGET_BYTES: break  # хватает
+            group.append((n, e)); total += int(e["bytes"])  # добавить
+        if len(group) < 2: return {"status": "SKIP", "reason": "one", "candidates": len(cands)}  # один
+        parts = [n for n, _ in group]; data = b"".join(self._domain_bytes(n, e) for n, e in group)  # имена и байты
+        ce_parts = [float(e["ce"]) for _, e in group]; w = _np.asarray([int(e["bytes"]) for _, e in group], dtype=float); w = w / w.sum()  # CE частей и веса (по байтам)
+        new = "merged_" + hashlib.sha1(data).hexdigest()[:10]  # имя составного домена
+        m = self.model  # модель
+        with m.t.no_grad():  # замер CE составного на его сетке — как в гейте
+            k_ = m.k; idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64); sel = self._gate_window_starts(len(idx) - k_, k=k_)  # сетка
+            X = _np.stack([idx[i:i + k_] for i in sel]); y = idx[sel + k_]  # окна
+            vec = m.t.nn.functional.cross_entropy(m.logits(m.t.as_tensor(X, dtype=m.t.long, device=getattr(m, "device", "cpu"))), m.t.as_tensor(y, dtype=m.t.long, device=getattr(m, "device", "cpu")), reduction="none").double().cpu().numpy()  # вектор CE
+        ce_new = float(vec.mean()); ce_ref = float((w * _np.asarray(ce_parts)).sum())  # CE составного и взвешенное CE частей
+        # посылка certificates: разность CE на ОДНИХ окнах — парная; здесь сетки разные, поэтому радиус берём как worst-case по окнам составного (EB) + разброс частей
+        part_vecs = [self._domain_gate_ce_vec(n) for n, _ in group]  # векторы частей (их сетки)
+        if any(v is None for v in part_vecs):  # какая-то часть не мерится
+            return {"status": "HOLD", "reason": "part_vec", "parts": parts}  # не объединять
+        allv = _np.concatenate(part_vecs)  # все окна частей
+        rad = float(paired_margin_eb(allv - float(allv.mean()), n_states=1, delta=0.05))  # радиус разброса окон частей
+        ok = abs(ce_new - ce_ref) <= rad and len(vec) >= self.ANCHOR_MIN_WINDOWS  # сертификат: та же потеря в пределах радиуса; окон хватает для гейта
+        rec = {"status": "MERGE" if ok else "HOLD", "parts": parts, "bytes": total, "windows": int(len(vec)), "ce_new": round(ce_new, 4), "ce_parts": round(ce_ref, 4), "radius": round(rad, 4)}  # запись
+        if not ok: return rec  # не объединять
+        # применить: файл, запись (опора = свежий вектор), удалить части
+        (CKPT_DIR / "domains" / f"{new}.bin").write_bytes(data)  # байты
+        entry = {"sha": _sha(data), "bytes": total, "ce": ce_new, "rolled_back": False, "weights": "merged", "tail_ce": ce_new, "gate_anchor": ce_new, "gate_anchor_vec": [float(x) for x in vec], "merged_from": [{"name": n, "bytes": int(e["bytes"]), "ce": float(e["ce"]), "adapter": e.get("adapter"), "trained_at": e.get("trained_at")} for n, e in group], "trained_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # запись с сохранением адаптеров частей
+        self.domains[new] = entry  # добавить
+        for n, _ in group:  # удалить части
+            (CKPT_DIR / "domains" / f"{n}.bin").rename(CKPT_DIR / "domains" / f"{n}.bin.merged")  # переименовать (обратимо)
+            self.domains.pop(n, None)  # из книги
+        self._last_vec = None  # раскладка изменилась
+        return rec  # итог
 
     def _maybe_shrink(self, source: str) -> dict:  # самооптимизация размера (сокращение глубины)
         """Модель сама уменьшает свой размер: для каждого блока роста i>=1 — проба «блок выключен»
@@ -1401,7 +1455,7 @@ class Unified:
                 c = float(post_vec[a:b].mean() - pre_vec[a:b].mean()) if b > a else 0.0  # прирост CE: mean(post) − mean(pre)
                 if self.REPAIR_COST == "anchor":  # стоимость от ОПОРЫ (накопленное забывание домена, а не только за приём): забытый домен получает приоритет ремонта
                     _an = (self.domains.get(sample[i]) or {}).get("gate_anchor")  # опора домена
-                    if _an is not None and b > a: c = max(c, float(post_vec[a:b].mean() - _an))  # не меньше прироста за приём
+                    if _an is not None and b > a and not (self.REPAIR_SKIP_RANDOM and _an >= self.RANDOM_CE): c = max(c, float(post_vec[a:b].mean() - _an))  # не меньше прироста за приём; несжимаемые (опора >= RANDOM_CE) — без приоритета: их Δ не восстановима
 
                 costs.append(max(c, 1e-3))  # порог ε = 1e-3: не забытые тоже получают байты
             if self.REPAIR_SHARE == "wf":  # водонапорение (минимакс остатка, теория 18): x_i ∝ (1 − r*/Δ_i)₊² с ТОЧНЫМ уровнем r* (waterfill_rstar_closed)
