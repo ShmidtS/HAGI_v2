@@ -11,7 +11,7 @@ doms = sorted((sb.tmp / 'checkpoints' / 'domains').glob('*.bin')); arrs = [np.fr
 W = 32
 enc = HagiPlaneLM(dim=64, width=W, blocks=2, heads=4, channels=2, mem_len=128, seed=0); enc.sync_device(dev); enc.import_from(old)  # энкодер (голова не используется)
 A = t.nn.Parameter(t.randn(d, 4, device=dev) * 0.02); B = t.nn.Parameter(t.zeros(4, 256, device=dev))  # кросс-адаптер в ПРОСТРАНСТВЕ ЛОГИТОВ: z -> 256 (низкий ранг, старт 0: old+z == old); путь old — forward_seq целиком (bigram-skip, bypass)
-params = list(enc.parameters()) + [A, B]; opt = t.optim.AdamW(params, lr=3e-3, weight_decay=1e-4); sched = t.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=10000, eta_min=0.0)
+params = list(enc.parameters()) + [A, B]; opt = t.optim.AdamW(params, lr=3e-3, weight_decay=1e-4); sched = t.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=3000, eta_min=0.0)
 def z_of(x_blk):  # латент блока: среднее по позициям скрытого состояния энкодера (без головы)
     h = enc.embed_block(x_blk)
     for b in enc.blocks: h = b(h, write_mem=False)
@@ -34,11 +34,25 @@ def ce_next(pool, limit=300, use_z=True):  # CE следующего байта:
 np.random.seed(1); base = ce_next(te, use_z=False); print("Z old           : holdout %.3f" % base, flush=True)
 np.random.seed(1); print("Z old+z (старт) : holdout %.3f (тождество)" % ce_next(te), flush=True)
 t0 = time.time()
-for step in range(10000):  # обучаем энкодер + адаптер: CE следующего байта с латентом предыдущих блоков
+for step in range(3000):  # обучаем энкодер + адаптер: CE следующего байта с латентом предыдущих блоков
     x = tr[np.random.randint(0, len(tr))]; s = np.random.randint(3 * W + k, len(x) - 1)
     xb = t.as_tensor(x[s - k:s][None], dtype=t.long, device=dev); zb = z_of(t.as_tensor(np.stack([x[s - k - 3 * W:s - k]]).reshape(-1, W), dtype=t.long, device=dev)).mean(0, keepdim=True)
     lg = old.forward_seq(xb).reshape(-1, 256)[-1] + ((zb @ A) @ B)[0]  # old целиком + добавка латента в логиты
     loss = F.cross_entropy(lg[None].float(), t.as_tensor([int(x[s])], device=dev)); opt.zero_grad(); loss.backward(); opt.step(); sched.step()
     if step % 2000 == 0: print("Z step %d loss %.3f" % (step, float(loss)), flush=True)
-np.random.seed(1); print("Z old+z ПОСЛЕ 10000: holdout %.3f (old %.3f) | %.0f с" % (ce_next(te), base, time.time() - t0), flush=True)
+def ce_vec(pool, limit=600, use_z=True):  # вектор CE по окнам (для парного радиуса)
+    with t.no_grad():
+        c = []
+        for _ in range(limit):
+            x = pool[np.random.randint(0, len(pool))]; s = np.random.randint(3 * W + k, len(x) - 1)
+            z = z_of(t.as_tensor(x[s - k - 3 * W:s - k][None].reshape(-1, W), dtype=t.long, device=dev)).mean(0, keepdim=True) if use_z else None
+            lg = old.forward_seq(t.as_tensor(x[s - k:s][None], dtype=t.long, device=dev)).reshape(-1, 256)[-1]
+            if use_z and z is not None: lg = lg + ((z @ A) @ B)[0]
+            c.append(float(F.cross_entropy(lg[None].float(), t.as_tensor([int(x[s])], device=dev))))
+        return np.asarray(c)
+np.random.seed(7); v0 = ce_vec(te, use_z=False); np.random.seed(7); v1 = ce_vec(te, use_z=True)  # парные разности на одних окнах
+from hagi.base.trunk_ops import paired_margin_eb_clipped  # сертифицированный радиус
+rad = paired_margin_eb_clipped(v0 - v1, 1.0)[0]; d = float((v0 - v1).mean())  # выигрыш old+z (v0 − v1 > 0 — лучше) и радиус
+print("Z CERT: выигрыш old+z = %.4f nat | paired EB-clipped радиус %.4f | доказан: %s" % (d, rad, d > rad), flush=True)  # сертификат
+np.random.seed(1); print("Z old+z ПОСЛЕ 3000: holdout %.3f (old %.3f) | %.0f с" % (ce_next(te), base, time.time() - t0), flush=True)
 sb.close()
