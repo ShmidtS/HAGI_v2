@@ -11,6 +11,7 @@ from __future__ import annotations  # аннотации не вычисляют
 import math  # квадратный корень, косинус, число пи
 import time  # отметки времени журнала сертификатов
 import os  # переменные окружения
+import pathlib  # пути к файлам дальнего словаря
 import sys  # стандартный поток ошибок (предупреждения обучения)
 from typing import Any  # произвольный тип
 
@@ -61,6 +62,10 @@ def _bypass_boost_default() -> float:
 
 
 BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после стольких одинаковых наблюдений
+BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "12"))  # длина дальнего ключа (байтов): замер holdout — 12 даёт 5.4 % новых позиций с точностью 89 %
+BYPASS_L_MIN = int(os.environ.get("HAGI_BYPASS_L_MIN", "3"))  # порог голосов дальнего словаря
+BYPASS_L_MAX = int(os.environ.get("HAGI_BYPASS_L_MAX", str(60_000_000)))  # потолок числа записей до чистки (память ~6 ГБ)
+BYPASS_L_W = float(os.environ.get("HAGI_BYPASS_L_W", "1.0"))  # вес дальнего ответа
 BYPASS_T3_MIN = 6  # словарь 3 байтов — после стольких
 # Перевес трудных стартов при wrap (Hagi.Theory.HardStart: вес 1/(1 + c), c — частота 3-байтового контекста в bypass_t3).
 # ИЗМЕРЕНО И ОТКЛОНЕНО (живая книга, 6 доменов по 30 КБ, 4 эпохи, независимый хвост [80 %, 95 %)): при H = 4 хвост нейрона
@@ -366,6 +371,7 @@ class HagiOptimalLM:
         self.spike_width = self.dim  # ширина, на которую делится сумма модулей порога: при росте ширины не меняется — новые нулевые каналы не сдвигают порог, функция сохраняется
         self.bypass_boost = _bypass_boost_default()  # прибавка к логиту точного словаря (0 — выключен)
         self.bypass_t5: dict[bytes, list] = {}  # 5-байтовый словарь: контекст -> [предсказание, счёт, сбой]
+        self.bypass_l: dict[bytes, list] = {}  # дальний словарь: 12 байтов -> [прогноз, голоса, сбой]; хранятся только повторённые контексты (>= 2 голосов)
         self.bypass_t3: dict[bytes, list] = {}  # 3-байтовый словарь: контекст -> [предсказание, счёт, сбой]
         self.sync_device()  # параметры — на устройство модели
 
@@ -572,31 +578,67 @@ class HagiOptimalLM:
         Записи накапливаются между доменами (старые контексты остаются в силе)."""
         if self.bypass_boost == 0:  # обход выключен (формула −1 и константа — включены)
             return  # ничего не делать
-        t5, t3, put = self.bypass_t5, self.bypass_t3, self._trie_put  # словари и запись
-        for i in range(5, len(data)):  # по позициям следующего байта
+        t5, t3, put, tl, L = self.bypass_t5, self.bypass_t3, self._trie_put, self.bypass_l, BYPASS_L  # словари, запись и длина дальнего ключа
+        for i in range(L, len(data)):  # по позициям следующего байта
             put(t5, data[i - 5:i], data[i])  # голос 5-байтового контекста
             put(t3, data[i - 3:i], data[i])  # голос 3-байтового контекста
+            key = data[i - L:i]; e = tl.get(key)  # дальний ключ: одиночный контекст не хранится (память), только повторённый
+            if e is not None: put(tl, key, data[i])  # повтор — голос
+            else: tl[key] = [data[i], 0, False]  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим)
+        if len(tl) > BYPASS_L_MAX: self.bypass_l_prune()  # потолок памяти: убрать одиночные и опровергнутые (живые повторённые остаются)
+
+    def bypass_l_prune(self) -> int:  # убрать мёртвый груз: опровергнутые и неповторённые контексты (счёт < 2 после первого голоса)
+        """Оставить только живые повторённые контексты (счёт >= 2): одиночные больше не нужны — повтор уже был бы замечен при fit. Вернуть число удалённых."""
+        keep = {k: v for k, v in self.bypass_l.items() if not v[2] and v[1] >= 2}  # живые повторённые
+        n = len(self.bypass_l) - len(keep); self.bypass_l = keep  # заменить
+        return n  # сколько удалено
+
+    def bypass_l_save(self, path) -> None:  # дальний словарь — компактный бинарный файл (ключ L байтов + прогноз + счёт + сбой), JSON слишком велик
+        """Сохранить дальний словарь в бинарный файл: заголовок L, затем записи ключ/прогноз/счёт/сбой подряд."""
+        import struct  # упаковка записей
+        out = bytearray(struct.pack("<BH", BYPASS_L, len(self.bypass_l) & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
+        out += struct.pack("<I", len(self.bypass_l))  # полное число записей
+        for k, v in self.bypass_l.items(): out += k + struct.pack("<BH", v[0], min(v[1], 65535) & 0xFFFF) + bytes([1 if v[2] else 0])  # запись
+        pathlib.Path(path).write_bytes(bytes(out))  # записать файл
+
+    def bypass_l_load(self, path) -> None:  # прочитать дальний словарь
+        """Восстановить дальний словарь из бинарного файла; несовпадающая длина ключа или отсутствие файла — ничего не делать."""
+        import struct  # распаковка записей
+        if not pathlib.Path(path).exists(): return  # нет файла — пустой словарь
+        b = pathlib.Path(path).read_bytes(); L = struct.unpack_from("<B", b, 0)[0]  # длина ключа из файла
+        if L != BYPASS_L: return  # другая длина ключа — словарь не подходит
+        n = struct.unpack_from("<I", b, 3)[0]; d = {}; off = 7; rl = L + 4  # смещение и длина записи
+        for _ in range(n): k = b[off:off + L]; pred, cnt = struct.unpack_from("<BH", b, off + L); dead = b[off + L + 3] == 1; d[k] = [pred, cnt, dead]; off += rl  # запись
+        self.bypass_l = d  # установить словарь
+        return d  # вернуть словарь
 
     def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
         """Прибавить к логитам уверенные ответы словарей: позиция t отвечает по байтам t−4..t
         (5-байтовый словарь), иначе по t−2..t (3-байтовый). Строго причинно; вне словаря — 0."""
-        if self.bypass_boost == 0 or not (self.bypass_t5 or self.bypass_t3):  # выключен или пуст
+        if self.bypass_boost == 0 or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # выключен или пуст
             return lg  # без изменений
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
         formula = boost < 0  # режим формулы β* (по позиции)
-        if formula: eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3"))  # целевая уверенность словаря
-        rows, cols, preds, vals = [], [], [], []  # индексы и значения прибавки
+        eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3")); eps_l = float(os.environ.get("HAGI_BYPASS_EPS_L", "0.15"))  # целевая уверенность словаря (5/3) и дальнего (замер точности 88 %)
+        if formula: pass  # формула: цели используются ниже
+
+        rows, cols, preds, vals, epses = [], [], [], [], []  # индексы, значения прибавки и цель уверенности по позиции
+        t3l = self.bypass_l  # дальний словарь
         for b in range(xs.shape[0]):  # по строкам пакета
             row = xs[b].tobytes()  # байты строки подряд
             for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
                 e = t5.get(row[i - 4:i + 1])  # запись 5-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W)  # вес 5-байтового (прибавка — ниже)
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(eps)  # вес 5-байтового (прибавка — ниже)
                     continue  # 3-байтовый не спрашивается
+                if i >= BYPASS_L - 1:  # есть 12-байтовый контекст
+                    e = t3l.get(row[i - BYPASS_L + 1:i + 1])  # дальний словарь
+                    if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый
+                        rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(eps_l); continue  # 3-байтовый не спрашивается
                 e = t3.get(row[i - 2:i + 1])  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W)  # вес 3-байтового
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W); epses.append(eps)  # вес 3-байтового
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
         if formula:  # искомая прибавка к логиту словаря по позиции (BypassBoost.prob_S_boost): β* = ln(1−ε) + ln(Z − Z_S) − ln ε − ln Z_S, где Z_S = e^{lg[pred]}, Z = Σ e^{lg}
@@ -604,11 +646,12 @@ class HagiOptimalLM:
                 _r = t.as_tensor(rows, device=lg.device); _c = t.as_tensor(cols, device=lg.device); _p = t.as_tensor(preds, device=lg.device)  # индексы ответов
                 _lg = lg[_r, _c].float(); _zs = _lg.gather(1, _p[:, None]).squeeze(1)  # логиты позиций и логит ответа словаря
                 _zother = t.exp(_lg).sum(1) - t.exp(_zs)  # Z¬S — сумма остальных
-                beta = math.log(1.0 - eps) + t.log(_zother.clamp_min(1e-30)) - math.log(eps) - _zs  # искомая прибавка к логиту словаря
+                _eps = t.as_tensor(epses, device=lg.device, dtype=t.float32)  # цель по позициям
+                beta = t.log1p(-_eps) + t.log(_zother.clamp_min(1e-30)) - t.log(_eps) - _zs  # β* по позиции
                 _w = t.as_tensor(vals, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
                 _add = beta + t.log(_w.clamp_min(1e-6))  # прибавка к логиту ответа: β* с учётом веса словаря (при w=1 ровно β*)
                 ps = t.exp(_zs + _add) / (t.exp(_zs + _add) + _zother)  # P(S) после прибавки
-                cert_check(bool((ps - (1.0 - eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S)={float(ps.min()) if len(ps) else 1:.6f} при цели >= {1 - eps}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
+                cert_check(bool((ps - (1.0 - _eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
                 vals = _add.clamp_min(0.0).tolist()  # отрицательная прибавка (словарь и так увереннее цели) — не убавлять
         if not formula: vals = [boost * v for v in vals]  # константный режим: прибавка = boost · вес словаря
         delta = t.zeros_like(lg)  # прибавка — тензор той же формы

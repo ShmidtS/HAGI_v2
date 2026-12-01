@@ -1,0 +1,45 @@
+"""Дальний словарь (ключ 12 байтов): точные повторы за пределами 5-байтового контекста.
+fit хранит только повторённые контексты; apply повышает вероятность ответа до цели 1−ε_L и причинен;
+save/load — побитно."""
+import torch as t  # тензоры
+import hagi.models.optimal_lm as M  # модель
+
+NL = bytes([10])  # перевод строки как байты (без литерала в heredoc)
+
+
+def test_bypass_l_remembers_long_context_and_is_causal():  # дальний словарь помнит длинный контекст и причинен
+    t.manual_seed(0)  # зерно
+    m = M.HagiOptimalLM(); m.spike_k = None; m.bypass_boost = 8.0  # модель без спайкинга, константный режим
+    phrase = b"def f(x):\n    return x * 2  # y\n"  # фраза длиннее ключа
+    head = phrase * 10 + NL * 8 + b"def fZ" + NL * 8 + bytes(range(256)) * 3  # повтор + КОНФЛИКТ: 5-байтовый контекст «def f» получает иное продолжение (t5 сбойный), 12-байтовый — другой контекст, остаётся чистым
+    m.bypass_fit(head)  # словари по потоку
+    keys = [phrase[i:i + M.BYPASS_L] for i in range(len(phrase) - M.BYPASS_L)]  # ключи внутри фразы
+    assert all(k in m.bypass_l for k in keys) and all(m.bypass_l[k][1] >= 5 and not m.bypass_l[k][2] for k in keys), "повторённые 12-байтовые контексты не запомнены"  # помнит
+    assert m.bypass_t5[b"def f"][2], "конфликтный 5-байтовый контекст должен быть сбойным"  # предпосылка
+    tail = phrase * 3; m.bypass_t3 = {}  # отложенный кусок; 3-байтовый убрать, чтобы измерить вклад дальнего поверх 5-байтового
+    x = t.as_tensor(list(tail[:-1]), device=m.device)[None]; y = t.as_tensor(list(tail[1:]), device=m.device)[None]  # вход и цели (на устройстве модели)
+    with t.no_grad():  # без градиентов
+        on = float(t.nn.functional.cross_entropy(m.forward_seq(x).reshape(-1, 256), y.reshape(-1)))  # с обходом
+        saved = m.bypass_l; m.bypass_l = {}  # убрать только дальний словарь
+        no_l = float(t.nn.functional.cross_entropy(m.forward_seq(x).reshape(-1, 256), y.reshape(-1)))  # без дальнего
+        m.bypass_l = saved; m.bypass_boost = 0.0  # вернуть и выключить всё
+        off = float(t.nn.functional.cross_entropy(m.forward_seq(x).reshape(-1, 256), y.reshape(-1)))  # без обхода
+        m.bypass_boost = 8.0  # вернуть режим
+        full = m.forward_seq(x)[0, :200]; part = m.forward_seq(x[:, :200])[0]  # полные и укороченные позиции
+    assert no_l < off and on < no_l, f"дальний словарь должен добавлять к 5/3-байтовому: off {off:.3f} no_l {no_l:.3f} on {on:.3f}"  # вклад дальнего
+    assert t.allclose(full, part, atol=1e-5), "обход не причинен"  # причинность
+
+
+def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула достигает цели; сохранение побитно
+    t.manual_seed(0)  # зерно
+    m = M.HagiOptimalLM(); m.spike_k = None; m.bypass_boost = M._bypass_boost_default()  # формула (−1) — режим по умолчанию
+    phrase = b"abcdefghijkL" * 20  # 12-байтовая фраза: один и тот же ключ -> один следующий байт
+    m.bypass_fit(phrase + bytes(range(256)) * 2)  # словари
+    x = t.as_tensor(list(phrase[4:4 + 40]))[None]  # окно из повтора
+    with t.no_grad():  # без графа
+        lg = m.forward_seq(x); live = [i for i in range(20, 40) if not m.bypass_l[bytes(x[0, i - 11:i + 1].tolist())][2]]; ps = [float(t.softmax(lg[0, i], -1)[m.bypass_l[bytes(x[0, i - 11:i + 1].tolist())][0]]) for i in live]  # вероятность ответа по живым записям (опровергнутые не отвечают)
+    assert min(ps) > 0.85 - 1e-3, f"цель 0.85 не достигнута (t5 даёт 0.999, дальний — 0.85): min {min(ps):.4f}"  # цель ε_L = 0.15 или выше (5-байтовый)
+    m.bypass_l_load(tmp_path / "bypass_l.bin")  # нет файла — ничего
+    assert m.bypass_l, "отсутствие файла не должно очищать словарь"  # пустой запрос
+    m.bypass_l_save(tmp_path / "bypass_l.bin"); v = M.HagiOptimalLM(); v.bypass_l_load(tmp_path / "bypass_l.bin")  # сохранить и прочитать в новую модель
+    assert v.bypass_l == m.bypass_l and all(len(k) == M.BYPASS_L for k in v.bypass_l), "словарь не совпал побитно после save/load"  # побитно
