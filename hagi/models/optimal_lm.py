@@ -19,6 +19,14 @@ import torch as t  # тензоры и автоградиент
 from hagi.base import config  # чтение HAGI_DEVICE (cpu / cuda / auto)
 
 
+SQRT_T = os.environ.get("HAGI_SQRT_T", "0") == "1"  # включить 1/√T-скейлинг шага и weight decay (Universal scaling: λ(T)=λ_ref/√T, η(T)=η_ref/√T)
+SQRT_T_REF = int(os.environ.get("HAGI_SQRT_T_REF", "5000"))  # опорный горизонт: при T = REF масштаб 1 (типичный приём 5–11 тыс. шагов)
+
+
+def _sqrt_t_scale(total_steps: int) -> float:  # масштаб по горизонту: sqrt(REF/T)
+    return math.sqrt(SQRT_T_REF / max(1, int(total_steps))) if SQRT_T else 1.0  # 1/√T либо выключено
+
+
 _HASH_POW = tuple(257 ** k for k in range(8))  # степени 257 для инкрементального хэша контекста (PPM)
 
 
@@ -48,7 +56,8 @@ def swiglu(x: t.Tensor, W_gate: t.Tensor, W_up: t.Tensor, W_down: t.Tensor) -> t
 
 def _bypass_boost_default() -> float:
     """Прибавка к логиту точного словаря по умолчанию: HAGI_BYPASS_BOOST (по умолчанию 8); «0» — выключено."""
-    return float(os.environ.get("HAGI_BYPASS_BOOST", "8").strip() or 0.0)  # число; пусто — 0
+    if os.environ.get("HAGI_BYPASS_BOOST", "").strip(): return float(os.environ["HAGI_BYPASS_BOOST"])  # задано явно — прежняя константа (режим совместимости)
+    return -1.0  # -1 = ФОРМУЛА β* по позиции (BypassBoost, TO-CODE 16): P(S) = e^β ZS/(e^β ZS + Z¬S) => β* = ln((1−ε) Z¬S/(ε ZS)); HAGI_BYPASS_EPS — целевая уверенность словаря (1e-3) — 0
 
 
 BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после стольких одинаковых наблюдений
@@ -469,7 +478,7 @@ class HagiOptimalLM:
         h_out = self._apply_adapter(h_out)  # адаптер домена
         h_last = h_out[:, -1, :]  # последняя позиция
         lg = (h_last @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги
-        if self.bypass_boost > 0:  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
+        if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
             lg = lg + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device))[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
         if self.use_bigram_logit_skip:  # скип
             lg = lg + self.B_u[ctx[:, -1]] @ self.B_v  # по последнему байту
@@ -561,7 +570,7 @@ class HagiOptimalLM:
     def bypass_fit(self, data: bytes) -> None:
         """Обучить точные словари причинно по потоку: за 5 и 3 предыдущими байтами — следующий.
         Записи накапливаются между доменами (старые контексты остаются в силе)."""
-        if self.bypass_boost <= 0:  # обход выключен
+        if self.bypass_boost == 0:  # обход выключен (формула −1 и константа — включены)
             return  # ничего не делать
         t5, t3, put = self.bypass_t5, self.bypass_t3, self._trie_put  # словари и запись
         for i in range(5, len(data)):  # по позициям следующего байта
@@ -571,23 +580,37 @@ class HagiOptimalLM:
     def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
         """Прибавить к логитам уверенные ответы словарей: позиция t отвечает по байтам t−4..t
         (5-байтовый словарь), иначе по t−2..t (3-байтовый). Строго причинно; вне словаря — 0."""
-        if self.bypass_boost <= 0 or not (self.bypass_t5 or self.bypass_t3):  # выключен или пуст
+        if self.bypass_boost == 0 or not (self.bypass_t5 or self.bypass_t3):  # выключен или пуст
             return lg  # без изменений
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
-        boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари
+        boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
+        formula = boost < 0  # режим формулы β* (по позиции)
+        if formula: eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3"))  # целевая уверенность словаря
         rows, cols, preds, vals = [], [], [], []  # индексы и значения прибавки
         for b in range(xs.shape[0]):  # по строкам пакета
             row = xs[b].tobytes()  # байты строки подряд
             for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
                 e = t5.get(row[i - 4:i + 1])  # запись 5-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(boost * BYPASS_T5_W)  # прибавка
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W)  # вес 5-байтового (прибавка — ниже)
                     continue  # 3-байтовый не спрашивается
                 e = t3.get(row[i - 2:i + 1])  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(boost * BYPASS_T3_W)  # прибавка 3-байтового
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W)  # вес 3-байтового
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
+        if formula:  # искомая прибавка к логиту словаря по позиции (BypassBoost.prob_S_boost): β* = ln(1−ε) + ln(Z − Z_S) − ln ε − ln Z_S, где Z_S = e^{lg[pred]}, Z = Σ e^{lg}
+            with t.no_grad():  # без графа
+                _r = t.as_tensor(rows, device=lg.device); _c = t.as_tensor(cols, device=lg.device); _p = t.as_tensor(preds, device=lg.device)  # индексы ответов
+                _lg = lg[_r, _c].float(); _zs = _lg.gather(1, _p[:, None]).squeeze(1)  # логиты позиций и логит ответа словаря
+                _zother = t.exp(_lg).sum(1) - t.exp(_zs)  # Z¬S — сумма остальных
+                beta = math.log(1.0 - eps) + t.log(_zother.clamp_min(1e-30)) - math.log(eps) - _zs  # искомая прибавка к логиту словаря
+                _w = t.as_tensor(vals, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
+                _add = beta + t.log(_w.clamp_min(1e-6))  # прибавка к логиту ответа: β* с учётом веса словаря (при w=1 ровно β*)
+                ps = t.exp(_zs + _add) / (t.exp(_zs + _add) + _zother)  # P(S) после прибавки
+                cert_check(bool((ps - (1.0 - eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S)={float(ps.min()) if len(ps) else 1:.6f} при цели >= {1 - eps}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
+                vals = _add.clamp_min(0.0).tolist()  # отрицательная прибавка (словарь и так увереннее цели) — не убавлять
+        if not formula: vals = [boost * v for v in vals]  # константный режим: прибавка = boost · вес словаря
         delta = t.zeros_like(lg)  # прибавка — тензор той же формы
         delta[rows, cols, preds] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # записать прибавки
         return lg + delta  # логиты с обходом
@@ -686,7 +709,7 @@ class HagiOptimalLM:
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
             lg = lg + self.B_u[x_seq] @ self.B_v  # аддитивно
-        if self.bypass_boost > 0:  # точный обход включён
+        if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход включён
             lg = self.bypass_apply(x_seq, lg)  # прибавить ответы словарей (и при обучении, и при выводе)
         if self.active_adapter is not None:  # доменный адаптер
             A, B_adp, sc = self.active_adapter  # (d, r), (r, 256), масштаб
@@ -733,7 +756,8 @@ class HagiOptimalLM:
         _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, wd, warmup_frac, min_scale, beta2)) else {}  # читать только если что-то не задано явно
         _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
         _wd = float(wd if wd is not None else _ev["wd"]); _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale if min_scale is not None else _ev["min_scale"]); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
-        opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm, lr_adam=_la, momentum=_mo, wd=_wd, beta2=_b2)  # оптимизатор
+        _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
+        opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
         gpm = gpm_left if gpm_left is not None else getattr(self, "gpm_left", None)  # базисы: аргумент или атрибут модели (ключи — имена)
         gpm_r = getattr(self, "gpm_right", None) or {}  # правые базисы модели (softmax-голова)
         opt.gpm_right.update(gpm_r)  # передать
@@ -1147,7 +1171,7 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
             lg_base = lg_base + model.B_u[bx] @ model.B_v  # добавить
     fib = CortexFiber(model, rank=rank, seed=seed)  # новое волокно
     opt = t.optim.AdamW(fib.params(), lr=lr, weight_decay=1e-4)  # Адам
-    sched = t.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps, eta_min=1e-3)  # отжиг
+    sched = t.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=steps, eta_min=0.0)  # отжиг до нуля (положительный пол расписания проигрывает логарифм по горизонту в оценке последнего итерата; путь волокна)
     rng = np.random.default_rng(seed + 11)  # выборка
     N_c = len(starts)  # число окон
     for _ in range(steps):  # шаги
@@ -1549,7 +1573,7 @@ class StreamState:
             fib = getattr(m, "active_fiber", None)  # волокно домена
             if fib is not None:  # задано
                 lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,))
-            if m.bypass_boost > 0:  # точный обход включён — как в forward_seq (по последним 5 байтам истории)
+            if m.bypass_boost != 0:  # включён  # точный обход включён — как в forward_seq (по последним 5 байтам истории)
                 lg = lg + m.bypass_apply(t.as_tensor(list(self.hist), dtype=t.long, device=h_out.device)[None], t.zeros((1, len(self.hist), 256), device=h_out.device))[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция (1, 1, 256)
         self.n += 1  # счётчик шагов
         return lg  # логиты следующего байта

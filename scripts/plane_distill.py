@@ -1,8 +1,8 @@
 """Обучение плоскостной модели (HagiPlaneLM) с переносом знаний из текущей (HagiOptimalLM).
-Две фазы чередуются: (1) дистилляция — логиты учителя как мягкие метки (перенос знаний без исходных данных);
-(2) masked — 15 % случайных масок, loss только на масках (учит пользоваться ПРАВЫМ контекстом — то, чего
-причинная модель не может). Данные — вся книга (копия в песочнице). Чекпоинты и журнал — в checkpoints/plane/.
-Переключение на plane в основном цикле — только после CE(plane) <= CE(old) на обоих протоколах (журнал)."""
+Две фазы чередуются: (1) дистилляция — логиты учителя как мягкие метки (перенос знаний без исходных данных);  # вычисление
+(2) masked — 15 % случайных масок, loss только на масках (учит пользоваться ПРАВЫМ контекстом — то, чего  # вычисление
+причинная модель не может). Данные — вся книга (копия в песочнице). Чекпоинты и журнал — в checkpoints/plane/.  # вычисление
+Переключение на plane в основном цикле — только после CE(plane) <= CE(old) на обоих протоколах (журнал)."""  # вычисление
 from __future__ import annotations  # отложенные аннотации
 import argparse, json, os, pathlib, sys, time  # стандарт
 import numpy as np, torch as t, torch.nn.functional as F  # тензоры
@@ -36,21 +36,21 @@ def main() -> None:  # запуск
         xs = [pool[i] for i in np.random.randint(0, len(pool), n)]; L = W * 8  # выборки
         return t.as_tensor(np.stack([x[s:s + L] for x, s in zip(xs, np.random.randint(0, [len(x) - L for x in xs]))]), dtype=t.long, device=dev)  # тензор
     def masked_ce(pool, limit=200):  # CE на маске в середине блока (plane видит обе стороны)
-        with t.no_grad():
-            c = []
-            for _ in range(limit):
+        with t.no_grad():  # без графа
+            c = []  # накопитель CE
+            for _ in range(limit):  # по числу замеров
                 x = pool[np.random.randint(0, len(pool))]; s = np.random.randint(3 * W, len(x) - W - 1); blk = x[s:s + W].copy(); true = blk[W // 2]; blk[W // 2] = 255  # маска
                 m.forward_seq(t.as_tensor(x[s - 3 * W:s][None], dtype=t.long, device=dev)); lg = m.forward_block(t.as_tensor(blk[None], dtype=t.long, device=dev), write_mem=False).reshape(-1, 256)[W // 2]  # логит
-                c.append(float(F.cross_entropy(lg[None].float(), t.as_tensor([int(true)], device=dev))))
-            return float(np.mean(c))
+                c.append(float(F.cross_entropy(lg[None].float(), t.as_tensor([int(true)], device=dev))))  # CE одного окна
+            return float(np.mean(c))  # средняя CE
     def next_ce(pool, limit=200):  # CE следующего байта после блока
-        with t.no_grad():
-            c = []
-            for _ in range(limit):
-                x = pool[np.random.randint(0, len(pool))]; s = np.random.randint(3 * W, len(x) - W - 1)
-                m.forward_seq(t.as_tensor(x[s - 3 * W:s][None], dtype=t.long, device=dev)); lg = m.forward_block(t.as_tensor(x[s:s + W][None], dtype=t.long, device=dev), write_mem=False).reshape(-1, 256)[-1]
-                c.append(float(F.cross_entropy(lg[None].float(), t.as_tensor([int(x[s + W])], device=dev))))
-            return float(np.mean(c))
+        with t.no_grad():  # без графа
+            c = []  # накопитель CE
+            for _ in range(limit):  # по числу замеров
+                x = pool[np.random.randint(0, len(pool))]; s = np.random.randint(3 * W, len(x) - W - 1)  # случайный домен и позиция
+                m.forward_seq(t.as_tensor(x[s - 3 * W:s][None], dtype=t.long, device=dev)); lg = m.forward_block(t.as_tensor(x[s:s + W][None], dtype=t.long, device=dev), write_mem=False).reshape(-1, 256)[-1]  # память предыдущих блоков и логит
+                c.append(float(F.cross_entropy(lg[None].float(), t.as_tensor([int(x[s + W])], device=dev))))  # CE одного окна
+            return float(np.mean(c))  # средняя CE
     np.random.seed(0); base = {"masked": masked_ce(te), "next": next_ce(te)}; rec({"event": "baseline", "plane": base})  # до обучения
     print("PLANE baseline:", base, flush=True)  # печать
     t0 = time.time()  # таймер
@@ -67,4 +67,4 @@ def main() -> None:  # запуск
 
 
 if __name__ == "__main__":  # запуск
-    main()  # go
+    main()  # запуск

@@ -1,12 +1,12 @@
 """Плоскостная модель: текст видится БЛОКОМ (2D: W байт × d), а не по одному байту.
-HagiPlaneLM — block-causal: внутри блока внимание двунаправленное (модель видит строку целиком),
-между блоками — каузальная память (KV предыдущих блоков), поэтому сертификаты CE/holdout и anytime-стоп
-применимы без изменений. 3D-ввод: канал 0 — байт, канал 1 — символьный признак (класс байта),
-суммируются в эмбеддинг позиции (объём W×d×C).
+HagiPlaneLM — block-causal: внутри блока внимание двунаправленное (модель видит строку целиком),  # вычисление
+между блоками — каузальная память (KV предыдущих блоков), поэтому сертификаты CE/holdout и anytime-стоп  # вычисление
+применимы без изменений. 3D-ввод: канал 0 — байт, канал 1 — символьный признак (класс байта),  # вычисление
+суммируются в эмбеддинг позиции (объём W×d×C).  # вычисление
 
-Перенос знаний из причинной HagiOptimalLM: (1) ТОЧНО копируются emb (256×d), b_out, out_scale
-(softmax-голова и словарь — побитно); (2) дистилляция: логиты старой модели на байтах книги — мягкие
-метки для новой (KL при температуре), знания переносятся без исходных данных (teacher_forcing)."""
+Перенос знаний из причинной HagiOptimalLM: (1) ТОЧНО копируются emb (256×d), b_out, out_scale  # вычисление
+(softmax-голова и словарь — побитно); (2) дистилляция: логиты старой модели на байтах книги — мягкие  # вычисление
+метки для новой (KL при температуре), знания переносятся без исходных данных (teacher_forcing)."""  # вычисление
 from __future__ import annotations  # отложенные аннотации
 from typing import Any  # типы
 import math  # квадратный корень
@@ -27,9 +27,9 @@ class PlaneBlock(nn.Module):  # блок плоскости: внимание в
         self.register_buffer("mem_v", t.zeros(1, heads, mem_len, d // heads), persistent=False)  # память значений
         self.register_buffer("mem_n", t.zeros(1, dtype=t.long), persistent=False)  # сколько блоков в памяти (позиций)
 
-    def forward(self, x: t.Tensor, use_mem: bool = True, write_mem: bool = True) -> t.Tensor:  # x: (B, W, d)
+    def forward(self, x: t.Tensor, use_mem: bool = True, write_mem: bool = True) -> t.Tensor:  # вход — блок (пакет, ширина, размерность)
         B, W, d = x.shape  # размеры
-        h = self.ln1(x); qkv = self.qkv(h).view(B, W, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)  # (3, B, H, W, hd)
+        h = self.ln1(x); qkv = self.qkv(h).view(B, W, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)  # по осям: 3 (запрос/ключ/значение), пакет, головы, ширина, голова
         q, k, v = qkv[0], qkv[1], qkv[2]  # запросы, ключи, значения блока
         if use_mem and int(self.mem_n) > 0:  # есть предыдущие блоки — каузальная память
             n = int(self.mem_n); k = t.cat([self.mem_k[:, :, :n].expand(B, -1, -1, -1), k], dim=2); v = t.cat([self.mem_v[:, :, :n].expand(B, -1, -1, -1), v], dim=2)  # приписать память слева
@@ -45,7 +45,7 @@ class PlaneBlock(nn.Module):  # блок плоскости: внимание в
                     keep = self.mem_len - W  # сколько остаётся
                     self.mem_k[:, :, :keep] = self.mem_k[:, :, W:].clone(); self.mem_v[:, :, :keep] = self.mem_v[:, :, W:].clone()  # сдвиг влево
                     self.mem_k[:, :, keep:] = k0; self.mem_v[:, :, keep:] = v0; self.mem_n.fill_(self.mem_len)  # новый блок справа
-        return x  # (B, W, d)
+        return x  # новое скрытое блока
 
     def reset_memory(self) -> None:  # очистить память (новая последовательность)
         self.mem_n.zero_()  # ноль блоков
@@ -67,7 +67,7 @@ class HagiPlaneLM(nn.Module):  # плоскостная модель текст�
         self.CHAR_CLASS = self._char_class()  # класс байта (0..3) для 3D-канала
 
     @staticmethod  # класс байта: 0 — пробел/управляющий, 1 — цифра, 2 — буква латинская, 3 — прочее (кириллица, знаки)
-    def _char_class() -> t.Tensor:  # (256,)
+    def _char_class() -> t.Tensor:  # таблица классов на 256 байтов
         c = t.zeros(256, dtype=t.long)  # по умолчанию 0
         for i in range(48, 58): c[i] = 1  # цифры
         for i in list(range(65, 91)) + list(range(97, 123)): c[i] = 2  # латиница
@@ -106,7 +106,7 @@ class HagiPlaneLM(nn.Module):  # плоскостная модель текст�
             outs.append(self.forward_block(seg))  # весь блок (двунаправленно внутри, каузально между)
         if not outs:  # короче блока
             pad = t.cat([t.zeros(B, self.width - T, dtype=t.long, device=x_seq.device), x_seq], dim=1); return self.forward_block(pad, write_mem=False)[:, -T:]  # дополнить нулями слева
-        return t.cat(outs, dim=1)  # (B, T', 256)
+        return t.cat(outs, dim=1)  # логиты всех блоков последовательности
 
     def import_from(self, old: "Any") -> dict:  # перенос знаний из HagiOptimalLM: точная копия головы и словаря
         with t.no_grad():  # без графа

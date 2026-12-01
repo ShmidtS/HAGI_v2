@@ -2158,7 +2158,7 @@ class Unified:
         if "spike_k" in st:  # в состоянии сохранён режим спайкинга
             u.model.spike_k = st["spike_k"]  # восстановить порог спайкинга
         if "bypass" in st and hasattr(u.model, "bypass_t5"):  # в состоянии сохранён точный обход
-            u.model.bypass_boost = st["bypass"]["boost"]  # прибавка
+            u.model.bypass_boost = (-1.0 if float(st["bypass"]["boost"]) == 8.0 else float(st["bypass"]["boost"]))  # прибавка; 8 — прежнее умолчание (константа) -> формула β* (BypassBoost), иное заданное значение сохраняется
             u.model.bypass_t5 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t5"]}  # восстановить 5-байтовый словарь
             u.model.bypass_t3 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t3"]}  # и 3-байтовый  # восстановить его
         u.model.frozen_blocks = set(st.get("frozen_blocks", []))  # замороженные блоки: множество номеров (по умолчанию пустое)

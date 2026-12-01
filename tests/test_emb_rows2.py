@@ -39,7 +39,8 @@ def test_emb_rows2_improves_and_counts_bytes():  # вторая стадия у�
 def test_emb_rows2_auto_picks_rows_by_marginal_contribution():  # auto: строки — top-k по вкладу, k — по предельному вкладу
     m = _toy_model()  # модель
     OM.EMB_ROWS2 = "0"; q0, nb0 = OM.quantize_model(m, bits=2, use_had=False)  # без второй стадии: остаток первой
-    W = m.emb.detach().float().cpu().numpy(); par, Q = OM.quant_per_row(W, bits=2, use_had=False, rotate_rows=False)  # первая стадия словаря
+    from hagi.base.trunk_ops import rotate_gate_blocks  # гейт Адамара — та же машина, что в quantize_model
+    W = m.emb.detach().float().cpu().numpy(); par, Q = OM.quant_per_row(W, bits=2, use_had=bool(rotate_gate_blocks(W)["rotate"]), rotate_rows=False)  # первая стадия словаря — с тем же решением гейта, что внутри
     contrib = ((W - OM.dequant_per_row(par, Q)) ** 2).sum(axis=1); order = list(np.argsort(-contrib))  # вклад строк по убыванию
     k_expect = sum(1 for i in order if contrib[i] >= OM.EMB_ROWS2_MIN_FRAC * contrib[order[0]])  # ожидаемое число строк по правилу
     OM.EMB_ROWS2 = "auto"; qa, nba = OM.quantize_model(m, bits=2, use_had=False)  # авто
