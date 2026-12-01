@@ -779,6 +779,8 @@ class Unified:
     WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "64"))  # потолок ширины ствола
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
+    REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
+    REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
@@ -1394,6 +1396,10 @@ class Unified:
             for i in range(len(sample)):  # по доменам
                 a, b = int(bounds[i]), int(bounds[i + 1])  # срез окон домена i
                 c = float(post_vec[a:b].mean() - pre_vec[a:b].mean()) if b > a else 0.0  # прирост CE: mean(post) − mean(pre)
+                if self.REPAIR_COST == "anchor":  # стоимость от ОПОРЫ (накопленное забывание домена, а не только за приём): забытый домен получает приоритет ремонта
+                    _an = (self.domains.get(sample[i]) or {}).get("gate_anchor")  # опора домена
+                    if _an is not None and b > a: c = max(c, float(post_vec[a:b].mean() - _an))  # не меньше прироста за приём
+
                 costs.append(max(c, 1e-3))  # порог ε = 1e-3: не забытые тоже получают байты
             if self.REPAIR_SHARE == "wf":  # водонапорение (минимакс остатка, предложение теории 18): x_i = (1 − r/Δ_i)₊², нормировка Σ x = 1 (c сокращается); r = m/2
                 _r = 0.5 * float(_np.min(costs)); share = _np.maximum(0.0, 1.0 - _r / _np.asarray(costs)) ** 2  # веса: домены с Δ_i <= r получают 0 (уже ниже остатка наихудшего)
@@ -1402,6 +1408,10 @@ class Unified:
                 share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
         share = _np.asarray(share, dtype=float)  # вектор весов
         quotas = (share / share.sum() * total).astype(int) if share.sum() > 0 else _np.zeros(len(sample), dtype=int)  # квоты байтов: n_i = sqrt(c_i)·N / Σ_j sqrt(c_j)
+        if self.REPAIR_FLOOR > 0 and post_vec is not None and pre_vec is not None and len(post_vec) == len(pre_vec):  # ПОЛ байтов для сильно забытых доменов: мелкий домен (5 КБ) при квоте ∝ √Δ получает ~650 Б и не восстанавливается; worst-откат по ним — 58/39 последних
+            _cst = costs if self.REPAIR_COST == "delta" else [max(costs[i], (float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean() - ((self.domains.get(sample[i]) or {}).get("gate_anchor") or float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean()))) if (b := int(bounds[i + 1])) > (a := int(bounds[i])) and (self.domains.get(sample[i]) or {}).get("gate_anchor") is not None else 0.0)) for i in range(len(sample))]  # стоимость (та же, что в долях)
+            for i in range(len(sample)):  # по доменам
+                if _cst[i] > self.WORST_TOL_ROLLBACK: quotas[i] = max(int(quotas[i]), min(self.REPAIR_FLOOR, usable[i]))  # не меньше пола (не больше, чем есть байтов)
         if share_out is not None: share_out[:] = [int(q) for q in quotas]  # отдать квоты по доменам (для диагностики отдачи ремонта; на выбор байтов не влияет)
         rng = _np.random.default_rng(23)  # генератор, зерно 23
         out = []  # куски байтов
