@@ -9,6 +9,7 @@ AdamW для векторов; опционально проекция на до
 from __future__ import annotations  # аннотации не вычисляются при импорте
 
 import math  # квадратный корень, косинус, число пи
+import time  # отметки времени журнала сертификатов
 import os  # переменные окружения
 import sys  # стандартный поток ошибок (предупреждения обучения)
 from typing import Any  # произвольный тип
@@ -734,6 +735,7 @@ class HagiOptimalLM:
                 pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)
                 pq = np.stack([sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # PPM и LZP: вероятность верного байта
                 c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(10.0, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
+                cert_check(0.05 * 10.0 <= 0.5 + 1e-12, "hedge.eta_clip_le_half", "eta=0.05 clip=10")  # 13a/13h: η·клип потерь <= 1/2 (mwu_sqrt_bound)
                 wq = np.exp(-0.05 * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта, η = 0.05 — внутри теоремы (η·ℓ <= 1/2 при клипе ℓ 10; прежнее 0.25 давало 2.5 — вне теоремы, смесь контроля хуже на 3/4 доменов)
                 q = (wq * pq).sum(axis=0)  # символьная часть
                 fW = lambda W: float(-np.log(np.maximum(W * pne_np + (1.0 - W) * q, 1e-12)).mean())  # F(W) = Σ −log(W·p + (1 − W)·q): выпукла по W, минимум единственный
@@ -837,7 +839,9 @@ class HagiOptimalLM:
                         _t0 = stop_sum[1]  # окон до этой проверки
                         _n_new = int(d_i.size)  # новых окон
                         _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * (float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 0.25) / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = c²/4 = бюджет)
+                        _s2 = float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 0.25; _s2 = min(_s2, ANY_CLIP ** 2 / 4.0)  # σ̂² по прошлым ОКНАМ (d_i — по окнам: vec_n = mean по окну), не выше c²/4 (13h)
                         _k_emp = min(_k_budget, _k_emp)  # никогда не слабее бюджета
+                        cert_check(ANY_LAM * ANY_CLIP < 3.0 and ANY_KAPPA >= 0.0 and _k_emp >= 0.0 and int(d_i.ndim) == 1 and float(np.abs(d_i).max()) <= ANY_CLIP + 1e-9, "anytime.premises", f"lam*c={ANY_LAM * ANY_CLIP:.3f} kappa={ANY_KAPPA:.5f} s2={_s2:.5f} max|d|={float(np.abs(d_i).max()):.3f}")  # 13h: λc < 3, κ >= 0, σ̂² <= c²/4, d по окнам (1-D) в клипе, Y и κ — обе mean
                         _n_bud = max(0, ANY_M0 - _t0); _n_bud = min(_n_bud, _n_new); _n_emp = _n_new - _n_bud  # сколько окон с бюджетным/эмпирическим κ
                         any_tk += _n_bud * _k_budget + _n_emp * _k_emp  # сумма κ_t по окнам (порог сдвига)
                         stop_sum[0] += float(ANY_LAM * d_i.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_i, t и история
@@ -1524,6 +1528,18 @@ def _slot(model, params: list[t.Tensor]):
     return ("model", vars(model), [k for p in params for k, v in vars(model).items() if v is p])  # атрибуты модели
 
 
+_CERT_VIOLATIONS: list = []  # журнал нарушений посылок сертификатов (13h): имя, детали, время; читает selftrace
+
+
+def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # проверка посылки сертификата в рантайме (13h)
+    """Каждая числовая граница из теоремы обёрнута проверкой посылок. Нарушение -> запись в журнал (не исключение:
+    цикл важнее) и False — вызывающий код обязан ответить HOLD (не применять границу)."""
+    ok = bool(cond)  # вердикт
+    if not ok and len(_CERT_VIOLATIONS) < 200:  # предел журнала
+        _CERT_VIOLATIONS.append({"cert": name, "detail": detail[:200], "t": time.strftime("%Y-%m-%d %H:%M:%S")})  # запись
+    return ok  # посылка выполнена?
+
+
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
     """Один шаг по антиградиенту с АНАЛИТИЧЕСКОЙ длиной из квадратичного мажоризатора.
 
@@ -1574,12 +1590,14 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         # Если η_cert < η₀ — шаг переставляется на η_cert (клип, как η* → η_root в Bennett).
         rho = float((lg1 - lg0 - eta * JD).pow(2).sum()) / max(1e-30, eta * eta * D_sq)  # ρ в точке η₀
         C = R2_sum / 8.0 + 2.0 * rho * D_sq; A_pos = -a_sum  # C и A
-        eta_cert = A_pos / (2.0 * C) if C > 0 else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if C > 0 else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
+        _okC = cert_check(C > 0, "certified_step.C_pos", f"C={C}")  # посылка A²/(4C): C > 0 (иначе HOLD: шаг по прежней эвристике)
+        eta_cert = A_pos / (2.0 * C) if _okC else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if _okC else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
         if eta_cert < eta:  # нелинейный остаток требует более короткого шага
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert - eta)  # переставить на η_cert
             eta = eta_cert  # фактический шаг
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
-        step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if C > 0 and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)
+        step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if _okC and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): в (0, 1]
+        if _okC and A_pos > 0: cert_check(0.0 < step_eff <= 1.0 + 1e-9, "certified_step.step_eff_le_1", f"step_eff={step_eff:.4f} eta={eta:.4g} eta_cert={eta_cert:.4g}")  # certified_drop_decomposition: доля сертифицированного убывания в (0, 1]  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)
         if ce1 > ce0:  # убывания нет (округление) — откат
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть
             ce1 = ce0  # CE прежняя

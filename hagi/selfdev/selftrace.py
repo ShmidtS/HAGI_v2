@@ -282,6 +282,9 @@ def maybe_selftrace(counter: list[int], every: int | None = None) -> dict[str, A
     counter[0] += 1  # счётчик
     try:  # под защитой
         rep = self_optimize(); rep["evolve"] = evolve()  # отчёт трассировки + АКТИВНАЯ петля модели (профиль -> правка -> автотест -> A/B -> применение/откат)
+        try:  # журнал нарушений посылок сертификатов (13h) — для совместного анализа
+            from hagi.models.optimal_lm import _CERT_VIOLATIONS; rep["cert_violations"] = list(_CERT_VIOLATIONS[-50:]); rep["cert_violations_total"] = len(_CERT_VIOLATIONS)  # последние 50
+        except Exception as e: rep["cert_violations_error"] = repr(e)[:200]  # защита
         rep["evolve_summary"] = [{"func": r.get("func"), "attr": r.get("attr"), "committed": r.get("committed"), "evidence": r.get("evidence")} for r in (rep["evolve"].get("bind") or [])]  # краткий журнал решений модели (для совместного анализа)
         return rep  # отчёт
     except Exception:  # под защитой
