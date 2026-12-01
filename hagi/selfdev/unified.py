@@ -97,8 +97,8 @@ def _code_rev() -> str:  # отпечаток кода процедуры обу
     return h.hexdigest()[:10]  # короткий отпечаток
 
 
-def _neg_key(data: bytes, epochs: int, holdout: float, seed: int, repeat: int) -> str:  # ключ отрицательного сертификата
-    return _sha(data) + f":{epochs}:{holdout:.2f}:{seed}:{repeat}"  # данные + процедура
+def _neg_key(data: bytes, epochs: int, holdout: float, repeat: int) -> str:  # ключ отрицательного сертификата
+    return _sha(data) + f":{epochs}:{holdout:.2f}:{repeat}"  # данные + процедура (без семени разбиения)
 
 
 def _neg_path() -> Path:  # путь реестра отрицательных сертификатов
@@ -383,7 +383,7 @@ class Unified:
         pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для гейта по наихудшему домену
         pre_layout_diag = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if old_vec_pre is not None else None  # раскладка «до» для диагностики (всегда)
         _ph["pre_ce"] = round(time.perf_counter() - _tp, 1)  # длительность замеров CE старых доменов до обучения, с
-        neg_key = _neg_key(combined, epochs, holdout_frac, 7 + len(self.domains) * 17, repeat)  # ключ отрицательного сертификата: данные, эпохи, доля контроля, семя, повторы, размер модели
+        neg_key = _neg_key(data, epochs, holdout_frac, repeat)  # ключ отрицательного сертификата: БАЙТЫ ДОМЕНА, эпохи, доля контроля, повторы (без семени: оно зависит от размера книги, а «те же исходные данные» = тот же домен); код — в code_rev
         _neg = _neg_load()  # реестр отрицательных результатов
         _neg_hit = _neg.get(neg_key)  # тот же домен при той же процедуре уже доказанно провалился?
         if _neg_hit is not None and _neg_hit.get("rolled_back") and _neg_hit.get("code_rev") == _code_rev():  # доказанный отрицательный сертификат на том же коде
@@ -578,6 +578,7 @@ class Unified:
                 update_gpm_bases(self.model, data, self.model.gpm_left)  # SVD входов матриц, 90% энергии
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
         entry["regression"] = bool(regression)  # записать флаг регрессии
+        entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         if rolled_back and not entry.get("reused_negative"):  # отрицательный результат: запомнить, чтобы не повторять при тех же данных
             _neg = _neg_load()  # свежий реестр (мог измениться)
             _neg[neg_key] = {"rolled_back": True, "code_rev": _code_rev(), "regression": bool(regression), "ce": entry.get("ce"), "worst_growth": entry.get("worst_growth"), "worst_name": entry.get("worst_name"), "rep": {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in (reps[-1] if reps else {}).items() if isinstance(v, (int, float, str, bool, type(None)))}, "time": time.time()}  # вердикт и его причины
@@ -588,7 +589,6 @@ class Unified:
             _neg = _neg_load(); _neg.pop(neg_key, None); _neg_save(_neg)  # обновить реестр
         shrink = self._maybe_shrink(source) if (not rolled_back and self.SHRINK) else {"status": "SKIP"}  # самооптимизация размера: исключить блок роста, если экономия параметров окупает сертифицированный проигрыш CE
         entry["shrink"] = shrink  # итог сокращения
-        entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         # Три валюты цели (MDLThreeCurrency: L_pred + λ_M·C_state + λ_R·R_protected) — ТОЛЬКО ЗАПИСЬ, решения не меняет.
         # Мосты в наты: λ_M = ADMIT_MEM_COST (цена памяти при приёме блока) есть; λ_R (цена риска защищаемых задач)
         # НЕ задан — свёртку не делаем, храним каждую валюту в её единицах. По книге (309 принятых приёмов):
