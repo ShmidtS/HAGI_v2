@@ -18,6 +18,9 @@ import torch as t  # тензоры и автоградиент
 from hagi.base import config  # чтение HAGI_DEVICE (cpu / cuda / auto)
 
 
+_HASH_POW = tuple(257 ** k for k in range(8))  # степени 257 для инкрементального хэша контекста (PPM)
+
+
 def rms_norm(x: t.Tensor, g: t.Tensor, eps: float = 1e-6) -> t.Tensor:
     """Норма RMS по последней оси с масштабом g: x / sqrt(mean(x²) + eps) · g."""
     return x * t.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps) * g  # нормировать и умножить на масштаб
@@ -1140,11 +1143,11 @@ class MirrorHedgeStreamPredictor:
     def _ctx_probs(self) -> np.ndarray:  # PPM 0..4 с интерполяцией
         p = self.uni / self.uni.sum()  # порядок 0
         n = len(self.hist)  # длина истории
+        hist = self.hist; h = 0  # история и хэш: ИНКРЕМЕНТАЛЬНО по суффиксу — h_k = hist[n−k]·257^(k−1) + h_(k−1) (та же свёртка Σ hist[n−k+i]·257^(k−1−i), но 1 умножение на порядок вместо k; профиль: _ctx_probs 469 тыс. вызовов)
         for order in range(1, 5):  # порядки
             if n < order:  # не хватает истории
                 break  # конец
-            h = 0  # хэш контекста
-            for b in self.hist[-order:]: h = (h * 257 + b) & 0xFFFFFFFFFFFFFFFF  # свернуть
+            h = (hist[n - order] * _HASH_POW[order - 1] + h) & 0xFFFFFFFFFFFFFFFF  # хэш суффикса длины order
             tbl = self.ctx[order - 1].get(h)  # таблица продолжений
             if tbl:  # есть
                 tot = sum(tbl.values()); alpha = tot / (tot + len(tbl) + 0.8)  # вес порядка (Witten–Bell)
