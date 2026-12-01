@@ -87,7 +87,7 @@ def propose_reuse_vectors(path: Path = ROOT / "hagi/selfdev/unified.py") -> list
     => кандидат на замену 'X = Y' (уже применено вручную к 4 местам; здесь — поиск оставшихся)."""
     import re as _re  # регуляры
     src = path.read_bytes().decode("utf-8"); lines = src.splitlines(); tree = ast.parse(src)  # разбор
-    mut = ("train_certified", "train_optimal", "opt.step", ".copy_(", "update_gpm_bases", ".grow(", "_restore_blocks", "p_.add_", "copy_", "_repair_forgetting", "_maybe_widen", "ingest(")  # признаки изменения модели
+    mut = ("train_certified", "train_optimal", "opt.step", ".copy_(", "update_gpm_bases", ".grow(", "_restore_blocks", "p_.add_", "copy_", "_repair_forgetting", "_maybe_widen", "ingest(", "zero_(", "Wd.data")  # признаки изменения модели
     out = []  # кандидаты
     for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:  # по функциям
         calls = []  # (строка, текст)

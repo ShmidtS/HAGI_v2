@@ -371,8 +371,9 @@ class Unified:
         # обученную модель, и забывание было принципиально ненаблюдаемо.
         _ph["grow"] = round(time.perf_counter() - _tp, 1)  # длительность фазы роста, с
         _tp = time.perf_counter()  # начало замеров CE до обучения
-        _pre_names, _pre_vec = self._old_domains_ce_vec(exclude=source)  # вектор CE старых доменов до обучения (ОДИН проход по книге; скаляр — его среднее)
-        old_ce_pre_early = self._old_domains_ce(exclude=source)  # CE на старых доменах до обучения (точка подмены в тестах — контракт; +1 проход по книге)
+        old_ce_pre_early = self._old_domains_ce(exclude=source)  # CE на старых доменах до обучения (точка подмены в тестах — контракт; ОДИН проход по книге)
+        _lv = getattr(self, "_last_vec", None); self._last_vec = None  # одноразовый кэш вектора того же замера (предложение модели: reuse_vector)
+        _pre_names, _pre_vec = ((list(getattr(self, "_vec_names", [])), _lv[2]) if (_lv is not None and _lv[0] == source) else (None, None))  # вектор CE старых доменов до обучения (тот же проход; при подмене в тестах — None, как прежде)
         tail_mean_pre = self._tail_mean()  # средняя CE на хвостах всех доменов до обучения
         new_ce_before = self._tail_ce(data)  # CE на хвосте НОВЫХ данных до обучения: мера переноса (знает ли модель уже что-то о новом домене)
         if new_ce_before is not None and new_ce_before >= 5.3 and epochs > 2:  # домен непредсказуем (CE у ln 256 = 5.55: печатный, но случайный — хеши/base64): полное обучение (~7 мин) заведомо кончается откатом (ns_0488–ns_0497: ROLLBACK x10, worst 1.7–2.8)
@@ -812,6 +813,7 @@ class Unified:
             эмпирического Бернштейна для попарных разностей post_vec − new_vec;
             иначе веса возвращаются к снимку и цикл стоп. Возвращает {"rounds": [...],
             "mode"/"why", "forgot": post − pre}."""
+        self._last_vec = None  # модель меняется: кэш вектора CE недействителен
         import torch as _t  # локальный импорт torch
         import numpy as _np  # локальный импорт numpy
         m = self.model  # модель (ствол)
@@ -1013,7 +1015,8 @@ class Unified:
         if len(blocks) <= 1:  # один блок не трогаем (стабильность глубины)
             return {"status": "SKIP", "reason": "one_block"}  # нечего сокращать
         n_total = sum(q.numel() for q in m.params())  # всего параметров
-        _n, v0 = self._old_domains_ce_vec(exclude=None)  # текущий вектор CE (все домены, та же сетка)
+        _lv = getattr(self, "_last_vec", None)  # кэш: вектор «после» приёма (та же модель, тот же exclude)
+        _n, v0 = ((list(getattr(self, "_vec_names", [])), _lv[2]) if (_lv is not None and _lv[0] == source and _lv[2] is not None) else self._old_domains_ce_vec(exclude=source))  # текущий вектор CE старых доменов (та же сетка; без повторного прохода, если только что измерен)
         if v0 is None:  # нет замера
             return {"status": "SKIP", "reason": "no_vec"}  # отказ
         best = None  # лучший кандидат (gain, i, mean_d, radius)
@@ -1022,7 +1025,8 @@ class Unified:
             Wd = blocks[i][2]  # выход блока
             saved = Wd.detach().clone()  # копия
             m.t.zero_(Wd.data)  # выключить блок (вклад 0)
-            _n, vi = self._old_domains_ce_vec(exclude=None)  # вектор с выключенным блоком
+            self._last_vec = None  # проба меняет модель: кэш недействителен
+            _n, vi = self._old_domains_ce_vec(exclude=source)  # вектор с выключенным блоком (та же выборка)
             Wd.data.copy_(saved)  # восстановить
             if vi is None or len(vi) != len(v0):  # раскладка изменилась
                 continue  # не сравнивать
@@ -1495,6 +1499,7 @@ class Unified:
             Откат весов копирует параметры из снимка, но блоки роста в params() не входят;
             прежде блок, добавленный за приём, оставался в модели после отката — откат
             возвращал не то состояние (замер: среднее по хвостам 0.804 до приёма, 1.067 после отката)."""
+        self._last_vec = None  # модель меняется: кэш вектора CE недействителен
         bl = getattr(self.model, "blocks", None)  # список блоков модели
         if bl is not None and len(bl) > nblocks:  # блоков стало больше, чем до приёма
             del bl[nblocks:]  # убрать добавленные
@@ -1735,7 +1740,7 @@ class Unified:
         if not self.WORST_GATE or pre_layout is None:  # выключен или нет раскладки «до»
             return False  # не блокирует
         if v_post is None and getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source:  # только что измеренный тем же вызовом вектор
-            v_post = self._last_vec[2]; self._last_vec = None  # использовать и сбросить (одноразово)
+            v_post = self._last_vec[2]  # использовать (кэш сбрасывается только при изменении модели: ремонт/откат)
         if v_post is None:  # вектор «после» не передан — вычислить (иначе повторный проход по книге ~10 с)
             _n, v_post = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
         grow, _nm = self._worst_domain_growth(pre_layout, (v_post, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
