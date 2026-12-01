@@ -620,7 +620,7 @@ class HagiOptimalLM:
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
         formula = boost < 0  # режим формулы β* (по позиции)
-        eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3")); eps_l = float(os.environ.get("HAGI_BYPASS_EPS_L", "0.15"))  # целевая уверенность словаря (5/3) и дальнего (замер точности 88 %)
+        eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3")); eps_l = float(os.environ.get("HAGI_BYPASS_EPS_L", "0.15"))  # целевая уверенность словаря (5/3) и дальнего (замер точности 88 %); вес w словаря входит в цель: P(S) = w·(1−ε)
         if formula: pass  # формула: цели используются ниже
 
         rows, cols, preds, vals, epses = [], [], [], [], []  # индексы, значения прибавки и цель уверенности по позиции
@@ -630,15 +630,15 @@ class HagiOptimalLM:
             for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
                 e = t5.get(row[i - 4:i + 1])  # запись 5-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(eps)  # вес 5-байтового (прибавка — ниже)
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * (1.0 - eps))  # вес 5-байтового (прибавка — ниже)
                     continue  # 3-байтовый не спрашивается
                 if i >= BYPASS_L - 1:  # есть 12-байтовый контекст
                     e = t3l.get(row[i - BYPASS_L + 1:i + 1])  # дальний словарь
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый
-                        rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(eps_l); continue  # 3-байтовый не спрашивается
+                        rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * (1.0 - eps_l)); continue  # 3-байтовый не спрашивается
                 e = t3.get(row[i - 2:i + 1])  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W); epses.append(eps)  # вес 3-байтового
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * (1.0 - eps))  # вес 3-байтового
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
         if formula:  # искомая прибавка к логиту словаря по позиции (BypassBoost.prob_S_boost): β* = ln(1−ε) + ln(Z − Z_S) − ln ε − ln Z_S, где Z_S = e^{lg[pred]}, Z = Σ e^{lg}
@@ -649,7 +649,7 @@ class HagiOptimalLM:
                 _eps = t.as_tensor(epses, device=lg.device, dtype=t.float32)  # цель по позициям
                 beta = t.log1p(-_eps) + t.log(_zother.clamp_min(1e-30)) - t.log(_eps) - _zs  # β* по позиции
                 _w = t.as_tensor(vals, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
-                _add = beta + t.log(_w.clamp_min(1e-6))  # прибавка к логиту ответа: β* с учётом веса словаря (при w=1 ровно β*)
+                _add = beta  # прибавка = β* без веса: вес словаря входит в ЦЕЛЬ (ε_w = 1 − w(1−ε)), поэтому P(S) = w(1−ε) точно (замечание 16b: ln w в логите занижал бы цель)
                 ps = t.exp(_zs + _add) / (t.exp(_zs + _add) + _zother)  # P(S) после прибавки
                 cert_check(bool((ps - (1.0 - _eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
                 vals = _add.clamp_min(0.0).tolist()  # отрицательная прибавка (словарь и так увереннее цели) — не убавлять
