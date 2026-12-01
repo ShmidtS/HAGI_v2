@@ -416,7 +416,7 @@ class HagiOptimalLM:
             from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
         r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout)  # обучить (GPM — из self.gpm_left)
-        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "pick": r.get("pick"), "steps": r["steps"], "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
+        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "pick": r.get("pick"), "steps": r["steps"], "anytime_stopped": r.get("anytime_stopped"), "anytime_sum": r.get("anytime_sum"), "anytime_checks": r.get("anytime_checks"), "anytime_kappa": r.get("anytime_kappa"), "anytime_lamM": r.get("anytime_lamM"), "anytime_tkappa": r.get("anytime_tkappa"), "step_efficiency": r.get("step_efficiency"), "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
@@ -762,9 +762,12 @@ class HagiOptimalLM:
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
         best_vec: list = [np.zeros(vy.shape[0]), np.zeros(vy.shape[0])]; best_vec_ready = [False]  # потери лучшего по окнам и признак «вектор есть»
-        stop_sum = [0.0, 0.0, False]  # anytime-стоп holdout (DiscreteVille.anytime_stop_iid): Σ X_i по проверкам, счётчик, флаг остановки
-        ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип M = |d_i| <= c; λ — из ψ-гарантии Bennett: λ = 1/(M/3 + σ̂²/(3M)) по каждому контролю (|Λ| = 1)
-        ANY_THRESH = math.log(1.0 / ANY_DELTA)  # порог ln(1/δ) = ln 20 — без log n (Ville вместо union bound)
+        stop_sum = [0.0, 0, False]  # anytime-стоп holdout (DiscreteVille.anytime_stop_shifted): Σ Y_i по ОКНАМ, число окон t, флаг остановки
+        ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип c = |d_i| <= c (размах R = 2c)
+        ANY_G = 0.10  # минимальный детектируемый дрейф g (nat/окно): λ = ln(1+g) максимизирует λ·g − ψ(λ) при E d = g
+        ANY_LAM = math.log(1.0 + ANY_G) / ANY_CLIP  # λ: шаг Y_i = λ·d_i, λ·M = ln(1+g) < 3 (M = c) — в диапазоне ψ-Бернштейна
+        ANY_KAPPA = (math.exp(ANY_LAM * ANY_CLIP) - 1.0 - ANY_LAM * ANY_CLIP) * ((2.0 * ANY_CLIP) ** 2 / 4.0) / (ANY_CLIP ** 2)  # κ = σ²_budget/M²·ψ(λM) (anytime_stop_shifted; σ²_budget = R²/4 — range-гарантия, не выборочная)
+        ANY_L = math.log(1.0 / ANY_DELTA)  # порог: t·κ + ln(1/δ), t = ЧИСЛО ОКОН (любое наблюдение), без log n (Ville)
         h0 = val_ce(); best_val = h0; best[:] = [mix_star[1], h0]; best_snap = [p.detach().clone() for p in self.params()]  # до обучения; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # и по окнам
         if len(tr_arr) < seq_len + 1:  # обучающая часть короче окна + цель: дополнить нулями (иначе срезы потоков короче окна)
             tr_arr = np.concatenate([tr_arr, np.zeros(seq_len + 1 - len(tr_arr), dtype=tr_arr.dtype)])  # до длины окно + 1
@@ -822,7 +825,16 @@ class HagiOptimalLM:
                 loss.backward(); opt.step()  # градиент и шаг
                 if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
                     hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
-                    if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок лучше по двум условиям (и по окнам)
+                    if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # снимок лучше (вектор лучшего есть: anytime-стоп активен) по двум условиям (и по окнам)
+                    if best_vec_ready[0] and not stop_sum[2]:  # anytime-стоп: ухудшение нейрона относительно лучшего снимка ПО ОКНАМ
+                        d_i = np.clip(vec_n - best_vec[0], -ANY_CLIP, ANY_CLIP)  # парные разности с клипом
+                        # Треугольник 13e (порог со сдвигом t·κ): E_q e^{λd} <= e^κ под H₀ «не хуже» (E d <= 0) требует κ = σ²_budget/M²·ψ(λM);
+                        # порог t·κ + ln(1/δ) по t ОКНАМ. Без t·κ порог анти-консервативен (e^{Σλd} не супермартингал).
+                        stop_sum[0] += float(ANY_LAM * d_i.sum()); stop_sum[1] += int(d_i.size)  # Σ Y_i и t (окна — наблюдения)
+                        if stop_sum[0] >= stop_sum[1] * ANY_KAPPA + ANY_L:  # сумма Y >= t·κ + ln(1/δ) (порог anytime-стопа)
+                            stop_sum[2] = True  # флаг: заморожен до конца обучения
+                    if stop_sum[2]:  # holdout доказал ухудшение: дальнейшие шаги бессмысленны
+                        break  # выйти из шагов (лучший снимок уже сохранён выше)
                     if log_every and (step + 1) % log_every == 0: print(f"  шаг {step + 1}/{total_steps}: потеря {float(loss):.4f}, контроль {hv:.4f}", flush=True)  # прогресс
                 continue  # следующий шаг
             starts = rng.integers(0, max_start, size=batch)  # случайные старты
@@ -835,12 +847,6 @@ class HagiOptimalLM:
             opt.step()  # шаг
             if (step + 1) % max(1, steps_ep // 4) == 0 or step == total_steps - 1:  # контроль (чаще: anytime-стоп смотрит на каждом)
                 hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
-                if best_vec_ready[0] and not stop_sum[2]:  # anytime-стоп: ухудшение нейрона относительно лучшего снимка ПО ОКНАМ
-                    d_i = np.clip(vec_n - best_vec[0], -ANY_CLIP, ANY_CLIP)  # парные разности с клипом
-                    M_ = ANY_CLIP; s2 = max(1e-12, float(d_i.var())); lam = 1.0 / (M_ / 3.0 + s2 / (3.0 * M_))  # λ из ψ-гарантии Bennett (E e^X <= 1)
-                    stop_sum[0] += float(lam * d_i.sum()); stop_sum[1] += 1  # Σ X_i по окнам (каждое окно — наблюдение)
-                    if stop_sum[0] >= ANY_THRESH:  # пересечение (реактивно на текущую сумму)
-                        stop_sum[2] = True  # флаг: заморожен до конца обучения
                 if stop_sum[2]:  # holdout доказал ухудшение: дальнейшие шаги бессмысленны
                     break  # выйти из шагов (лучший снимок уже сохранён выше)
                 if better(hn, hv):  # лучше по двум условиям
@@ -861,7 +867,7 @@ class HagiOptimalLM:
             ev = val_ce(); en = mix_star[1]  # контроль средних весов: смесь и ТОЛЬКО нейрон
             _pick = {"snapshot": list(_snap), "ema": [float(en), float(ev)]}  # записать оба контроля: [нейрон, смесь]
             if better(en, ev):  # средние лучше снимка по двум условиям
-                best_val, picked, best[:] = ev, "ema", [en, ev]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # взять их (и по окнам)
+                best_val, picked, best[:] = ev, "ema", [en, ev]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # взять их (и по окнам); best_vec_ready[0] = True  # вектор лучшего есть (anytime-стоп активен)
             else:  # снимок лучше
                 with t.no_grad():  # без графа
                     for p, q in zip(self.params(), live): p.copy_(q)  # вернуть снимок
@@ -870,7 +876,7 @@ class HagiOptimalLM:
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        return {"anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(stop_sum[1] * ANY_KAPPA, 3), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
