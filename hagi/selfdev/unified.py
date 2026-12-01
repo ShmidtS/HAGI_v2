@@ -779,6 +779,7 @@ class Unified:
     WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "64"))  # потолок ширины ствола
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
+    REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
@@ -889,7 +890,7 @@ class Unified:
                                    "margin": None if margin == float("inf") else round(margin, 4),  # ... граница (None, если она была +inf) ...
                                    "status": "ROLLBACK"})  # ... статус: откат
                     break  # стоп после отката
-                rounds.append({"ce": post, "after": new, "gain": round(gain, 4),  # раунд принят: CE до/после, выигрыш с 4 знаками ...
+                rounds.append({"ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
                                "margin": round(margin, 4), "status": "RETRAIN"})  # ... граница с 4 знаками, статус RETRAIN
                 rounds[-1]["per_domain"] = self._repair_yield(sample, post_vec, new_vec, pre_vec, quotas)  # отдача по доменам: прирост до/после раунда и квота (для решения по водонапорнению, RepairShare)
                 post, post_vec = new, new_vec  # новое состояние становится текущим: post = new
@@ -1392,7 +1393,11 @@ class Unified:
                 a, b = int(bounds[i]), int(bounds[i + 1])  # срез окон домена i
                 c = float(post_vec[a:b].mean() - pre_vec[a:b].mean()) if b > a else 0.0  # прирост CE: mean(post) − mean(pre)
                 costs.append(max(c, 1e-3))  # порог ε = 1e-3: не забытые тоже получают байты
-            share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
+            if self.REPAIR_SHARE == "wf":  # водонапорение (минимакс остатка, предложение теории 18): x_i = (1 − r/Δ_i)₊², нормировка Σ x = 1 (c сокращается); r = m/2
+                _r = 0.5 * float(_np.min(costs)); share = _np.maximum(0.0, 1.0 - _r / _np.asarray(costs)) ** 2  # веса: домены с Δ_i <= r получают 0 (уже ниже остатка наихудшего)
+                share = _np.where(share.sum() > 0, share, _np.sqrt(costs))  # вырожденный случай (все Δ равны) — как sqrt
+            else:  # по умолчанию
+                share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
         share = _np.asarray(share, dtype=float)  # вектор весов
         quotas = (share / share.sum() * total).astype(int) if share.sum() > 0 else _np.zeros(len(sample), dtype=int)  # квоты байтов: n_i = sqrt(c_i)·N / Σ_j sqrt(c_j)
         if share_out is not None: share_out[:] = [int(q) for q in quotas]  # отдать квоты по доменам (для диагностики отдачи ремонта; на выбор байтов не влияет)
