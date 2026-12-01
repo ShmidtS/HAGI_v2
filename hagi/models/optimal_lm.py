@@ -770,6 +770,7 @@ class HagiOptimalLM:
         ANY_LAM = math.log(1.0 + ANY_G) / ANY_CLIP  # λ: шаг Y_i = λ·d_i, λ·M = ln(1+g) < 3 (M = c) — в диапазоне ψ-Бернштейна
         ANY_KAPPA = (math.exp(ANY_LAM * ANY_CLIP) - 1.0 - ANY_LAM * ANY_CLIP) / 4.0  # κ_w = σ²_budget/M²·ψ(λM) для ОДНОГО ОКНА = ОДНО НАБЛЮДЕНИЕ (13f, anytime_stop_window): Y_w = λ·mean_j d_j по окну, M = λc, σ²_budget = c²/4 (Поповичиу для среднего) => κ_w = ψ(λc)/4
         ANY_L = math.log(1.0 / ANY_DELTA)  # порог: Σ_t κ_t + ln(1/δ), t = ЧИСЛО ОКОН (любое наблюдение), без log n (Ville)
+        ANYTIME_MODE = "mean"  # ЕДИНИЦЫ (13g): "mean" — Y_w = λ·mean_j d_j по окну (vec_n уже mean_j: форма (n_windows,)), κ_w = ψ(λc)/4; "sum" — Y_w = λ·Σ_j d_j требует λ·c·m < 3 (при m ~ 100: λ·c·m ≈ 9.5 > 3 ⇒ не сертифицируема ⇒ граница не применяется)
         ANY_M0 = 128  # первых m окон κ — по бюджету c²/4; затем σ̂² по ПРОШЛЫМ окнам (ville_conditional: λ_t, κ_t по истории законны; окна независимы — шаг ≥ k)
         any_hist: list = []  # прошлые d_i (для σ̂²)
         any_tk = 0.0  # Σ κ_t (порог сдвига)
@@ -844,7 +845,12 @@ class HagiOptimalLM:
                         cert_check(ANY_LAM * ANY_CLIP < 3.0 and ANY_KAPPA >= 0.0 and _k_emp >= 0.0 and int(d_i.ndim) == 1 and float(np.abs(d_i).max()) <= ANY_CLIP + 1e-9, "anytime.premises", f"lam*c={ANY_LAM * ANY_CLIP:.3f} kappa={ANY_KAPPA:.5f} s2={_s2:.5f} max|d|={float(np.abs(d_i).max()):.3f}")  # 13h: λc < 3, κ >= 0, σ̂² <= c²/4, d по окнам (1-D) в клипе, Y и κ — обе mean
                         _n_bud = max(0, ANY_M0 - _t0); _n_bud = min(_n_bud, _n_new); _n_emp = _n_new - _n_bud  # сколько окон с бюджетным/эмпирическим κ
                         any_tk += _n_bud * _k_budget + _n_emp * _k_emp  # сумма κ_t по окнам (порог сдвига)
-                        stop_sum[0] += float(ANY_LAM * d_i.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_i, t и история
+                        _m_win = int(vy.shape[1])  # элементов в окне (позиций seq_len)
+                        _units_ok = cert_check(ANYTIME_MODE == "mean" and int(d_i.ndim) == 1 and int(d_i.size) == int(vy.shape[0]) and int(vy.shape[0]) == _n_new, "anytime.units", f"mode={ANYTIME_MODE} d_i.ndim={int(d_i.ndim)} d_i.size={int(d_i.size)} windows={int(vy.shape[0])}")  # 13g: окно = наблюдение; d_i — по окнам (mean_j уже сделан в vec_n), Y и κ — обе mean
+                        if ANYTIME_MODE == "sum": _units_ok = _units_ok and cert_check(ANY_LAM * ANY_CLIP * max(1, _m_win) < 3.0, "anytime.units.sum", f"lam*c*m={ANY_LAM * ANY_CLIP * max(1, _m_win):.3f}")  # sum-режим: в диапазоне ψ?
+                        if _units_ok:  # единицы согласованы — применять границу
+                            _y_w = (ANY_LAM * d_i) if ANYTIME_MODE == "mean" else (ANY_LAM * d_i * _m_win)  # Y_w по окнам: mean — d_i уже mean_j; sum — Σ_j = m·mean_j
+                            stop_sum[0] += float(_y_w.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_w, t (окна) и история d (mean_j)
                         if stop_sum[0] >= any_tk + ANY_L:  # сумма Y >= Σ κ_t + ln(1/δ) (порог anytime-стопа)
                             stop_sum[2] = True  # флаг: заморожен до конца обучения
                     if stop_sum[2]:  # holdout доказал ухудшение: дальнейшие шаги бессмысленны
@@ -1235,8 +1241,7 @@ class MirrorHedgeStreamPredictor:
         if self.st.n == 0:  # истории нет
             p_neu = np.full(256, 1.0 / 256.0)  # равномерно
         else:  # логиты уже посчитаны состоянием на предыдущем байте
-            lg = self._lg  # логиты следующего байта
-            lg = lg.double().cpu(); e = np.exp(lg.numpy() - lg.max().item()); p_neu = e / e.sum()  # вероятности
+            p_neu = t.softmax(self._lg.detach().double(), dim=-1).cpu().numpy()  # вероятности (одна операция вместо numpy-softmax: 7.3 -> 4.4 мкс, разница 3e-18; предложение модели по predict_probs)
         self._last = (p_neu, p_ctx, p_lz)  # запомнить
         mix = self.weights[0] * p_neu + self.weights[1] * p_ctx + self.weights[2] * p_lz  # смесь экспертов
         q = self._sem_probs()  # голос соседей (None — памяти нет или соседей мало)

@@ -286,6 +286,8 @@ def maybe_selftrace(counter: list[int], every: int | None = None) -> dict[str, A
             from hagi.models.optimal_lm import _CERT_VIOLATIONS; rep["cert_violations"] = list(_CERT_VIOLATIONS[-50:]); rep["cert_violations_total"] = len(_CERT_VIOLATIONS)  # последние 50
         except Exception as e: rep["cert_violations_error"] = repr(e)[:200]  # защита
         rep["evolve_summary"] = [{"func": r.get("func"), "attr": r.get("attr"), "committed": r.get("committed"), "evidence": r.get("evidence")} for r in (rep["evolve"].get("bind") or [])]  # краткий журнал решений модели (для совместного анализа)
+        try: (CKPT / "self_trace_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")  # перезаписать отчёт с evolve/violations (self_optimize пишет свою версию без них)
+        except Exception: pass  # не критично
         return rep  # отчёт
     except Exception:  # под защитой
         return {"error": traceback.format_exc()[-400:]}  # причина
