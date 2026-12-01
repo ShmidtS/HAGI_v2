@@ -767,7 +767,10 @@ class HagiOptimalLM:
         ANY_G = 0.10  # минимальный детектируемый дрейф g (nat/окно): λ = ln(1+g) максимизирует λ·g − ψ(λ) при E d = g
         ANY_LAM = math.log(1.0 + ANY_G) / ANY_CLIP  # λ: шаг Y_i = λ·d_i, λ·M = ln(1+g) < 3 (M = c) — в диапазоне ψ-Бернштейна
         ANY_KAPPA = (math.exp(ANY_LAM * ANY_CLIP) - 1.0 - ANY_LAM * ANY_CLIP) * ((2.0 * ANY_CLIP) ** 2 / 4.0) / (ANY_CLIP ** 2)  # κ = σ²_budget/M²·ψ(λM) (anytime_stop_shifted; σ²_budget = R²/4 — range-гарантия, не выборочная)
-        ANY_L = math.log(1.0 / ANY_DELTA)  # порог: t·κ + ln(1/δ), t = ЧИСЛО ОКОН (любое наблюдение), без log n (Ville)
+        ANY_L = math.log(1.0 / ANY_DELTA)  # порог: Σ_t κ_t + ln(1/δ), t = ЧИСЛО ОКОН (любое наблюдение), без log n (Ville)
+        ANY_M0 = 128  # первых m окон κ — по бюджету σ²=R²/4; затем σ̂² по ПРОШЛЫМ окнам (ville_conditional: λ_t, κ_t по истории законны)
+        any_hist: list = []  # прошлые d_i (для σ̂²)
+        any_tk = 0.0  # Σ κ_t (порог сдвига)
         h0 = val_ce(); best_val = h0; best[:] = [mix_star[1], h0]; best_snap = [p.detach().clone() for p in self.params()]  # до обучения; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # и по окнам
         if len(tr_arr) < seq_len + 1:  # обучающая часть короче окна + цель: дополнить нулями (иначе срезы потоков короче окна)
             tr_arr = np.concatenate([tr_arr, np.zeros(seq_len + 1 - len(tr_arr), dtype=tr_arr.dtype)])  # до длины окно + 1
@@ -830,8 +833,15 @@ class HagiOptimalLM:
                         d_i = np.clip(vec_n - best_vec[0], -ANY_CLIP, ANY_CLIP)  # парные разности с клипом
                         # Треугольник 13e (порог со сдвигом t·κ): E_q e^{λd} <= e^κ под H₀ «не хуже» (E d <= 0) требует κ = σ²_budget/M²·ψ(λM);
                         # порог t·κ + ln(1/δ) по t ОКНАМ. Без t·κ порог анти-консервативен (e^{Σλd} не супермартингал).
-                        stop_sum[0] += float(ANY_LAM * d_i.sum()); stop_sum[1] += int(d_i.size)  # Σ Y_i и t (окна — наблюдения)
-                        if stop_sum[0] >= stop_sum[1] * ANY_KAPPA + ANY_L:  # сумма Y >= t·κ + ln(1/δ) (порог anytime-стопа)
+                        # ville_conditional: после m0 окон κ_t — по выборочной σ̂² ПРОШЛЫХ окон (ψ-Бернстайн: λ²σ̂²/(2(1−λM/3))); до m0 — по бюджету
+                        _t0 = stop_sum[1]  # окон до этой проверки
+                        _n_new = int(d_i.size)  # новых окон
+                        _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * (float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 1.0) / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = 1 = бюджет)
+                        _k_emp = min(_k_budget, _k_emp)  # никогда не слабее бюджета
+                        _n_bud = max(0, ANY_M0 - _t0); _n_bud = min(_n_bud, _n_new); _n_emp = _n_new - _n_bud  # сколько окон с бюджетным/эмпирическим κ
+                        any_tk += _n_bud * _k_budget + _n_emp * _k_emp  # Σ κ_t
+                        stop_sum[0] += float(ANY_LAM * d_i.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_i, t и история
+                        if stop_sum[0] >= any_tk + ANY_L:  # сумма Y >= Σ κ_t + ln(1/δ) (порог anytime-стопа)
                             stop_sum[2] = True  # флаг: заморожен до конца обучения
                     if stop_sum[2]:  # holdout доказал ухудшение: дальнейшие шаги бессмысленны
                         break  # выйти из шагов (лучший снимок уже сохранён выше)
@@ -876,7 +886,7 @@ class HagiOptimalLM:
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(stop_sum[1] * ANY_KAPPA, 3), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        return {"anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
