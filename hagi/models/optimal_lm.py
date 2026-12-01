@@ -839,7 +839,7 @@ class HagiOptimalLM:
                         _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * (float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 1.0) / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = 1 = бюджет)
                         _k_emp = min(_k_budget, _k_emp)  # никогда не слабее бюджета
                         _n_bud = max(0, ANY_M0 - _t0); _n_bud = min(_n_bud, _n_new); _n_emp = _n_new - _n_bud  # сколько окон с бюджетным/эмпирическим κ
-                        any_tk += _n_bud * _k_budget + _n_emp * _k_emp  # Σ κ_t
+                        any_tk += _n_bud * _k_budget + _n_emp * _k_emp  # сумма κ_t по окнам (порог сдвига)
                         stop_sum[0] += float(ANY_LAM * d_i.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_i, t и история
                         if stop_sum[0] >= any_tk + ANY_L:  # сумма Y >= Σ κ_t + ln(1/δ) (порог anytime-стопа)
                             stop_sum[2] = True  # флаг: заморожен до конца обучения
