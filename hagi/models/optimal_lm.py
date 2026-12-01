@@ -390,6 +390,40 @@ class HagiOptimalLM:
         Позиция i даёт предсказание байта i+1 по ctx[:, :i+1]."""
         return self.forward_seq(ctx)  # forward_seq причинный: позиция i видит только ctx[:, :i+1]
 
+    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None) -> bytes:  # генерация с переносом состояния и самозавершением
+        """Модель сама решает, сколько читать и сколько отвечать.
+        Читать: ВЕСЬ prompt прогоняется чанками с переносом рекуррентного состояния GDN (S1, S2) —
+        контекст не ограничен окном k: состояние несёт всё прочитанное (причинно, как при обучении с state-carry).
+        Отвечать: остановка по решению модели — (а) низкая уверенность: 8 шагов подряд максимальная
+        вероятность < 1.2/256 (модель «не знает, что дальше»); (б) повтор: 8 одинаковых байтов подряд;
+        (в) конец предложения при низкой уверенности после него (3 шага). max_bytes — только потолок безопасности.
+        Возвращает продолжение (без prompt)."""
+        if isinstance(prompt, str): prompt = prompt.encode("utf-8")  # в байты
+        chunk = int(chunk or self.k)  # размер чанка чтения
+        state: dict = {"S1": None, "S2": None}  # состояние (пустое)
+        with t.no_grad():  # без графа
+            if len(prompt) >= self.k:  # читать prompt чанками — состояние накапливается
+                for c0 in range(0, len(prompt) - self.k + 1, chunk):  # по чанкам
+                    seg = prompt[c0:c0 + chunk]  # чанк
+                    if len(seg) < self.k: break  # короткий хвост
+                    self.forward_seq(t.as_tensor(np.frombuffer(seg, dtype=np.uint8).astype(np.int64)[None], dtype=t.long, device=self.device), state=state)  # прогон: состояние обновлено
+                buf = list(prompt[-self.k:])  # текущее окно (последние k байтов)
+            else:  # короче окна — с начала, состояние пустое
+                buf = list(b" " * (self.k - len(prompt)) + prompt)  # дополнить пробелами
+            g = t.Generator(device=self.device).manual_seed(int(seed))  # генератор
+            out = bytearray(); rep = 0; low = 0; last = None; sentence_low = 0  # счётчики
+            for _ in range(int(max_bytes)):  # пока не потолок
+                lg = self.forward_seq(t.as_tensor(buf, dtype=t.long)[None], state=state)[:, -1, :][0]  # логиты следующего байта (состояние перенесено)
+                pr = t.softmax(lg / float(max(temp, 1e-3)), dim=-1)  # вероятности
+                b = int(lg.argmax()) if temp <= 1e-6 else int(t.multinomial(pr, 1, generator=g))  # выбрать
+                pmax = float(pr[b])  # уверенность
+                out.append(b); buf = buf[1:] + [b]  # добавить и сдвинуть окно
+                rep = rep + 1 if b == last else 1; last = b  # повторы
+                low = low + 1 if pmax < 1.2 / 256 else 0  # низкая уверенность подряд
+                sentence_low = sentence_low + 1 if (b in (10, 46, 33, 63) and pmax < 0.3) else 0  # конец предложения при неуверенности
+                if rep >= 8 or low >= 8 or sentence_low >= 3: break  # модель решила остановиться
+        return bytes(out)  # продолжение
+
     def generate(self, prompt, n_bytes: int = 120, temp: float = 0.5, seed: int = 1):  # продолжение байтов
         """Продолжить prompt (байты или str) на n_bytes байтов; temp → 0 — argmax. Возвращает bytes."""
         if isinstance(prompt, str):  # строка

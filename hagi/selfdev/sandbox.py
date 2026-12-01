@@ -106,7 +106,7 @@ class Sandbox:  # песочница
                 if d["name"] == name: return f[:-3].replace("/", "."), (d["class"] + "." + name if d["class"] else name)  # метод или функция
         return None  # нет
 
-    @staticmethod
+    @staticmethod  # без состояния
     def _gen(arg: str, ann: Any, idx: int) -> Any:  # сгенерировать вход по аннотации/имени
         import numpy as np  # массивы
         import torch as t  # тензоры

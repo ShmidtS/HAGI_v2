@@ -4,7 +4,7 @@
 Стратегии: unused (нигде не вызывается), random, hot (из последнего профиля). Затем — игра: trace, A/B, run."""
 from __future__ import annotations  # отложенные аннотации
 import argparse  # аргументы
-import json  # JSON
+import json  # чтение отчёта профиля
 import pathlib  # пути
 import random  # случайность
 import re  # регулярные выражения
@@ -80,7 +80,7 @@ def main() -> None:  # сессия
                 print(f"  {r['seconds']} с | строк {r['lines_hit']} | результат {r['result']}", flush=True)  # итог
                 for l in r["hot_lines"][:3]: print(f"  hot: {l[0]}:{l[1]} {l[2]} {l[3] * 1e6:.0f} мкс", flush=True)  # горячие строки
             if step == a.steps - 1:  # последний — эксперимент модели
-                e = sb.experiment("comprehension-vs-map", "r=[x*x for x in range(100000)]", "r=list(map(lambda x: x*x, range(100000)))")  # A/B
+                e = sb.experiment("comprehension-vs-map", "r=[x*x for x in range(100000)]", "r=list(map(lambda x: x*x, range(100000)))")  # A/B: генератор списка против map
                 print("\n=== experiment ===", e, flush=True)  # итог
         (ROOT / "checkpoints" / "sandbox_journal.jsonl").write_text(sb.journal_text(), encoding="utf-8")  # журнал рядом с отчётами
         print("\n[sandbox] журнал сохранён: checkpoints/sandbox_journal.jsonl", flush=True)  # путь
@@ -88,4 +88,4 @@ def main() -> None:  # сессия
 
 
 if __name__ == "__main__":  # запуск
-    main()  # go
+    main()  # запуск

@@ -1920,21 +1920,17 @@ class Unified:
     def ask(self, prompt: str, n: int = 400,  # ответ на prompt: до n новых байтов
             domain: str | None = None) -> str:  # домен, чей адаптер может примениться
         with self._DomainScope(self, domain):  # с адаптером домена, прошедшим живой гейт
-            r = self.model.generate(prompt, n_bytes=n)  # r = prompt + сгенерированные байты (byte-LM возвращает bytes; прежде — str)
-        if isinstance(r, (bytes, bytearray)): r = bytes(r).decode("utf-8", errors="replace")  # байтовая модель: декодировать (регрессия после перехода на byte-LM: consolidate/ask падали на str.startswith)
-        return r[len(prompt) :].strip() if r.startswith(prompt) else r  # срезать prompt и обрезать пробелы; иначе вернуть r целикомом
+            r = self.model.generate_stream(prompt, max_bytes=max(n, 4096))  # модель сама решает, сколько отвечать (самозавершение по её уверенности); ВЕСЬ prompt читается через перенос состояния; n — лишь нижняя граница потолка безопасности
+        return bytes(r).decode("utf-8", errors="replace").strip()  # байтовая модель: декодироватьом
 
     def ask_auto(self, prompt: str, max_bytes: int = 4096,  # ответ длиной, которую выбирает сама модель
-                 domain: str | None = None) -> str:  # домен для адаптера
-        """Модель читает ВЕСЬ prompt (окна покрытия) и сама решает, каким
-        длинным будет ответ (генерация с самозавершением). `domain`: адаптер
-        домена применяется, только если он проходит живой парный гейт."""
-        with self._DomainScope(self, domain):  # с адаптером домена
-            r = self.model.generate_auto(prompt, max_bytes=max_bytes)  # r = prompt + ответ не длиннее max_bytes (bytes)
-        if isinstance(r, (bytes, bytearray)): r = bytes(r).decode("utf-8", errors="replace")  # байтовая модель: декодировать
-        return r[len(prompt):].strip() if r.startswith(prompt) else r  # срезать prompt и обрезать пробелы; иначе вернуть r целиком
-    # ---- консолидация знаний из внешней памяти ----
-
+                 domain: str | None = None, temp: float = 0.5, seed: int = 1) -> str:  # домен для адаптера, температура, зерно
+        """Модель читает ВЕСЬ prompt (перенос состояния GDN, без ограничения окном) и САМА решает, каким
+        длинным будет ответ: остановка по её уверенности (низкая подряд, повтор байта, конец предложения
+        при неуверенности). `domain`: адаптер применяется, только если проходит живой парный гейт."""
+        with self._DomainScope(self, domain):  # с адаптером домена, прошедшим живой гейт
+            r = self.model.generate_stream(prompt, max_bytes=max_bytes, temp=temp, seed=seed)  # продолжение в байтах
+        return bytes(r).decode("utf-8", errors="replace").strip()  # текст
     def memory(self):
         """Синглтон SemanticMemory (SQLite + FTS5 + архив gemma)."""
         from hagi.memory_store import SemanticMemory  # импорт класса памяти
