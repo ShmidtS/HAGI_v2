@@ -594,6 +594,8 @@ class Unified:
         # НЕ задан — свёртку не делаем, храним каждую валюту в её единицах. По книге (309 принятых приёмов):
         # worst_growth > 0.25 у 77 — J3-гейт с λ_R ловил бы то, что пропускает гейт наихудшего с радиусом.
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
+        if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
+            entry["train"] = {k: reps[-1].get(k) for k in ("anytime_stopped", "anytime_sum", "anytime_checks", "anytime_kappa", "anytime_tkappa", "anytime_sigma2", "steps", "steps_done", "step_efficiency", "val_ce_before", "val_ce_after") if k in reps[-1]}  # по последнему повтору
         entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # записать время обучения
         if growth.get("status") != "SKIP" or growth.get("reason") == "cap":  # блок прогрет (принят или снят) либо рост остановлен лимитом слотов
             entry["growth"] = growth  # записать итог роста: причину остановки лимитом видно по книге
