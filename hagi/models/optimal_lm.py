@@ -229,6 +229,8 @@ class HybridMuonAdamW:
 
     @staticmethod  # статический метод (без self)
     def _proj_out(x: t.Tensor, Ul: t.Tensor | None, Ur: t.Tensor | None) -> t.Tensor:  # проекция на дополнение
+        if Ul is None and Ur is None:  # БЫСТРЫЙ ПУТЬ: нет защиты — без арифметики (профиль: 1.08 млн вызовов = 108 с ingest; большинство весов без базиса)
+            return x  # тот же тензор
         # Сторона проекции — по ФОРМЕ базиса (конвенция capture неоднородна по весам): базис первой оси x —
         # левая проекция (как прежде: Ul·(Ulᵀ·x)); базис второй оси (вход по столбцам, напр. W_down 48×64
         # с базисом 64×31 после widen hidden 48 / dim 64) — правая: (x·Ul)·Ulᵀ. При равных осях — левая (путь прежний).
@@ -248,7 +250,7 @@ class HybridMuonAdamW:
                 if p.grad is None:  # нет градиента
                     continue  # пропустить
                 Ul, Ur = self.gpm_left.get(self.names[idx]), self.gpm_right.get(self.names[idx])  # подпространства веса (по имени)
-                g = self._proj_out(p.grad.float(), Ul, Ur)  # градиент вне защищённого подпространства
+                g = (p.grad if (Ul is None and Ur is None and p.grad.dtype == t.float32) else self._proj_out(p.grad.float(), Ul, Ur))  # градиент вне защищённого подпространства (быстрый путь без базиса)
                 buf = self.m_buf[idx]  # буфер момента
                 if self.momentum * float((buf * g).sum()) < -float((g * g).sum()):  # антикогерентность: момент тянет вверх
                     buf.copy_(g)  # сброс: полный сигнал нового градиента
@@ -258,18 +260,17 @@ class HybridMuonAdamW:
                 upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
-                upd = self._proj_out(upd, Ul, Ur)  # шаг не заходит в подпространство
                 W = p.float()  # веса
-                if self.wd > 0:  # затухание — проецированное (WeightDecay: не трогает защищённое)
-                    W = W - (lr_m * self.wd) * self._proj_out(W, Ul, Ur)  # проецированное затухание: вне защищённого подпространства
-                p.copy_((W - lr_m * upd).to(p.dtype))  # записать
+                delta = upd + (self.wd * W if self.wd > 0 else 0.0)  # шаг + затухание: ОДНА проекция линейной комбинации P(lr·upd + lr·wd·W) = lr·(P(upd) + wd·P(W)) (WeightDecay: не трогает защищённое); прежде две проекции — профиль: _proj_out 1.08 млн вызовов = 108 с/ingest
+                if Ul is not None or Ur is not None: delta = self._proj_out(delta, Ul, Ur)  # шаг не заходит в подпространство (иначе — без вызова)
+                p.copy_((W - lr_m * delta).to(p.dtype))  # записать
             b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
             ts = self.step_count  # номер шага
             for idx, p in enumerate(self.vecs):  # векторы и таблицы
                 if p.grad is None:  # нет градиента
                     continue  # пропустить
                 Ul, Ur = self.gpm_left.get(self.names[len(self.mats) + idx]), self.gpm_right.get(self.names[len(self.mats) + idx])  # подпространства (по имени — те же ключи, что у базисов)
-                g = self._proj_out(p.grad.float(), Ul, Ur)  # проекция градиента
+                g = (p.grad if (Ul is None and Ur is None and p.grad.dtype == t.float32) else self._proj_out(p.grad.float(), Ul, Ur))  # проекция градиента (быстрый путь без базиса)
                 if self.wd > 0 and p.ndim >= 2 and Ul is None and Ur is None:  # затухание только для незащищённых таблиц
                     # ленивое затухание (LazyAdam: lazyDecay_exact): таблица — это строки по байтам/токенам;
                     # строка, которой не было в батче (нулевой градиент), не затухает — иначе редкие байты
@@ -280,7 +281,7 @@ class HybridMuonAdamW:
                 self.v_v[idx].mul_(b2).add_((1.0 - b2) * g * g)  # второй момент
                 mh = self.v_m[idx] / (1.0 - b1 ** ts)  # коррекция смещения
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
-                upd_v = self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW с проекцией
+                upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
                 p.copy_((p.float() - upd_v).to(p.dtype))  # записать
                 d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99
             with t.no_grad():  # без графа
@@ -758,6 +759,9 @@ class HagiOptimalLM:
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
         best_vec: list = [np.zeros(vy.shape[0]), np.zeros(vy.shape[0])]; best_vec_ready = [False]  # потери лучшего по окнам и признак «вектор есть»
+        stop_sum = [0.0, 0.0, False]  # anytime-стоп holdout (DiscreteVille.anytime_stop_iid): Σ X_i по проверкам, счётчик, флаг остановки
+        ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип M = |d_i| <= c; λ — из ψ-гарантии Bennett: λ = 1/(M/3 + σ̂²/(3M)) по каждому контролю (|Λ| = 1)
+        ANY_THRESH = math.log(1.0 / ANY_DELTA)  # порог ln(1/δ) = ln 20 — без log n (Ville вместо union bound)
         h0 = val_ce(); best_val = h0; best[:] = [mix_star[1], h0]; best_snap = [p.detach().clone() for p in self.params()]  # до обучения; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # и по окнам
         if len(tr_arr) < seq_len + 1:  # обучающая часть короче окна + цель: дополнить нулями (иначе срезы потоков короче окна)
             tr_arr = np.concatenate([tr_arr, np.zeros(seq_len + 1 - len(tr_arr), dtype=tr_arr.dtype)])  # до длины окно + 1
@@ -826,8 +830,16 @@ class HagiOptimalLM:
             if QAT_CODED_LAM > 0 and step >= total_steps - QAT_CODED_COOL: loss = loss + QAT_CODED_LAM * coded_size_term(self)  # доводка: веса, которые дешевле кодируются
             loss.backward()  # градиент
             opt.step()  # шаг
-            if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
+            if (step + 1) % max(1, steps_ep // 4) == 0 or step == total_steps - 1:  # контроль (чаще: anytime-стоп смотрит на каждом)
                 hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
+                if best_vec_ready[0] and not stop_sum[2]:  # anytime-стоп: ухудшение нейрона относительно лучшего снимка ПО ОКНАМ
+                    d_i = np.clip(vec_n - best_vec[0], -ANY_CLIP, ANY_CLIP)  # парные разности с клипом
+                    M_ = ANY_CLIP; s2 = max(1e-12, float(d_i.var())); lam = 1.0 / (M_ / 3.0 + s2 / (3.0 * M_))  # λ из ψ-гарантии Bennett (E e^X <= 1)
+                    stop_sum[0] += float(lam * d_i.sum()); stop_sum[1] += 1  # Σ X_i по окнам (каждое окно — наблюдение)
+                    if stop_sum[0] >= ANY_THRESH:  # пересечение (реактивно на текущую сумму)
+                        stop_sum[2] = True  # флаг: заморожен до конца обучения
+                if stop_sum[2]:  # holdout доказал ухудшение: дальнейшие шаги бессмысленны
+                    break  # выйти из шагов (лучший снимок уже сохранён выше)
                 if better(hn, hv):  # лучше по двум условиям
                     best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок (и по окнам)
                 if log_every and (step + 1) % log_every == 0:  # печать
@@ -855,7 +867,7 @@ class HagiOptimalLM:
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        return {"anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
@@ -1523,10 +1535,11 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert - eta)  # переставить на η_cert
             eta = eta_cert  # фактический шаг
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
+        step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if C > 0 and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)
         if ce1 > ce0:  # убывания нет (округление) — откат
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть
             ce1 = ce0  # CE прежняя
-    return {"eta": eta, "gain_pred": gain_cert, "ce_before": ce0, "ce_after": ce1, "gain": ce0 - ce1, "grad_norm_sq": A, "rho": rho, "eta_linear": -4.0 * a_sum / R2_sum, "dir": [d.detach() for d in D]}  # итог (dir — направление, для расширения шага)
+    return {"eta": eta, "gain_pred": gain_cert, "ce_before": ce0, "ce_after": ce1, "gain": ce0 - ce1, "grad_norm_sq": A, "rho": rho, "eta_linear": -4.0 * a_sum / R2_sum, "step_efficiency": float(step_eff), "dir": [d.detach() for d in D]}  # итог (dir — направление, для расширения шага)
 
 
 

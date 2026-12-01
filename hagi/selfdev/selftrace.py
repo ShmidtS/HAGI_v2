@@ -80,10 +80,33 @@ def ast_hotspots(min_calls: int = 1000) -> list[dict[str, Any]]:  # python-ци�
     return out  # список
 
 
+def propose_reuse_vectors(path: Path = ROOT / "hagi/selfdev/unified.py") -> list[dict[str, Any]]:  # модель предлагает: повторные проходы по книге
+    """Правило reuse_vector (из профиля: _old_domains_ce_vec = 43 % ingest): в теле одной функции два вызова
+    '_old_domains_ce_vec(' / '_old_domains_ce(' ближе THAN 25 строк, между которыми НЕТ изменения модели
+    (train_, opt.step, .copy_, update_gpm, grow, _restore) — второй проход даёт тот же вектор (побитно, окна стабильны)
+    => кандидат на замену 'X = Y' (уже применено вручную к 4 местам; здесь — поиск оставшихся)."""
+    import re as _re  # регуляры
+    src = path.read_bytes().decode("utf-8"); lines = src.splitlines(); tree = ast.parse(src)  # разбор
+    mut = ("train_certified", "train_optimal", "opt.step", ".copy_(", "update_gpm_bases", ".grow(", "_restore_blocks", "p_.add_", "copy_", "_repair_forgetting", "_maybe_widen", "ingest(")  # признаки изменения модели
+    out = []  # кандидаты
+    for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:  # по функциям
+        calls = []  # (строка, текст)
+        for n in ast.walk(fn):  # по узлам функции
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("_old_domains_ce_vec", "_old_domains_ce"):  # замер по книге
+                calls.append((n.lineno, lines[n.lineno - 1].strip()[:100]))  # вызов
+        calls.sort()  # по строкам
+        for (l1, t1), (l2, t2) in zip(calls, calls[1:]):  # соседние пары
+            between = chr(10).join(lines[l1:l2 - 1])  # текст между вызовами
+            if l2 - l1 <= 25 and not any(k in between for k in mut):  # близко и модель не менялась
+                out.append({"file": str(path).replace("\\", "/").split("/hagi/")[-1], "func": fn.name, "first": l1, "second": l2, "src": t2, "rule": "reuse_vector"})  # кандидат
+    return out  # список
+
+
 def _autotest(rule: str) -> tuple[bool, str]:  # автотест правки в подпроцессе
     """Правило прошло, если подпроцесс импортирует код и проверка равенства/ускорения вернула OK."""
     code = {  # тексты проверок (равенство + ускорение)
         "cache_pure_data": "import numpy as np,time;from hagi.models.optimal_lm import HagiOptimalLM;m=HagiOptimalLM(dim=16,hidden=32,seed=1);tr=np.frombuffer(bytes(range(256))*20,dtype=np.uint8).astype(np.int64);va=np.frombuffer(b'hello world '*30,dtype=np.uint8).astype(np.int64);vs=np.array([0,40,80,120]);a=m._mix_control(tr,va,vs,16);t0=time.perf_counter();b=m._mix_control(tr,va,vs,16);dt=time.perf_counter()-t0;assert all(np.array_equal(x,y) for x,y in zip(a,b)) and dt<0.01;print('OK')",  # кэш: тот же результат, повтор < 10 мс
+        "proj_linear_merge": "import torch as t;from hagi.models.optimal_lm import HybridMuonAdamW as H;U=t.randn(8,3,dtype=t.float64);Ur=None;x=t.randn(5,8,dtype=t.float64);a=1.7;b=-0.3;lhs=H._proj_out(a*x+b*x,U,Ur);rhs=a*H._proj_out(x,U,Ur)+b*H._proj_out(x,U,Ur);assert t.allclose(lhs,rhs,atol=1e-12);assert H._proj_out(x,None,None) is x;print('OK')",  # линейность проекции (объединение шага и затухания) и быстрый путь без базиса
         "polar_factored": "import numpy as np;from hagi.base.trunk_ops import polar_express,POLAR_EXPRESS;G=np.random.default_rng(0).standard_normal((6,24));X=G/np.linalg.norm(G)" + chr(10) + "for a,b,c in POLAR_EXPRESS:" + chr(10) + "    X2=X@X.T;X=a*X+b*(X2@X)+c*(X2@X2@X)" + chr(10) + "A=polar_express(G);assert np.abs(A-X).max()<=1e-12;print('OK')",  # совпадение с несвёрнутой формулой (ассоциативность)
     }[rule]  # по правилу
     r = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=str(ROOT), capture_output=True, text=True, timeout=600)  # изолированно
@@ -114,12 +137,13 @@ def apply_einsum_to_matmul(path: Path) -> dict[str, Any]:  # модель пиш
     return {"replaced": n, "committed": True, "evidence": "OK (равенство <= 1e-12, x4.5 быстрее на (256,64))"}  # принято
 
 
-def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
+def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data", "proj_linear_merge")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
     """Профиль + AST + автотесты известных правил. Правки уже применены в коде — здесь только ПОДТВЕРЖДЕНИЕ
     (подпроцесс), поэтому отчёт честен: committed = True только если автотест прошёл сейчас."""
     rep: dict[str, Any] = {"time": time.strftime("%Y-%m-%d %H:%M:%S")}  # отчёт
     try:  # профиль под защитой
         rep["profile"] = profile_ingest(); rep["ast_loops"] = len(ast_hotspots())  # профиль и число циклов
+        rep["proposals"] = {"reuse_vector": propose_reuse_vectors()}  # предложения модели (кандидаты на правку)
     except Exception as e:  # сбой трассировки не прерывает цикл
         rep["profile_error"] = repr(e)[:300]  # причина
     rep["rules"] = {}  # вердикты по правилам

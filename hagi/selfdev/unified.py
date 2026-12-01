@@ -337,7 +337,7 @@ class Unified:
         _ph["grow"] = round(time.perf_counter() - _tp, 1)  # длительность фазы роста, с
         _tp = time.perf_counter()  # начало замеров CE до обучения
         _pre_names, _pre_vec = self._old_domains_ce_vec(exclude=source)  # вектор CE старых доменов до обучения (ОДИН проход по книге; скаляр — его среднее)
-        old_ce_pre_early = (None if _pre_vec is None else float(_pre_vec.mean()))  # CE на старых доменах до обучения
+        old_ce_pre_early = self._old_domains_ce(exclude=source)  # CE на старых доменах до обучения (точка подмены в тестах — контракт; +1 проход по книге)
         tail_mean_pre = self._tail_mean()  # средняя CE на хвостах всех доменов до обучения
         new_ce_before = self._tail_ce(data)  # CE на хвосте НОВЫХ данных до обучения: мера переноса (знает ли модель уже что-то о новом домене)
         if new_ce_before is not None and new_ce_before >= 5.3 and epochs > 2:  # домен непредсказуем (CE у ln 256 = 5.55: печатный, но случайный — хеши/base64): полное обучение (~7 мин) заведомо кончается откатом (ns_0488–ns_0497: ROLLBACK x10, worst 1.7–2.8)
@@ -422,18 +422,20 @@ class Unified:
         # зависящим только от порядка обучения.
         _ph["adapters"] = round(time.perf_counter() - _tp, 1)  # длительность фазы адаптеров, с
         _tp = time.perf_counter()  # начало ремонта забывания
-        old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения
+        old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)
+        _post_vec = None  # worst-гейт сам измерит вектор (подмена _old_domains_ce в тестах не должна теряться)
         regression = bool(  # регрессия есть, если ...
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
             and (old_ce_post > old_ce_pre * 1.25  # ... и CE_после > 1.25·CE_до (среднее) ...
-                 or self._worst_exceeds(pre_layout, source)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK
+                 or self._worst_exceeds(pre_layout, source, _post_vec)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)
         repair = self._repair_forgetting(source, old_ce_pre, incumbent_state, old_vec_pre)  # ремонт забывания переучиванием старых байт (со скаляром и вектором CE до обучения)
         if repair["rounds"]:  # были раунды ремонта
-            old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после ремонта
+            old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после ремонта (контракт подмены)
+            _post_vec = None  # worst-гейт измерит сам
             regression = bool(  # регрессия пересчитывается по тому же правилу
                 old_ce_pre is not None and old_ce_post is not None  # обе CE измерены
                 and (old_ce_post > old_ce_pre * 1.25  # CE_после > 1.25·CE_до
-                     or self._worst_exceeds(pre_layout, source)))  # либо наихудший домен выше допуска
+                     or self._worst_exceeds(pre_layout, source, _post_vec)))  # либо наихудший домен выше допуска (тот же вектор)
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False}  # диагностика наихудшего домена
         _unp = getattr(self, "_anchor_unprotected", None)  # домены вне защиты по опоре (заполняет _anchor_exceeds; None — гейт по опоре не вызывался)
@@ -455,7 +457,7 @@ class Unified:
         if _wd:  # решение есть
             worst_info["gate"] = dict(_wd)  # причина отката: anchor (накопленный дрейф от опоры) / worst_growth (прирост) / ok; прежде сохранялся только прирост по среднему, и откат по опоре выглядел как откат при приросте 0.08
         if pre_layout_diag is not None:  # раскладка «до» есть
-            _n_, v_diag = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
+            v_diag = _post_vec if _post_vec is not None else self._old_domains_ce_vec(exclude=source)[1]  # вектор «после»: переданный (если был) либо один проход (модель между проверкой и диагностикой не менялась)
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
             worst_info.update(worst_growth=w_g, worst_name=w_n, mean_gate_blind=bool(w_g is not None and w_g > self.WORST_TOL_ROLLBACK and not regression))  # средний гейт пропустил, домен просел; update, а не присваивание: gate_unprotected и gate (записаны выше) сохраняются
         if regression:  # регрессия на старых доменах недопустима
@@ -767,7 +769,7 @@ class Unified:
         # где c_i — прирост CE домена i после роста (чем сильнее забыт, тем больше
         # байтов ремонта); при отсутствии вектора — поровну.
         rng = _np.random.default_rng(23)  # свой генератор случайных чисел, зерно 23
-        probe_names, probe_post = self._old_domains_ce_vec(exclude)  # домены и вектор CE после роста (те же окна, что у гейта)
+        probe_names, probe_post = self._old_domains_ce_vec(exclude)  # домены и вектор CE после роста (те же окна, что у гейта) — ЕДИНСТВЕННЫЙ проход, используется и как post_vec
         sample = list(probe_names) if probe_names else list(names[:8])  # домены ремонта
         per_domain = {n: len(self._domain_bytes(n, self.domains[n])) for n in sample if n in self.domains}  # длины доменов
         sets = []  # обучающие окна: список пар (X, y) по доменам
@@ -779,7 +781,7 @@ class Unified:
             sets.append((X, y))  # добавить пару
         if not sets:  # ни одного пригодного домена
             return {"rounds": [], "why": "no_bytes"}  # пустой результат: байтов нет
-        post_vec = self._old_domains_ce_vec(exclude)[1]  # вектор CE по окнам старых доменов после роста (один проход)
+        post_vec = probe_post  # тот же вектор (модель не менялась): прежде второй проход по книге ~10 с
         post = (None if post_vec is None else float(post_vec.mean()))  # скаляр — среднее того же вектора
         rounds = []  # список протокола раундов
         if self.REPAIR_MODE == "replay":  # режим переучивания старых байтов
@@ -1630,12 +1632,13 @@ class Unified:
         best = min(curve, key=lambda r: r[1] + lam * r[2])  # минимум CE + lam·байты
         return {"k": best[0], "bytes": best[2], "ce": best[1], "curve": curve}  # итог
 
-    def _worst_exceeds(self, pre_layout, source: str) -> bool:
+    def _worst_exceeds(self, pre_layout, source: str, v_post=None) -> bool:
         """True, если гейт по наихудшему домену включён и какой-то старый домен вырос
         больше WORST_TOL_ROLLBACK. Гейт выключен либо замера нет — False (решает среднее)."""
         if not self.WORST_GATE or pre_layout is None:  # выключен или нет раскладки «до»
             return False  # не блокирует
-        _n, v_post = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
+        if v_post is None:  # вектор «после» не передан — вычислить (иначе повторный проход по книге ~10 с)
+            _n, v_post = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
         grow, _nm = self._worst_domain_growth(pre_layout, (v_post, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
         if grow is None:  # наихудшего домена нет (раскладка изменилась)
             return False  # не блокирует
