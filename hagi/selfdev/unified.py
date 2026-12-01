@@ -1404,9 +1404,20 @@ class Unified:
                     if _an is not None and b > a: c = max(c, float(post_vec[a:b].mean() - _an))  # не меньше прироста за приём
 
                 costs.append(max(c, 1e-3))  # порог ε = 1e-3: не забытые тоже получают байты
-            if self.REPAIR_SHARE == "wf":  # водонапорение (минимакс остатка, предложение теории 18): x_i = (1 − r/Δ_i)₊², нормировка Σ x = 1 (c сокращается); r = m/2
-                _r = 0.5 * float(_np.min(costs)); share = _np.maximum(0.0, 1.0 - _r / _np.asarray(costs)) ** 2  # веса: домены с Δ_i <= r получают 0 (уже ниже остатка наихудшего)
-                share = _np.where(share.sum() > 0, share, _np.sqrt(costs))  # вырожденный случай (все Δ равны) — как sqrt
+            if self.REPAIR_SHARE == "wf":  # водонапорение (минимакс остатка, теория 18): x_i ∝ (1 − r*/Δ_i)₊² с ТОЧНЫМ уровнем r* (waterfill_rstar_closed)
+                _D = -_np.sort(-_np.asarray(costs, dtype=float)); _ord = _np.argsort(-_np.asarray(costs, dtype=float)); _n = len(_D)  # Δ по убыванию и порядок
+                _inv = 1.0 / _D  # обратные величины Δ
+                _r = 0.0; _m = _n  # уровень и длина активного префикса
+                for _k in range(_n, 0, -1):  # от полного префикса вниз: первый m, где D >= 0 и r* <= Δ_{m−1}
+                    _Ak = float((_inv[:_k] ** 2).sum()); _Bk = float(_inv[:_k].sum()); _Dk = _Bk * _Bk - _Ak * (_k - 1)  # суммы обратных квадратов и обратных, дискриминант
+                    if _Dk < 0.0 or _Ak <= 0.0: continue  # нет вещественного корня
+                    _rk = (_Bk - _np.sqrt(_Dk)) / _Ak  # уровень: корень квадратного уравнения
+                    if _rk <= _D[_k - 1] + 1e-12: _r, _m = float(_rk), _k; break  # префикс найден
+                _sh = _np.maximum(0.0, 1.0 - _r / _D) ** 2 if _m > 0 else _np.ones(_n)  # доли (1 − r*/Δ)₊²
+                share = _np.empty(_n); share[_ord] = _sh  # в исходном порядке доменов
+                _sum = float(share.sum()); share = share / _sum if _sum > 0 else _np.sqrt(costs)  # нормировка Σ x = 1
+                from hagi.models.optimal_lm import cert_check  # проверка посылок сертификата (13h)
+                cert_check(_r >= 0.0 and abs(float(share.sum()) - 1.0) < 1e-9 and (_m == 0 or _r <= float(_D[_m - 1]) + 1e-9), "waterfill.rstar", f"r*={_r:.5f} m={_m}/{_n} sum={float(share.sum()):.9f}")  # r* >= 0, Σ share = 1, r* <= min активного Δ
             else:  # по умолчанию
                 share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
         share = _np.asarray(share, dtype=float)  # вектор весов
