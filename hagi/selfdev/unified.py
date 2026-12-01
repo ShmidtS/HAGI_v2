@@ -1745,6 +1745,9 @@ class Unified:
                 unprotected.append((nm, 0, ("rolled_back_no_anchor" if (self.domains.get(nm) or {}).get("rolled_back") else "no_anchor")))  # записать: без опоры; откатанные помечаются отдельно (они участвуют в повторе, но опоры не получают)
                 continue  # пропустить
             seg = v_post[int(bounds[i]):int(bounds[i + 1])]  # окна домена
+            if self.WORST_SKIP_ENTROPIC and self._h1(nm, self.domains.get(nm) or {}) >= self.ENTROPIC_FRAC * float(np.log(256)):  # шумовой домен (по данным): у шума нет знаний, CE лишь колеблется вокруг равномерного
+                unprotected.append((nm, int(bounds[i + 1]) - int(bounds[i]), "entropic"))  # записать: не защищён опорой, потому что судить не о чем
+                continue  # пропустить
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: радиус больше допуска — проверка слепа, пропустить (честнее, чем ложные откат)
                 unprotected.append((nm, len(seg), "few_windows"))  # записать: окон меньше порога, радиус больше любого урона
                 continue  # пропустить
