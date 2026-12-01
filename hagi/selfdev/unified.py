@@ -1920,8 +1920,9 @@ class Unified:
     def ask(self, prompt: str, n: int = 400,  # ответ на prompt: до n новых байтов
             domain: str | None = None) -> str:  # домен, чей адаптер может примениться
         with self._DomainScope(self, domain):  # с адаптером домена, прошедшим живой гейт
-            r = self.model.generate(prompt, n_bytes=n)  # r = prompt + сгенерированные байты
-        return r[len(prompt) :].strip() if r.startswith(prompt) else r  # срезать prompt и обрезать пробелы; иначе вернуть r целиком
+            r = self.model.generate(prompt, n_bytes=n)  # r = prompt + сгенерированные байты (byte-LM возвращает bytes; прежде — str)
+        if isinstance(r, (bytes, bytearray)): r = bytes(r).decode("utf-8", errors="replace")  # байтовая модель: декодировать (регрессия после перехода на byte-LM: consolidate/ask падали на str.startswith)
+        return r[len(prompt) :].strip() if r.startswith(prompt) else r  # срезать prompt и обрезать пробелы; иначе вернуть r целикомом
 
     def ask_auto(self, prompt: str, max_bytes: int = 4096,  # ответ длиной, которую выбирает сама модель
                  domain: str | None = None) -> str:  # домен для адаптера
@@ -1929,7 +1930,8 @@ class Unified:
         длинным будет ответ (генерация с самозавершением). `domain`: адаптер
         домена применяется, только если он проходит живой парный гейт."""
         with self._DomainScope(self, domain):  # с адаптером домена
-            r = self.model.generate_auto(prompt, max_bytes=max_bytes)  # r = prompt + ответ не длиннее max_bytes
+            r = self.model.generate_auto(prompt, max_bytes=max_bytes)  # r = prompt + ответ не длиннее max_bytes (bytes)
+        if isinstance(r, (bytes, bytearray)): r = bytes(r).decode("utf-8", errors="replace")  # байтовая модель: декодировать
         return r[len(prompt):].strip() if r.startswith(prompt) else r  # срезать prompt и обрезать пробелы; иначе вернуть r целиком
     # ---- консолидация знаний из внешней памяти ----
 
@@ -2051,6 +2053,8 @@ class Unified:
         песочницу — её копировать не нужно. Копия лежит ВНЕ checkpoints/, потому что сам
         Ошибки копирования не прерывают save(): резервная
         копия — лучшее усилие, основная запись уже сделана."""
+        if os.environ.get("HAGI_SANDBOX") == "1":  # песочница модели: живую книгу не трогать
+            return  # сохранение запрещено (флаг песочницы)
         import shutil as _sh  # локальный импорт shutil
         ck = _unified_pt().parent.resolve()  # каталог контрольных точек
         if ck != (Path(__file__).resolve().parents[2] / "checkpoints").resolve():  # не рабочий каталог
