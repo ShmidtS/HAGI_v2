@@ -637,6 +637,8 @@ class Unified:
     def _h1(self, name: str, entry: dict) -> float:  # энтропия 1-го порядка домена (нат/байт) с кэшем
         """H1 = перекрёстная энтропия следующего байта по предыдущему (таблица по одной половине — проверка на другой), если порядок 1 «слеп» — также порядок 2 (пара предыдущих); ln256 — чистый шум без обобщения. Кэш в entry['h1']."""
         h = entry.get("h1")  # кэш
+        if h is not None and entry.get("entropic") is None:  # оценка есть, решения нет (записано до появления флага) — решить по тому же порогу τ(n)
+            _n = max(1, int(entry.get("bytes") or 0)); _frac = 1.0 - max(1.0 - self.ENTROPIC_FRAC, (math.log(2.0 / 0.05) / (2.0 * _n)) ** 0.5); entry["entropic"] = bool(h >= _frac * float(np.log(256)))  # решение
         if h is None:  # не считали
             a = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8).astype(np.int64)  # байты домена
             if len(a) < 2000: h = float(np.log(256)); frac = 1.0  # слишком короткий — считать шумовым (судить не о чем)

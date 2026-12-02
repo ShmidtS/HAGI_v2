@@ -63,6 +63,7 @@ def _bypass_boost_default() -> float:
 
 BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после стольких одинаковых наблюдений
 PLATEAU_PATIENCE = int(os.environ.get("HAGI_PLATEAU_PATIENCE", "8"))  # плато-стоп: столько проверок контроля без улучшения > PLATEAU_EPS — стоп (лучший снимок сохранён); 0 — выключен
+PLATEAU_SIGMA = float(os.environ.get("HAGI_PLATEAU_SIGMA", "1.0"))  # порог плато = max(PLATEAU_EPS, PLATEAU_SIGMA·σ_holdout): при истинном плато ложный стоп безвреден (лучший снимок сохранён), при Δ > ε + σ стоп невозможен (теорема), поэтому 1σ достаточно
 PLATEAU_EPS = float(os.environ.get("HAGI_PLATEAU_EPS", "0.005"))  # минимальное улучшение контрольной CE, считаемое прогрессом (нат)
 BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "24"))  # длина дальнего ключа (байтов): A/B holdout (полные t5/t3): 12 -> −0.58, 20 -> −0.71, 24 -> −0.73, 32 -> −0.76 nat (в пределах шума базовой линии); выбран 24
 BYPASS_DELTA = float(os.environ.get("HAGI_BYPASS_DELTA", "0.05"))  # уверенность сертификата надёжности словаря (Clopper–Pearson): n успехов без отказа => надёжность >= δ^(1/n); цель буста P(S) = w·δ^(1/n) — растёт с доказательностью (n=3: 0.37, 30: 0.91, 300: 0.99, 3000: 0.999)
@@ -1040,6 +1041,8 @@ class HagiOptimalLM:
                         _units_ok = cert_check(ANYTIME_MODE == "mean" and int(d_i.ndim) == 1 and int(d_i.size) == int(vy.shape[0]) and int(vy.shape[0]) == _n_new, "anytime.units", f"mode={ANYTIME_MODE} d_i.ndim={int(d_i.ndim)} d_i.size={int(d_i.size)} windows={int(vy.shape[0])}")  # 13g: окно = наблюдение; d_i — по окнам (mean_j уже сделан в vec_n), Y и κ — обе mean
                         if ANYTIME_MODE == "sum": _units_ok = _units_ok and cert_check(ANY_LAM * ANY_CLIP * max(1, _m_win) < 3.0, "anytime.units.sum", f"lam*c*m={ANY_LAM * ANY_CLIP * max(1, _m_win):.3f}")  # sum-режим: в диапазоне ψ?
                         if _units_ok:  # единицы согласованы — применять границу
+                            _nan = int(np.isnan(d_i).sum())  # NaN-окна контроля (числовая нестабильность шага): не накапливать
+                            if _nan: cert_check(False, "anytime.nan_windows", f"{_nan} NaN из {int(d_i.size)} — окна пропущены"); d_i = np.where(np.isnan(d_i), 0.0, d_i)  # пропуск с журналом
                             _y_w = (ANY_LAM * d_i) if ANYTIME_MODE == "mean" else (ANY_LAM * d_i * _m_win)  # Y_w по окнам: mean — d_i уже mean_j; sum — Σ_j = m·mean_j
                             stop_sum[0] += float(_y_w.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_w, t (окна) и история d (mean_j)
                         if stop_sum[0] >= any_tk + ANY_L:  # сумма Y >= Σ κ_t + ln(1/δ) (порог anytime-стопа)
@@ -1067,7 +1070,7 @@ class HagiOptimalLM:
                     if not stop_sum[2]: plateau[1] = True  # флаг: остановлен по плато
                     break  # выйти из шагов (лучший снимок уже сохранён выше)
                 if better(hn, hv):  # лучше по двум условиям
-                    plateau_eps[0] = max(PLATEAU_EPS, 2.0 * float(np.std(vec_n) / max(len(vec_n), 1) ** 0.5))  # σ контроля: стандартная ошибка среднего CE по окнам
+                    plateau_eps[0] = max(PLATEAU_EPS, PLATEAU_SIGMA * float(np.std(vec_n) / max(len(vec_n), 1) ** 0.5))  # σ контроля: стандартная ошибка среднего CE по окнам × PLATEAU_SIGMA
                     if best_val - hv > plateau_eps[0]: plateau[0] = 0  # существенное улучшение — счётчик плато сброшен
                     best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок (и по окнам)
                 if log_every and (step + 1) % log_every == 0:  # печать
