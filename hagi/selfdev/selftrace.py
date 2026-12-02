@@ -141,6 +141,28 @@ def apply_einsum_to_matmul(path: Path) -> dict[str, Any]:  # модель пиш
     return {"replaced": n, "committed": True, "evidence": "OK (равенство <= 1e-12, x4.5 быстрее на (256,64))"}  # принято
 
 
+def loss_spectrum(n_domains: int = 6, max_bytes: int = 4096, top: int = 3) -> list[dict[str, Any]]:  # спектроанализатор волн ошибки
+    """rfft поточечной CE модели на хвостах доменов: по Парсевалю mean(ℓ²) = μ² + Var(ℓ); гармоники k >= 1 — волны ошибки.
+    Пик на периоде P* с заметной энергией — сигнал, что модель не достаёт структуру этого масштаба (окно, чанк, словарь)."""
+    import numpy as np  # БПФ
+    from hagi.selfdev.unified import Unified  # живая модель (чтение)
+    out: list[dict[str, Any]] = []  # итоги по доменам
+    u = Unified.load(); m = u.model; m.sync_device(); dev = m.device; k = int(m.k)  # модель
+    names = sorted(n for n, e in u.domains.items() if isinstance(e, dict) and (e.get("bytes") or 0) > k + max_bytes and not e.get("rolled_back") and not (e.get("entropic") or (e.get("h1") or 0) >= 5.4))[-n_domains:]  # длинные нешумовые домены
+    for nm in names:  # по доменам
+        a = np.frombuffer(u._domain_bytes(nm, u.domains[nm]), dtype=np.uint8).astype(np.int64)[-max_bytes:]; ell = np.zeros(len(a) - k)  # хвост и CE по позициям
+        with m.t.no_grad():  # без графа
+            for s0 in range(0, len(ell), 512):  # батчами окон
+                sl = slice(s0, min(s0 + 512, len(ell))); X = m.t.as_tensor(np.stack([a[i:i + k] for i in range(sl.start, sl.stop)]), dtype=m.t.long, device=dev)  # окна
+                lg = m.forward_seq(X)[:, -1, :].reshape(-1, 256); y = m.t.as_tensor(a[k + sl.start:k + sl.stop], dtype=m.t.long, device=dev)  # логиты следующего байта и цели
+                ell[sl] = m.t.nn.functional.cross_entropy(lg, y, reduction="none").cpu().numpy()  # CE позиций
+        F = np.fft.rfft(ell - ell.mean()); pw = (np.abs(F) ** 2); ac = float(2.0 * pw[1:-1].sum() + pw[-1])  # односторонний спектр: энергия волн = 2·Σ_{k=1}^{N/2−1}|F_k|² + |F_Nyq|² (Парсеваль)
+        pw = pw * np.concatenate([[1.0], np.full(len(pw) - 2, 2.0), [1.0]])  # веса одностороннего спектра для долей
+        idx = np.argsort(-pw[1:])[:top] + 1  # топ-гармоники
+        out.append({"domain": nm, "mean_ce": float(ell.mean()), "ac_energy": ac / max(1, len(ell)), "peaks": [{"period": round(len(ell) / int(i), 2), "share": float(pw[i] / ac) if ac > 0 else 0.0} for i in idx]})  # итог
+    return out  # спектры
+
+
 def propose_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:  # модель читает профиль и предлагает правки
     """Правила чтения профиля (каждое — с обоснованием и ожидаемым эффектом; применение — только через автотест):
       hot_small   — >= 300 тыс. вызовов и tottime >= 8 %: python-накладные на вызов => быстрый путь/inline (как _proj_out);
@@ -253,7 +275,9 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
     rep: dict[str, Any] = {"time": time.strftime("%Y-%m-%d %H:%M:%S")}  # отчёт
     try:  # профиль под защитой
         rep["profile"] = profile_ingest(); rep["ast_loops"] = len(ast_hotspots())  # профиль и число циклов
-        rep["proposals"] = {"reuse_vector": propose_reuse_vectors(), "from_profile": propose_from_profile(rep.get("profile") or {})}  # предложения модели (кандидаты на правку)
+        rep["proposals"] = {"reuse_vector": propose_reuse_vectors(), "from_profile": propose_from_profile(rep.get("profile") or {})}  # предложения по профилю
+        try: rep["loss_spectrum"] = loss_spectrum()  # волны ошибки: периоды с заметной энергией — сигнал для окна/чанка/словаря
+        except Exception as e: rep["loss_spectrum_error"] = repr(e)[:300]  # спектр не обязателен  # предложения модели (кандидаты на правку)
     except Exception as e:  # сбой трассировки не прерывает цикл
         rep["profile_error"] = repr(e)[:300]  # причина
     rep["rules"] = {}  # вердикты по правилам

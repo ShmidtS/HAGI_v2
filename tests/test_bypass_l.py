@@ -132,3 +132,10 @@ def test_bypass_stat_measures_hits_and_accuracy_on_unseen_data():  # честн�
     assert abs(st["t5_hits"] - 1.0) < 1e-9 and abs(st["t5_acc"] - 1.0) < 1e-9 and st["l_hits"] == 0.0, f"фраза: 5-байтовый отвечает везде и верно, дальний не спрашивается: {st}"  # фраза
     noise = bytes(np.random.RandomState(1).randint(0, 256, 4000).tolist()); st2 = m.bypass_stat(noise)  # невиданный шум
     assert st2["l_hits"] == 0.0 and st2["t5_hits"] < 0.3, f"на невиданном шуме дальний не отвечает: {st2}"  # шум
+
+
+def test_loss_spectrum_parses_dc_and_waves():  # спектроанализатор: DC — средняя CE, гармоники — волны; периодическая CE даёт пик на своём периоде
+    import numpy as np  # БПФ
+    ell = 2.0 + 1.0 * np.cos(2 * np.pi * np.arange(4096) / 16.0)  # CE с периодом 16
+    F = np.fft.rfft(ell - ell.mean()); pw = np.abs(F) ** 2; idx = int(np.argmax(pw[1:])) + 1; var_fft = (2.0 * pw[1:-1].sum() + pw[-1]) / len(ell) ** 2  # спектр и дисперсия по Парсевалю (numpy rfft без деления на N: Var = Σ|F|²/N²)
+    assert abs(len(ell) / idx - 16.0) < 1e-9 and abs(float((ell ** 2).mean() - ell.mean() ** 2 - var_fft) / var_fft) < 1e-9, f"Парсеваль/период не сходятся: {var_fft} vs {(ell ** 2).mean() - ell.mean() ** 2}"  # период и Парсеваль
