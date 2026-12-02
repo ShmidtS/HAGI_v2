@@ -289,7 +289,7 @@ class Unified:
             }
         _arr_c = np.bincount(np.frombuffer(data, dtype=np.uint8), minlength=256); _top = int(_arr_c.max()) / max(1, len(data))  # доля самого частого байта
         _pr = _arr_c[_arr_c > 0] / len(data); _h0 = float(-(_pr * np.log(_pr)).sum()) if _pr.size else 0.0  # энтропия порядка 0 (нат)
-        if _top >= self.DEGENERATE_TOP or _h0 < self.DEGENERATE_H0:  # вырожденный домен (бинарник: >= 80 % одного байта либо H0 < 1 нат) — обучение на нём разрушает модель (worst 7–8 nat на каждом таком чанке, 10+ мин GPU впустую)
+        if _top >= self.DEGENERATE_TOP or (_h0 < self.DEGENERATE_H0 and (h2 := self._h2_arr(np.frombuffer(data, dtype=np.uint8))) < self.DEGENERATE_H2):  # вырожденный домен: >= 80 % одного байта, либо H0 < 1.6 И условная энтропия порядка 2 < 1.5 (нет структуры и на порядке 2 — caveat агента к 00614f3; XOR-структура с H0 ~ ln256 сюда не попадает). Обучение на нём разрушает модель (worst 7–8 nat, 10+ мин GPU впустую)
             entry["degenerate"] = True; entry["ce"] = None; entry["rolled_back"] = True; entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # пометка без обучения
             self.save()  # сохранить состояние
             return {"source": source, "bytes": len(data), "new": is_new, "skipped": "degenerate", "top_byte_frac": round(_top, 3), "h0": round(_h0, 3)}  # итог без обучения
@@ -641,13 +641,21 @@ class Unified:
             "seconds": round(time.perf_counter() - t0, 1),  # длительность: round(t_конца − t0, 1)
         }
 
+    @staticmethod  # без состояния
+    def _h2_arr(a: np.ndarray) -> float:  # условная энтропия порядка 2 (plug-in KT) по массиву байтов
+        cnt: dict = {}  # пара предыдущих -> счётчики следующего
+        for x0, x1, y in zip(a[:-2].astype(np.int64), a[1:-1].astype(np.int64), a[2:].astype(np.int64)): cnt.setdefault(int(x0) * 256 + int(x1), np.zeros(256))[y] += 1  # накопление
+        tot = sum(int(c.sum()) for c in cnt.values())  # всего наблюдений
+        return float(-sum((c * np.log((c + 0.5) / (c.sum() + 128.0))).sum() for c in cnt.values()) / max(1, tot)) if cnt else 0.0  # средняя условная энтропия
+
     def _h1(self, name: str, entry: dict) -> float:  # энтропия 1-го порядка домена (нат/байт) с кэшем
         """H1 = перекрёстная энтропия следующего байта по предыдущему (таблица по одной половине — проверка на другой), если порядок 1 «слеп» — также порядок 2 (пара предыдущих); ln256 — чистый шум без обобщения. Кэш в entry['h1']."""
         h = entry.get("h1")  # кэш
         if h is not None and entry.get("entropic") is None:  # оценка есть, решения нет (записано до появления флага) — решить по тому же порогу τ(n)
             _n = max(1, int(entry.get("bytes") or 0)); _frac = 1.0 - max(1.0 - self.ENTROPIC_FRAC, (math.log(2.0 / 0.05) / (2.0 * _n)) ** 0.5); entry["entropic"] = bool(h >= _frac * float(np.log(256)))  # решение
         if h is None:  # не считали
-            _raw = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8); entry["degenerate"] = entry.get("degenerate") or (int(np.bincount(_raw, minlength=256).max()) / max(1, len(_raw)) >= self.DEGENERATE_TOP)  # вырожденный (бинарные нули): не судит и не чинится
+            _raw = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8); _c0 = np.bincount(_raw, minlength=256); _p0 = _c0[_c0 > 0] / max(1, len(_raw)); _h0 = float(-(_p0 * np.log(_p0)).sum()) if _p0.size else 0.0  # топ-доля и H0
+            entry["degenerate"] = entry.get("degenerate") or (int(_c0.max()) / max(1, len(_raw)) >= self.DEGENERATE_TOP or (_h0 < self.DEGENERATE_H0 and self._h2_arr(_raw) < self.DEGENERATE_H2))  # вырожденный (тот же критерий, что в ingest): не судит и не чинится
             a = _raw.astype(np.int64)  # байты домена
             if len(a) < 2000: h = float(np.log(256)); frac = 1.0  # слишком короткий — считать шумовым (судить не о чем)
             else:  # иначе — прежнее значение
@@ -841,7 +849,8 @@ class Unified:
     WORST_SKIP_RANDOM = os.environ.get("HAGI_WORST_SKIP_RANDOM", "0") == "1"  # домены с CE >= RANDOM_CE (несжимаемые) не участвуют в worst-гейте; выключено: A/B показал, что за несжимаемым стоит сжимаемый домен с тем же дрейфом (0.33-0.48); откатанные домены исключаются всегда
     RANDOM_CE = 5.3  # порог несжимаемости (ln 256 = 5.55): тот же, что сокращает эпохи
     DEGENERATE_TOP = float(os.environ.get("HAGI_DEGENERATE_TOP", "0.8"))  # доля одного байта, выше которой домен вырожден (бинарные нули) — приём пропускается без обучения
-    DEGENERATE_H0 = float(os.environ.get("HAGI_DEGENERATE_H0", "1.0"))  # энтропия порядка 0 (нат), ниже которой домен вырожден
+    DEGENERATE_H0 = float(os.environ.get("HAGI_DEGENERATE_H0", "1.6"))  # энтропия порядка 0 (нат), ниже которой домен подозревается в вырожденности
+    DEGENERATE_H2 = float(os.environ.get("HAGI_DEGENERATE_H2", "1.5"))  # условная энтропия порядка 2 (нат), ниже которой подозрение подтверждается (нет структуры)
     WORST_MIN_BYTES = int(os.environ.get("HAGI_WORST_MIN_BYTES", "16384"))  # домены короче (байт) не судят в worst-гейте (микро-домены critique 4 КБ: знания на 64 окнах, деградация 0.3 nat при любом приёме); в среднем CE остаются; 0 — выключено
     WORST_GATE_MARGIN = os.environ.get("HAGI_WORST_GATE_MARGIN", "1") == "1"  # гейт по наихудшему домену сравнивает сертифицированный прирост (прирост − радиус шума разности), а не точечный; включён по умолчанию
     WORST_GATE_BONF = int(os.environ.get("HAGI_WORST_GATE_BONF", "16"))  # число доменов в поправке Бонферрони радиуса; 0 — все проверяемые (формальный сертификат на всю книгу). Осознанный компромисс: при 201 домене доля ложных откатов на книгу m·альфа/16 = 0.63, а не 0.05; полный Бонферрони при 2776 окнах стоит по чувствительности дорого (модель шума книги: урон 0.5 ната ловят 3% доменов против 41%, урон 0.6 — 68% против 98%, урон 0.8 — оба 100%), а защита от реального ущерба важнее полноты сертификата. Пересчёт по 108 записям гейта в книге (26-11-30, α/m при 397 доменах): радиус наихудшего 0.198 -> 0.271, опоры 0.513 -> 0.684; из 4 откатов с записью (3 по опоре, 1 по наихудшему — рост 2.096 нат) отменяются ВСЕ 4; 77 приёмов с ростом наихудшего > 0.25 и так прошли. Взвешенный вариант worst_gate_weighted_shifted (α_r = w_r·α, Σw ≤ 1) проверен и СНЯТ: по 108 записям σ² разнородна (0.117–3.937, CV 1.12), но вне выборки (веса по нечётным приёмам, проверка на чётных) max(growth − radius) +0.600 -> +0.618 — веса не переносятся, наихудший домен меняется от приёма к приёму; выигрыш +0.95 -> +0.17 был только при подгонке по уже случившемуся росту. Уточнение (9923f6f1): гейт наихудшего проверяет n_pre = 501 доменов вектора (все в книге), а не 77 — 77 это число ПРИЁМОВ с worst_growth > 0.25; радиус при честном α/501 растёт как sqrt(L(501)/L(16)) = x1.238 (медиана 0.198 -> 0.276), откат ns_0453 (+2.096 nat) отменяется при любом m >= 77 (радиус его 1.752 — тяжёлый хвост); защита держится на гейте по опоре
