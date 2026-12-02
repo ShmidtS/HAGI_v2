@@ -95,6 +95,7 @@ VAL_WINDOWS = int(os.environ.get("HAGI_VAL_WINDOWS", "2048"))  # предел ч
 EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк словаря со второй стадией квантования при выгрузке: число, "auto" (по предельному вкладу) или 0 (выключено)
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
+GDN_BETA_MAX = float(os.environ.get("HAGI_GDN_BETA_MAX", "2.0"))  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
 LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
 # Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
@@ -811,7 +812,7 @@ class HagiOptimalLM:
         V1 = qkv(self.W_gv, h_in)  # значения
         a1 = t.sigmoid(h_in @ self.W_alpha + self.b_alpha).permute(0, 2, 1) * 0.96  # удержание < 1
         b1 = t.sigmoid(h_in @ self.W_beta + self.b_beta).permute(0, 2, 1)  # запись
-        if GDN_BETA2: b1 = 2.0 * b1  # полный диапазон (0, 2)
+        if GDN_BETA2: b1 = (2.0 * b1).clamp(max=GDN_BETA_MAX)  # диапазон (0, β_max): сжатие |1 − β| <= 1 − β_max/… гарантировано (β → 2 без сжатия — причина катастрофических логитов, TO-CODE 32)
 
         y1, S1 = gated_deltanet(Q1, K1, V1, a1, b1, S_init=(state.get("S1") if state else None))  # уровень 1 (с перенесённым состоянием)
         if state is not None: state["S1"] = S1.detach().clone()  # финальное состояние (копия: in-place сброс строк не должен трогать граф)
@@ -860,6 +861,9 @@ class HagiOptimalLM:
         if capture is not None: capture[-1] = h_out.detach().reshape(-1, self.dim)  # вход softmax-головы emb (правое подпространство)
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
         cert_check(LOGIT_CLIP >= 20.0, "logit.clip_ge_20", f"clip={LOGIT_CLIP}")  # клип выше рабочего диапазона логитов
+        self._clip_hits = getattr(self, "_clip_hits", 0) + int(((lg.detach().abs() >= LOGIT_CLIP - 1e-6)).sum()); self._clip_total = getattr(self, "_clip_total", 0) + int(lg.detach().numel())  # счётчик срабатываний клипа за приём (рост при тех же данных — β у границы)
+        if lg.numel() and float(lg.detach().abs().max()) > 12.0:  # доля позиций с |lg| > 12 на обучающем прогоне
+            _fr = float((lg.detach().abs() > 12.0).float().mean()); cert_check(_fr < 1e-2, "logit.wide_frac", f"доля |lg|>12: {_fr:.4f}")  # редкость широких логитов
         lg = lg.clamp(-LOGIT_CLIP, LOGIT_CLIP)  # потолок |логита|: катастрофические логиты (b ≈ 218 nat в живом цикле с β ∈ (0,2)) давали CE >> ln256 и неограниченный хвост штрафа; в норме |logit| < 20 — функция не меняется
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
             lg = lg + self.B_u[x_seq] @ self.B_v  # аддитивно
@@ -1702,7 +1706,7 @@ class StreamState:
             v = (h_in @ m.W_gv).reshape(H, hd)  # значения
             a = t.sigmoid(h_in @ m.W_alpha + m.b_alpha) * 0.96  # удержание, (H)
             bb = t.sigmoid(h_in @ m.W_beta + m.b_beta)  # запись, (H)
-            if GDN_BETA2: bb = 2.0 * bb  # полный диапазон (0, 2) — как в пакетном пути
+            if GDN_BETA2: bb = (2.0 * bb).clamp(max=GDN_BETA_MAX)  # как в пакетном пути (с потолком β_max)
             aS = a[:, None, None] * self.S1  # затухшее состояние α·S (каноническая формула GDNBridge)
             Sk = (aS @ k.unsqueeze(-1)).squeeze(-1)  # (α·S) k по головам, (H, hd)
             self.S1 = aS + bb[:, None, None] * ((v - Sk).unsqueeze(-1) @ k.unsqueeze(-2))  # запись: aS + β (v − aS k) kᵀ
