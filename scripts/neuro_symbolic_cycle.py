@@ -52,7 +52,7 @@ def main() -> None:
   # загрузить модель, если файл есть, иначе создать новую
     u = ( unified.Unified.load() if unified.Unified.exists() else unified.Unified() )  # ...иначе новая
     st = load_state()  # состояние просмотра диска
-    TEXT_ONLY = ( __import__("os").environ.get("HAGI_TEXT_ONLY", "0") == "1" )  # текстовая диета: HAGI_TEXT_ONLY=1 — только печатные файлы без дублей
+    TEXT_ONLY = ( __import__("os").environ.get("HAGI_TEXT_ONLY", "1") == "1" )  # текстовая диета: HAGI_TEXT_ONLY=1 — только печатные файлы без дублей
     seen_contents = ( set((CKPT_DIR / "seen_contents.txt").read_text(encoding="utf-8").split(chr(10))) if (CKPT_DIR / "seen_contents.txt").exists() else set() )  # хеши уже принятых текстов
     seen = st["seen"]  # словарь уже обработанных хешей путей
     chunk, chunk_bytes = [], 0  # выборки текущего куска и число его байтов
