@@ -28,6 +28,7 @@
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 
 import os  # переменные окружения и атомарная замена файла при записи
+import math  # логарифмы для порога Hoeffding
 import hashlib  # хеш sha1 — отпечаток байтов домена
 import json  # чтение и запись книги доменов
 import time  # отметка времени и замер длительности ingest
@@ -635,7 +636,7 @@ class Unified:
         h = entry.get("h1")  # кэш
         if h is None:  # не считали
             a = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8).astype(np.int64)  # байты домена
-            if len(a) < 2000: h = float(np.log(256))  # слишком короткий — считать шумовым (судить не о чем)
+            if len(a) < 2000: h = float(np.log(256)); frac = 1.0  # слишком короткий — считать шумовым (судить не о чем)
             else:  # иначе — прежнее значение
                 mid = len(a) // 2; A, B = a[:mid], a[mid:]  # две половины: оценка по одной — проверка на другой (несмещённо, без смещения МП вниз)
                 def xent(fit: np.ndarray, test: np.ndarray) -> float:  # перекрёстная энтропия порядка 1: таблица по fit, CE на test (неизвестный контекст — равномерный)
@@ -643,14 +644,15 @@ class Unified:
                     pr = (cnt + 0.5) / np.maximum(tot + 128, 1)  # сглаженные условные вероятности (Джеффрис: +1/2)
                     return float(-np.log(pr[test[:-1], test[1:]]).mean())  # средняя перекрёстная энтропия
                 h = 0.5 * (xent(A, B) + xent(B, A))  # в обе стороны
-                if h >= self.ENTROPIC_FRAC * float(np.log(256)):  # порядок 1 не видит структуры: проверить порядок 2 (зависимость от пары предыдущих, как XOR: I(X; prev) = 0, но I(X; prev2, prev1) > 0)
+                frac = 1.0 - max(1.0 - self.ENTROPIC_FRAC, (math.log(2.0 / 0.05) / (2.0 * len(a))) ** 0.5)  # порог τ(n) = max(τ_min, √(ln(2/δ)/(2n))) — Hoeffding: на коротком домене порог 0.015 неразличим (2000 байт => τ ≈ 0.03)
+                if h >= frac * float(np.log(256)):  # порядок 1 не видит структуры: проверить порядок 2 (зависимость от пары предыдущих, как XOR: I(X; prev) = 0, но I(X; prev2, prev1) > 0)
                     def xent2(fit: np.ndarray, test: np.ndarray) -> float:  # перекрёстная энтропия порядка 2 по разреженной таблице (dict)
                         cnt: dict = {}  # пара предыдущих -> счётчики следующего
                         for x0, x1, y in zip(fit[:-2], fit[1:-1], fit[2:]): cnt.setdefault(int(x0) * 256 + int(x1), np.zeros(256, dtype=np.int32))[y] += 1  # накапливание
                         return float(-np.mean([np.log(((c[int(x1)] + 0.5) / (c.sum() + 128.0)) if (c := cnt.get(int(x0) * 256 + int(x1))) is not None else 1.0 / 256.0) for x0, x1, y in zip(test[:-2], test[1:-1], test[2:])]))  # средняя CE (незнакомая пара — равномерно)
                     h = max(h, 0.5 * (xent2(A, B) + xent2(B, A)))  # минимум структур по порядкам = максимум энтропий: шумовой только если ОБА порядка слепы
-                    if h < self.ENTROPIC_FRAC * float(np.log(256)): h = h - 1e-6  # порядок 2 видит структуру: домен не шумовой (кэшируем пониженную оценку)
-            entry["h1"] = h  # запомнить
+                    if h < frac * float(np.log(256)): h = h - 1e-6  # порядок 2 видит структуру: домен не шумовой (кэшируем пониженную оценку)
+            entry["h1"] = h; entry["entropic"] = bool(h >= frac * float(np.log(256)))  # запомнить оценку и решение (порог зависит от длины домена)
         return h  # энтропия
 
     def _domain_bytes(self, name: str, entry: dict) -> bytes:
@@ -1653,7 +1655,7 @@ class Unified:
         worst, worst_name = float("-inf"), None  # наихудший прирост и его домен
         for i, nm in enumerate(n_pre):  # по доменам
             a, b = int(b_pre[i]), int(b_pre[i + 1])  # границы окон домена
-            if (getattr(self, "WORST_SKIP_ENTROPIC", False) and self._h1(nm, self.domains.get(nm) or {}) >= getattr(self, "ENTROPIC_FRAC", 0.985) * float(np.log(256))) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
+            if (getattr(self, "WORST_SKIP_ENTROPIC", False) and (self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("entropic"))[1]) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
                 continue  # пропустить (в среднем CE остаётся)
             grow = float(np.asarray(v_post[a:b], dtype=float).mean() - np.asarray(v_pre[a:b], dtype=float).mean())  # прирост CE домена
             if grow > worst:  # хуже
@@ -1766,7 +1768,7 @@ class Unified:
                 unprotected.append((nm, 0, ("rolled_back_no_anchor" if (self.domains.get(nm) or {}).get("rolled_back") else "no_anchor")))  # записать: без опоры; откатанные помечаются отдельно (они участвуют в повторе, но опоры не получают)
                 continue  # пропустить
             seg = v_post[int(bounds[i]):int(bounds[i + 1])]  # окна домена
-            if getattr(self, "WORST_SKIP_ENTROPIC", False) and self._h1(nm, self.domains.get(nm) or {}) >= getattr(self, "ENTROPIC_FRAC", 0.985) * float(np.log(256)):  # шумовой домен (по данным): у шума нет знаний, CE лишь колеблется вокруг равномерного
+            if getattr(self, "WORST_SKIP_ENTROPIC", False) and (self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("entropic"))[1]:  # шумовой домен (по данным): у шума нет знаний, CE лишь колеблется вокруг равномерного
                 unprotected.append((nm, int(bounds[i + 1]) - int(bounds[i]), "entropic"))  # записать: не защищён опорой, потому что судить не о чем
                 continue  # пропустить
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: радиус больше допуска — проверка слепа, пропустить (честнее, чем ложные откат)
