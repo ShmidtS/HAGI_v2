@@ -287,6 +287,11 @@ class Unified:
                 "new": is_new,  # данные новые
                 "skipped": "too_small",  # причина пропуска
             }
+        _arr = np.frombuffer(data, dtype=np.uint8); _top = int(np.bincount(_arr, minlength=256).max()) / max(1, len(data))  # доля самого частого байта
+        if _top >= self.DEGENERATE_TOP:  # вырожденный домен (бинарник: 83–100 % нулей) — обучение на нём разрушает модель (worst 7–8 nat на каждом таком чанке, 10+ мин GPU впустую)
+            entry["degenerate"] = True; entry["ce"] = None; entry["rolled_back"] = True; entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # пометка без обучения
+            self.save()  # сохранить состояние
+            return {"source": source, "bytes": len(data), "new": is_new, "skipped": "degenerate", "top_byte_frac": round(_top, 3)}  # итог без обучения
         # сохранить байты домена (накопительный источник повторного обучения)
         ddir = CKPT_DIR / "domains"  # каталог с байтами доменов
         ddir.mkdir(parents=True, exist_ok=True)  # создать каталог и родительские, если их нет
@@ -641,7 +646,8 @@ class Unified:
         if h is not None and entry.get("entropic") is None:  # оценка есть, решения нет (записано до появления флага) — решить по тому же порогу τ(n)
             _n = max(1, int(entry.get("bytes") or 0)); _frac = 1.0 - max(1.0 - self.ENTROPIC_FRAC, (math.log(2.0 / 0.05) / (2.0 * _n)) ** 0.5); entry["entropic"] = bool(h >= _frac * float(np.log(256)))  # решение
         if h is None:  # не считали
-            a = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8).astype(np.int64)  # байты домена
+            _raw = np.frombuffer(self._domain_bytes(name, entry), dtype=np.uint8); entry["degenerate"] = entry.get("degenerate") or (int(np.bincount(_raw, minlength=256).max()) / max(1, len(_raw)) >= self.DEGENERATE_TOP)  # вырожденный (бинарные нули): не судит и не чинится
+            a = _raw.astype(np.int64)  # байты домена
             if len(a) < 2000: h = float(np.log(256)); frac = 1.0  # слишком короткий — считать шумовым (судить не о чем)
             else:  # иначе — прежнее значение
                 mid = len(a) // 2; A, B = a[:mid], a[mid:]  # две половины: оценка по одной — проверка на другой (несмещённо, без смещения МП вниз)
@@ -833,6 +839,7 @@ class Unified:
     ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
     WORST_SKIP_RANDOM = os.environ.get("HAGI_WORST_SKIP_RANDOM", "0") == "1"  # домены с CE >= RANDOM_CE (несжимаемые) не участвуют в worst-гейте; выключено: A/B показал, что за несжимаемым стоит сжимаемый домен с тем же дрейфом (0.33-0.48); откатанные домены исключаются всегда
     RANDOM_CE = 5.3  # порог несжимаемости (ln 256 = 5.55): тот же, что сокращает эпохи
+    DEGENERATE_TOP = float(os.environ.get("HAGI_DEGENERATE_TOP", "0.8"))  # доля одного байта, выше которой домен вырожден (бинарные нули) — приём пропускается без обучения
     WORST_MIN_BYTES = int(os.environ.get("HAGI_WORST_MIN_BYTES", "16384"))  # домены короче (байт) не судят в worst-гейте (микро-домены critique 4 КБ: знания на 64 окнах, деградация 0.3 nat при любом приёме); в среднем CE остаются; 0 — выключено
     WORST_GATE_MARGIN = os.environ.get("HAGI_WORST_GATE_MARGIN", "1") == "1"  # гейт по наихудшему домену сравнивает сертифицированный прирост (прирост − радиус шума разности), а не точечный; включён по умолчанию
     WORST_GATE_BONF = int(os.environ.get("HAGI_WORST_GATE_BONF", "16"))  # число доменов в поправке Бонферрони радиуса; 0 — все проверяемые (формальный сертификат на всю книгу). Осознанный компромисс: при 201 домене доля ложных откатов на книгу m·альфа/16 = 0.63, а не 0.05; полный Бонферрони при 2776 окнах стоит по чувствительности дорого (модель шума книги: урон 0.5 ната ловят 3% доменов против 41%, урон 0.6 — 68% против 98%, урон 0.8 — оба 100%), а защита от реального ущерба важнее полноты сертификата. Пересчёт по 108 записям гейта в книге (26-11-30, α/m при 397 доменах): радиус наихудшего 0.198 -> 0.271, опоры 0.513 -> 0.684; из 4 откатов с записью (3 по опоре, 1 по наихудшему — рост 2.096 нат) отменяются ВСЕ 4; 77 приёмов с ростом наихудшего > 0.25 и так прошли. Взвешенный вариант worst_gate_weighted_shifted (α_r = w_r·α, Σw ≤ 1) проверен и СНЯТ: по 108 записям σ² разнородна (0.117–3.937, CV 1.12), но вне выборки (веса по нечётным приёмам, проверка на чётных) max(growth − radius) +0.600 -> +0.618 — веса не переносятся, наихудший домен меняется от приёма к приёму; выигрыш +0.95 -> +0.17 был только при подгонке по уже случившемуся росту. Уточнение (9923f6f1): гейт наихудшего проверяет n_pre = 501 доменов вектора (все в книге), а не 77 — 77 это число ПРИЁМОВ с worst_growth > 0.25; радиус при честном α/501 растёт как sqrt(L(501)/L(16)) = x1.238 (медиана 0.198 -> 0.276), откат ns_0453 (+2.096 nat) отменяется при любом m >= 77 (радиус его 1.752 — тяжёлый хвост); защита держится на гейте по опоре
@@ -1795,7 +1802,7 @@ class Unified:
                 unprotected.append((nm, 0, ("rolled_back_no_anchor" if (self.domains.get(nm) or {}).get("rolled_back") else "no_anchor")))  # записать: без опоры; откатанные помечаются отдельно (они участвуют в повторе, но опоры не получают)
                 continue  # пропустить
             seg = v_post[int(bounds[i]):int(bounds[i + 1])]  # окна домена
-            if getattr(self, "WORST_SKIP_ENTROPIC", False) and (self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("entropic"))[1]:  # шумовой домен (по данным): у шума нет знаний, CE лишь колеблется вокруг равномерного
+            if hasattr(self, "_h1") and (((self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("entropic"))[1] and getattr(self, "WORST_SKIP_ENTROPIC", False)) or (self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("degenerate"))[1]):  # шумовой или вырожденный домен: у шума и бинарных нулей нет знаний, CE лишь колеблется
                 unprotected.append((nm, int(bounds[i + 1]) - int(bounds[i]), "entropic"))  # записать: не защищён опорой, потому что судить не о чем
                 continue  # пропустить
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: радиус больше допуска — проверка слепа, пропустить (честнее, чем ложные откат)
