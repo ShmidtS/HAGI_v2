@@ -908,7 +908,7 @@ class Unified:
         # байтов ремонта); при отсутствии вектора — поровну.
         rng = _np.random.default_rng(23)  # свой генератор случайных чисел, зерно 23
         probe_names, probe_post = self._old_domains_ce_vec(exclude)  # домены и вектор CE после роста (те же окна, что у гейта) — ЕДИНСТВЕННЫЙ проход, используется и как post_vec
-        sample = list(probe_names) if probe_names else list(names[:8])  # домены ремонта
+        sample = [nm for nm in (list(probe_names) if probe_names else list(names[:8])) if not (self.domains.get(nm) or {}).get("degenerate") and not (self.domains.get(nm) or {}).get("entropic")]  # домены ремонта: без вырожденных (бинарные байты в ретрейне — источник разрушения) и шумовых
         per_domain = {n: len(self._domain_bytes(n, self.domains[n])) for n in sample if n in self.domains}  # длины доменов
         sets = []  # обучающие окна: список пар (X, y) по доменам
         _rb = getattr(self, "_vec_bounds", None); _wi = -1  # индекс худшего домена: наибольший прирост CE (после − до) по окнам гейта
@@ -2276,6 +2276,12 @@ class Unified:
         u.domains = (  # книга доменов ...
             json.loads(_ledger_js().read_text(encoding="utf-8")) if _ledger_js().exists() else {}  # ... из JSON-файла в utf-8, иначе пустой словарь
         )
+        _n_bin = 0  # разовая массовая пометка бинарных доменов книги (по заголовку 4 КБ): 175 из 882 оказались exe/png — судили worst-гейт и попадали в ремонт
+        for _nm, _e in u.domains.items():  # по книге
+            if isinstance(_e, dict) and not _e.get("degenerate") and (int(_e.get("bytes") or 0) >= 4096):  # без пометки
+                _hdr = u._domain_bytes(_nm, _e)[:4096]  # заголовок
+                if _hdr.startswith(u.BINARY_MAGIC) or (float(np.mean([x < 9 or (13 < x < 32) for x in _hdr])) >= 0.3 if _hdr else False): _e["degenerate"] = True; _n_bin += 1  # сигнатура или управляющие байты
+        if _n_bin: print(f"    [load] помечено бинарных доменов: {_n_bin}", flush=True)  # печать
         return u  # вернуть загруженный объект
 
     def predict_next_byte(self, context: bytes | str,  # предсказать следующий байт контекста
