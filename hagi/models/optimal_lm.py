@@ -95,6 +95,7 @@ VAL_WINDOWS = int(os.environ.get("HAGI_VAL_WINDOWS", "2048"))  # предел ч
 EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк словаря со второй стадией квантования при выгрузке: число, "auto" (по предельному вкладу) или 0 (выключено)
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
+LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
 # Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
 # ИЗМЕРЕНО (живая книга, копия, ingest свежего домена с повтором, 501 старый): момент генома 0.865 против 0 —
@@ -858,6 +859,8 @@ class HagiOptimalLM:
         h_out = self._rms(self.forward_hidden(x_seq, capture=capture, state=state), self.g_out)  # нормированный выход (словарь захвата передаётся внутрь)
         if capture is not None: capture[-1] = h_out.detach().reshape(-1, self.dim)  # вход softmax-головы emb (правое подпространство)
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
+        cert_check(LOGIT_CLIP >= 20.0, "logit.clip_ge_20", f"clip={LOGIT_CLIP}")  # клип выше рабочего диапазона логитов
+        lg = lg.clamp(-LOGIT_CLIP, LOGIT_CLIP)  # потолок |логита|: катастрофические логиты (b ≈ 218 nat в живом цикле с β ∈ (0,2)) давали CE >> ln256 и неограниченный хвост штрафа; в норме |logit| < 20 — функция не меняется
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
             lg = lg + self.B_u[x_seq] @ self.B_v  # аддитивно
         if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход включён
