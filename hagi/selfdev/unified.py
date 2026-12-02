@@ -654,7 +654,12 @@ class Unified:
                     def xent2(fit: np.ndarray, test: np.ndarray) -> float:  # перекрёстная энтропия порядка 2 по разреженной таблице (dict)
                         cnt: dict = {}  # пара предыдущих -> счётчики следующего
                         for x0, x1, y in zip(fit[:-2], fit[1:-1], fit[2:]): cnt.setdefault(int(x0) * 256 + int(x1), np.zeros(256, dtype=np.int32))[y] += 1  # накапливание
-                        return float(-np.mean([np.log(((c[int(x1)] + 0.5) / (c.sum() + 128.0)) if (c := cnt.get(int(x0) * 256 + int(x1))) is not None else 1.0 / 256.0) for x0, x1, y in zip(test[:-2], test[1:-1], test[2:])]))  # средняя CE (незнакомая пара — равномерно)
+                        _ce = []  # CE по позициям с вычетом смещения Миллера–Мадоу: plug-in CE завышает энтропию на (K_c − 1)/(2 n_c)
+                        for x0, x1, y in zip(test[:-2], test[1:-1], test[2:]):  # по позициям
+                            c = cnt.get(int(x0) * 256 + int(x1))
+                            if c is None: _ce.append(float(np.log(256.0))); continue  # незнакомая пара — равномерно
+                            _ce.append(float(-np.log((c[int(x1)] + 0.5) / (c.sum() + 128.0))) - (int((c > 0).sum()) - 1) / (2.0 * int(c.sum())))  # CE минус смещение
+                        return float(np.mean(_ce))  # средняя CE со штрафом смещения
                     h = max(h, 0.5 * (xent2(A, B) + xent2(B, A)))  # минимум структур по порядкам = максимум энтропий: шумовой только если ОБА порядка слепы
                     if h < frac * float(np.log(256)): h = h - 1e-6  # порядок 2 видит структуру: домен не шумовой (кэшируем пониженную оценку)
             entry["h1"] = h; entry["entropic"] = bool(h >= frac * float(np.log(256)))  # запомнить оценку и решение (порог зависит от длины домена)
