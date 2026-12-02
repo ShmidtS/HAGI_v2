@@ -65,6 +65,7 @@ BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после �
 PLATEAU_PATIENCE = int(os.environ.get("HAGI_PLATEAU_PATIENCE", "8"))  # плато-стоп: столько проверок контроля без улучшения > PLATEAU_EPS — стоп (лучший снимок сохранён); 0 — выключен
 PLATEAU_EPS = float(os.environ.get("HAGI_PLATEAU_EPS", "0.005"))  # минимальное улучшение контрольной CE, считаемое прогрессом (нат)
 BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "24"))  # длина дальнего ключа (байтов): A/B holdout (полные t5/t3): 12 -> −0.58, 20 -> −0.71, 24 -> −0.73, 32 -> −0.76 nat (в пределах шума базовой линии); выбран 24
+BYPASS_DELTA = float(os.environ.get("HAGI_BYPASS_DELTA", "0.05"))  # уверенность сертификата надёжности словаря (Clopper–Pearson): n успехов без отказа => надёжность >= δ^(1/n); цель буста P(S) = w·δ^(1/n) — растёт с доказательностью (n=3: 0.37, 30: 0.91, 300: 0.99, 3000: 0.999)
 BYPASS_L_MIN = int(os.environ.get("HAGI_BYPASS_L_MIN", "3"))  # порог голосов дальнего словаря
 BYPASS_L_MAX = int(os.environ.get("HAGI_BYPASS_L_MAX", str(60_000_000)))  # потолок числа записей до чистки (память ~6 ГБ)
 BYPASS_L_W = float(os.environ.get("HAGI_BYPASS_L_W", "1.0"))  # вес дальнего ответа
@@ -627,8 +628,7 @@ class HagiOptimalLM:
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
         formula = boost < 0  # режим формулы β* (по позиции)
-        eps = float(os.environ.get("HAGI_BYPASS_EPS", "1e-3")); eps_l = float(os.environ.get("HAGI_BYPASS_EPS_L", "0.05"))  # целевая уверенность словаря (5/3) и дальнего (по A/B: 0.05 ≈ 0.02, оба лучше 0.15); вес w словаря входит в цель: P(S) = w·(1−ε)
-        if formula: pass  # формула: цели используются ниже
+        if formula: pass  # формула: цель уверенности по позиции — из счётчика словаря (калибровка), постоянные ε не нужны
 
         rows, cols, preds, vals, epses = [], [], [], [], []  # индексы, значения прибавки и цель уверенности по позиции
         t3l = self.bypass_l  # дальний словарь
@@ -637,15 +637,15 @@ class HagiOptimalLM:
             for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
                 e = t5.get(row[i - 4:i + 1])  # запись 5-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * (1.0 - eps))  # вес 5-байтового (прибавка — ниже)
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * BYPASS_DELTA ** (1.0 / max(e[1], 1)))  # цель = 1 − w·c(n): надёжность c(n) = δ^(1/n) — Clopper–Pearson при нуле отказов (n успехов исключают отказ ≥ ε лишь с уверенностью 1 − δ^n)  # вес 5-байтового (прибавка — ниже)
                     continue  # 3-байтовый не спрашивается
                 if i >= BYPASS_L - 1:  # есть 24-байтовый контекст
                     e = t3l.get(row[i - BYPASS_L + 1:i + 1])  # дальний словарь
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый
-                        rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * (1.0 - eps_l)); continue  # 3-байтовый не спрашивается
+                        rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * BYPASS_DELTA ** (1.0 / max(e[1], 1))); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
                 e = t3.get(row[i - 2:i + 1])  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * (1.0 - eps))  # вес 3-байтового
+                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * BYPASS_DELTA ** (1.0 / max(e[1], 1)))  # цель = 1 − w·c(n)  # вес 3-байтового
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
         if formula:  # искомая прибавка к логиту словаря по позиции (BypassBoost.prob_S_boost): β* = ln(1−ε) + ln(Z − Z_S) − ln ε − ln Z_S, где Z_S = e^{lg[pred]}, Z = Σ e^{lg}
@@ -873,6 +873,7 @@ class HagiOptimalLM:
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
         best_vec: list = [np.zeros(vy.shape[0]), np.zeros(vy.shape[0])]; best_vec_ready = [False]  # потери лучшего по окнам и признак «вектор есть»
         plateau = [0, False]  # плато-стоп: число проверок без улучшения и флаг остановки по плато
+        plateau_eps = [PLATEAU_EPS]  # эффективный порог плато: max(PLATEAU_EPS, 2·σ_holdout) — иначе счётчик считает шум контроля (ZeroFailureCert.plateau_resolution)
         stop_sum = [0.0, 0, False]  # anytime-стоп holdout (DiscreteVille.anytime_stop_shifted): Σ Y_i по ОКНАМ, число окон t, флаг остановки
         ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип c = |d_i| <= c (размах R = 2c)
         ANY_G = 0.10  # минимальный детектируемый дрейф g (nat/окно): λ = ln(1+g) максимизирует λ·g − ψ(λ) при E d = g
@@ -981,7 +982,8 @@ class HagiOptimalLM:
                     if not stop_sum[2]: plateau[1] = True  # флаг: остановлен по плато
                     break  # выйти из шагов (лучший снимок уже сохранён выше)
                 if better(hn, hv):  # лучше по двум условиям
-                    if best_val - hv > PLATEAU_EPS: plateau[0] = 0  # существенное улучшение — счётчик плато сброшен
+                    plateau_eps[0] = max(PLATEAU_EPS, 2.0 * float(np.std(vec_n) / max(len(vec_n), 1) ** 0.5))  # σ контроля: стандартная ошибка среднего CE по окнам
+                    if best_val - hv > plateau_eps[0]: plateau[0] = 0  # существенное улучшение — счётчик плато сброшен
                     best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок (и по окнам)
                 if log_every and (step + 1) % log_every == 0:  # печать
                     print(f"  шаг {step + 1}/{total_steps}: потеря {float(loss):.4f}, контроль {hv:.4f}", flush=True)  # прогресс
@@ -1008,7 +1010,7 @@ class HagiOptimalLM:
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"plateau_stopped": bool(plateau[1]), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        return {"plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку

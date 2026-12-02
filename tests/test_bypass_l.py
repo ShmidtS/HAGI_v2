@@ -31,7 +31,7 @@ def test_bypass_l_remembers_long_context_and_is_causal():  # дальний сл
     assert t.allclose(full, part, atol=1e-5), "обход не причинен"  # причинность
 
 
-def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула достигает цели; сохранение побитно
+def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула достигает калиброванной цели (надёжность по счётчику); сохранение побитно
     t.manual_seed(0)  # зерно
     m = M.HagiOptimalLM(); m.spike_k = None; m.bypass_boost = M._bypass_boost_default()  # формула (−1) — режим по умолчанию
     phrase = b"abcdefghijkL" * 20  # 12-байтовая фраза: один и тот же ключ -> один следующий байт
@@ -39,7 +39,8 @@ def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула
     x = t.as_tensor(list(phrase[4:4 + 60]))[None]  # окно из повтора
     with t.no_grad():  # без графа
         lg = m.forward_seq(x); live = [i for i in range(30, 50) if not m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][2]]; ps = [float(t.softmax(lg[0, i], -1)[m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][0]]) for i in live]  # вероятность ответа по живым записям (опровергнутые не отвечают)
-    assert max(ps) > 0.95 - 1e-3 and min(ps) > 0.85 - 1e-3, f"цели не достигнуты: дальний 0.95 (max {max(ps):.4f}), 5-байтовый 0.849 (min {min(ps):.4f})"  # позиция с дальним ответом — 0.95 (ε_L = 0.05), с 5-байтовым — 0.849 (w·(1−ε))
+    c_l = 0.05 ** (1.0 / m.bypass_l[bytes(x[0, live[0] - 23:live[0] + 1].tolist())][1]); c_5 = 0.85 * 0.05 ** (1.0 / m.bypass_t5[bytes(x[0, 20 - 4:21].tolist())][1])  # калиброванные цели: надёжность δ^(1/n) по фактическому счётчику записи, с весом w для 5-байтового
+    assert abs(max(ps) - c_l) < 1e-3 and abs(min(ps) - c_5) < 1e-3, f"цели не достигнуты: дальний {c_l:.4f} (max {max(ps):.4f}), 5-байтовый {c_5:.4f} (min {min(ps):.4f})"  # P(S) = w·δ^(1/n) точно: цель растёт с доказательностью словаря
     m.bypass_l_load(tmp_path / "bypass_l.bin")  # нет файла — ничего
     assert m.bypass_l, "отсутствие файла не должно очищать словарь"  # пустой запрос
     m.bypass_save(tmp_path / "bypass_l.bin"); v = M.HagiOptimalLM(); v.bypass_l_load(tmp_path / "bypass_l.bin")  # сохранить и прочитать в новую модель
