@@ -472,9 +472,9 @@ class HagiOptimalLM:
         if batch is None:  # пакет не задан
             from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
-        self._bypass_replay_mode = no_fail  # реплей: словари пополняются только успехами
+        self._bypass_replay_mode = no_fail; self._in_train = True  # реплей: словари пополняются только успехами
         try: r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout, start_mask=start_mask, uncovered_only=uncovered_only)  # обучение (режим реплея снимается в finally)
-        finally: self._bypass_replay_mode = False  # снять режим  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
+        finally: self._bypass_replay_mode = False; self._in_train = False  # снять режим  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
         return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "pick": r.get("pick"), "steps": r["steps"], "anytime_stopped": r.get("anytime_stopped"), "anytime_sum": r.get("anytime_sum"), "anytime_checks": r.get("anytime_checks"), "anytime_kappa": r.get("anytime_kappa"), "anytime_lamM": r.get("anytime_lamM"), "anytime_tkappa": r.get("anytime_tkappa"), "step_efficiency": r.get("step_efficiency"), "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
@@ -864,7 +864,7 @@ class HagiOptimalLM:
         self._clip_hits = getattr(self, "_clip_hits", 0) + int(((lg.detach().abs() >= LOGIT_CLIP - 1e-6)).sum()); self._clip_total = getattr(self, "_clip_total", 0) + int(lg.detach().numel())  # счётчик срабатываний клипа за приём (рост при тех же данных — β у границы)
         if lg.numel():  # калибровка ширины: доля позиций, где МАКСИМАЛЬНЫЙ логит > 12 (уверенный прогноз) — норма для выученной модели; аномалия — только реальные клипы (счётчик выше)
             cert_check(float((lg.detach().max(dim=-1).values > LOGIT_CLIP - 1.0).float().mean()) < 1e-3, "logit.clip_rate", f"доля позиций у потолка {LOGIT_CLIP}: {float((lg.detach().max(dim=-1).values > LOGIT_CLIP - 1.0).float().mean()):.5f}")  # редкость срабатываний клипа
-        lg = lg.clamp(-LOGIT_CLIP, LOGIT_CLIP)  # потолок |логита|: катастрофические логиты (b ≈ 218 nat в живом цикле с β ∈ (0,2)) давали CE >> ln256 и неограниченный хвост штрафа; в норме |logit| < 20 — функция не меняется
+        if not getattr(self, "_in_train", False): lg = lg.clamp(-LOGIT_CLIP, LOGIT_CLIP)  # потолок |логита| только на инференсе: при обучении клип обнулял градиент на 70 % позиций с широкими логитами (A/B ns_0795: old CE 2.35 с клипом vs 2.045 без, worst 0.73 vs 0.47)
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
             lg = lg + self.B_u[x_seq] @ self.B_v  # аддитивно
         if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход включён
