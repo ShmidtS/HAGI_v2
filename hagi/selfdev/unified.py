@@ -822,6 +822,7 @@ class Unified:
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
     REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
+    WORST_STRATIFY_BYPASS = os.environ.get("HAGI_WORST_STRATIFY", "1") == "1"  # Clipped-EB по окнам, где словарь отвечает (сравнимые до/после); окна без словарного ответа имеют случайную CE и ложно низкое «до» (b ≈ 8 => систематический отказ любого приёма)
     REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
     REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0.4"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): worst-домен не чинится средним ремонтом
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
@@ -1534,7 +1535,8 @@ class Unified:
             for i in range(len(sample)):  # по доменам
                 if _cst[i] > self.WORST_TOL_ROLLBACK: quotas[i] = max(int(quotas[i]), min(self.REPAIR_FLOOR, usable[i]))  # не меньше пола (не больше, чем есть байтов)
         if share_out is not None: share_out[:] = [int(q) for q in quotas]  # отдать квоты по доменам (для диагностики отдачи ремонта; на выбор байтов не влияет)
-        rng = _np.random.default_rng(23)  # генератор, зерно 23
+        self._repair_round_no = getattr(self, "_repair_round_no", -1) + 1  # номер раунда ремонта (зерно меняется — иначе каждый раунд берёт ТЕ ЖЕ окна и gain -> 0 после первого)
+        rng = _np.random.default_rng(23 + 7919 * self._repair_round_no)  # генератор: зено зависит от раунда
         out = []  # куски байтов
         for n, q, u in zip(sample, quotas, usable):  # по доменам
             if q <= 0 or u <= 0 or n not in self.domains:  # квота пуста или домен непригоден
@@ -1926,14 +1928,25 @@ class Unified:
         _sig2, _b = float(np.var(_d, ddof=1)), float(np.abs(_d).max())  # множители радиуса (те же определения, что в paired_margin_eb): выборочная дисперсия и max|d|
         self._worst_radius = float(radius)  # диагностика: радиус наихудшего домена
         from hagi.base.trunk_ops import paired_margin_eb_clipped  # клип-EB (PairedGain.admit_false_le_clipped), пока только диагностика
-        _cl = {c_: (lambda _r, _t: float(np.clip(_d, None, c_).mean() - _t - _r))(*paired_margin_eb_clipped(_d, c=c_, n_states=_n_st, delta=0.05)) for c_ in (1.0, 2.5)}  # нижняя граница выигрыша с b = 2c вместо max|d|; c — априорные константы
+        _d_s = _d; _n_strat = int(len(_d))  # стратификация (по умолчанию — все окна)
+        if self.WORST_STRATIFY_BYPASS and hasattr(self.model, "bypass_l"):  # окна, где словарь отвечает на последнем байте: только они сравнимы «до/после» (без словарного ответа CE модельно случайна, а «до» ложно низко)
+            _dm = self._domain_bytes(_nm, self.domains.get(_nm) or {})  # байты домена
+            _st = self._gate_window_starts(len(_dm), len(_d), self.model.k)  # начала окон (та же сетка)
+            if len(_st) == len(_d):  # раскладка совпала
+                _t5, _tl = self.model.bypass_t5, self.model.bypass_l; _L = len(next(iter(_tl))) if _tl else 24  # словари и длина дальнего ключа
+                _mk = np.zeros(len(_st), dtype=bool)  # маска словарных окон
+                for _q, p in enumerate(_st):  # по началам окон
+                    _e5 = _t5.get(_dm[p + self.model.k - 5:p + self.model.k]); _el = _tl.get(_dm[p + self.model.k - _L:p + self.model.k])  # записи 5-байтового и дальнего
+                    _mk[_q] = bool((_e5 is not None and not _e5[2] and _e5[1] >= 3) or (_el is not None and not _el[2] and _el[1] >= 3))  # словарь отвечает
+                if int(_mk.sum()) >= 32: _d_s = _d[_mk]; _n_strat = int(_mk.sum())  # достаточно окон — стратифицированная выборка
+        _cl = {c_: (lambda _r, _t: float(np.clip(_d_s, None, c_).mean() - _t - _r))(*paired_margin_eb_clipped(_d_s, c=c_, n_states=_n_st, delta=0.05)) for c_ in (1.0, 2.5)}  # нижняя граница выигрыша с b = 2c вместо max|d|; c — априорные константы
         _cl_scored = _cl[1.0]  # основная (c = 1.0)
         # Решение — Clipped-EB (PairedGain.admit_false_le_clipped + clip_lower_one_sided; clip_one_sided_le_sym:
         # односторонний хвост <= симметричного, граница никогда не слабее прежней EB с b = max|d|). При тяжёлом хвосте
         # (|d| до 6–14 nat) EB-радиус 0.9–2.1 пропускал прирост наихудшего домена 1.8 nat (mean_gate_blind);
         # Clipped c = 1.0 (априорная константа) даёт b = 2c и измеренный отрицательный хвост.
         beyond = bool(-_cl_scored - self.WORST_TOL_ROLLBACK > 0.0)  # прирост за вычетом сертифицированного шума (Clipped-EB)
-        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
