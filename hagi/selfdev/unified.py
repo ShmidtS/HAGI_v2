@@ -656,7 +656,7 @@ class Unified:
                         for x0, x1, y in zip(fit[:-2], fit[1:-1], fit[2:]): cnt.setdefault(int(x0) * 256 + int(x1), np.zeros(256, dtype=np.int32))[y] += 1  # накапливание
                         _ce = []  # CE по позициям с вычетом смещения Миллера–Мадоу: plug-in CE завышает энтропию на (K_c − 1)/(2 n_c)
                         for x0, x1, y in zip(test[:-2], test[1:-1], test[2:]):  # по позициям
-                            c = cnt.get(int(x0) * 256 + int(x1))
+                            c = cnt.get(int(x0) * 256 + int(x1))  # счётчики продолжений пары  # счётчики продолжений пары
                             if c is None: _ce.append(float(np.log(256.0))); continue  # незнакомая пара — равномерно
                             _ce.append(float(-np.log((c[int(x1)] + 0.5) / (c.sum() + 128.0))) - (int((c > 0).sum()) - 1) / (2.0 * int(c.sum())))  # CE минус смещение
                         return float(np.mean(_ce))  # средняя CE со штрафом смещения
