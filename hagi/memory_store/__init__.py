@@ -32,11 +32,26 @@ class SemanticMemory:
         """Открыть память по пути db_path; страницы длиной page_chars символов."""
         self.store = DiskBackedContext(db_path, page_chars=page_chars)  # создать/открыть дисковый архив
         self._vectors = {}  # page_id -> вектор страницы (пока пусто, векторы считает лениво)
+        self._refs: dict[str, int] = {}  # sha1 нормализованной страницы -> счётчик ссылок (храним по ссылке — «wrapped», а не развёрнутой строкой)
+        self.dedup_stats = {"adds": 0, "dups": 0, "saved_chars": 0}  # сколько добавлений, сколько дублей, сколько символов сэкономлено
 
-    def add(self, text: str) -> None:
-        """Добавить текст в архив и сразу сбросить буфер на диск."""
+    def add(self, text: str) -> bool:  # True — новая страница, False — дубль (по ссылке)
+        """Добавить текст в архив и сразу сбросить буфер на диск. Дубликат (тот же нормализованный текст) не пишется:
+        инкрементируется счётчик ссылок — хранение по ссылке никогда не дороже развёрнутого (hierarchy_compresses)."""
+        import hashlib  # хэш страницы
+        key = hashlib.sha1(" ".join(text.split())[:2048].encode("utf-8")).hexdigest()  # нормализованные первые 2048 символов
+        if not self._refs:  # после перезапуска — восстановить счётчики ссылок по страницам базы
+            self.store._ensure_open()  # открыть базу
+            for _h, in self.store.db.execute("SELECT content FROM pages").fetchall():  # по страницам
+                _k = hashlib.sha1(" ".join(str(_h).split())[:2048].encode("utf-8")).hexdigest(); self._refs[_k] = self._refs.get(_k, 0) + 1  # счётчик
+        self.dedup_stats["adds"] += 1  # учёт добавлений
+        if key in self._refs:  # уже есть
+            self._refs[key] += 1; self.dedup_stats["dups"] += 1; self.dedup_stats["saved_chars"] += len(text)  # ссылка вместо копии
+            return False  # дубль
+        self._refs[key] = 1  # первая ссылка
         self.store.append(text)  # дописать текст в буфер архива
         self.store.flush()  # сбросить буфер: страницы записаны в базу
+        return True  # новая страница
 
     def _ensure_vectors(self):
         """Дополнить кэш векторов: вектор для каждой страницы, которой его ещё нет.

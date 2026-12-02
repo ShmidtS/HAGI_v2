@@ -339,6 +339,21 @@ class AdapterBank:  # банк адаптеров по доменам
         других доменов не затрагиваются — изоляция по построению."""
         return self.get(domain)(f)  # применить адаптер домена к f
 
+    def commutativity(self) -> dict:  # степень некоммутативности адаптеров (режим стека: Nil_n или F_n)
+        """Для адаптеров E_i = B_i A_i: c_ij = ‖E_i E_j‖_F / (‖E_i‖_F ‖E_j‖_F). Близко к 0 — стек ∏(I + E_i) ≈ I + ΣE_i (нильпотентный режим:
+        перекрёстные мономы исчезают, ортогональные адаптеры «дешёвые»); далеко от 0 — режим F_n (полиномиальное число блоков даёт лишь линейную выразительность)."""
+        def _np_(x):  # в numpy (тензоры — на процессор)
+            return x.detach().cpu().numpy() if hasattr(x, "detach") else _np.asarray(x)  # массив
+        items = [(k, _np_(a.B) @ _np_(a.A)) for k, a in self._adapters.items()]  # домен и матрица адаптера
+        norms = {k: float(_np.linalg.norm(E)) for k, E in items}  # нормы Фробениуса
+        pairs = []  # пары
+        for i in range(len(items)):  # по парам
+            for j in range(len(items)):  # без симметрии (E_i E_j != E_j E_i)
+                if i == j or norms[items[i][0]] < 1e-12 or norms[items[j][0]] < 1e-12: continue  # вырожденные — пропустить
+                pairs.append(float(_np.linalg.norm(items[i][1] @ items[j][1]) / (norms[items[i][0]] * norms[items[j][0]])))  # относительная норма произведения
+        live = [k for k, n in norms.items() if n >= 1e-12]  # обученные (ненулевые) адаптеры
+        return {"adapters": len(items), "live": len(live), "pairs": len(pairs), "max": max(pairs) if pairs else 0.0, "mean": float(_np.mean(pairs)) if pairs else 0.0}  # итог
+
     def transfer(self, src: str, dst: str) -> bool:  # src — домен-источник, dst — домен-приёмник
         """Тёплый старт: скопировать адаптер src в dst (о близости решает
         вызывающий код). Адаптер-источник не меняется."""

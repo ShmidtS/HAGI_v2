@@ -42,3 +42,13 @@ def test_k_zero_disables_memory():  # выключение
     finally:  # восстановить окружение
         os.environ.pop("HAGI_SEM_K") if old is None else os.environ.__setitem__("HAGI_SEM_K", old)  # прежнее значение
     assert act == 0.0 and MirrorHedgeStreamPredictor(m).sem_k == 8  # голоса нет; после восстановления память снова включена
+
+
+def test_memory_dedups_pages_by_reference(tmp_path):  # дедупликация при add: повторный текст — ссылка (счётчик), не копия
+    import pathlib  # пути
+    from hagi.memory_store import SemanticMemory  # память
+    db = str(tmp_path / "mem.db"); m = SemanticMemory(db)  # память во временном каталоге
+    txt = "alpha beta gamma " * 50  # страница
+    assert m.add(txt) is True and m.add("  " + txt.replace("  ", " ") + "\n") is False and m.add(txt) is False, "дубликат не распознан"  # новая, затем два дубля
+    st = m.dedup_stats; assert st["adds"] == 3 and st["dups"] == 2 and st["saved_chars"] >= 2 * len(txt), f"статистика неверна: {st}"  # статистика
+    m2 = SemanticMemory(db); assert m2.add(txt) is False, "после перезапуска дубль не распознан (счётчики не восстановлены)"  # восстановление

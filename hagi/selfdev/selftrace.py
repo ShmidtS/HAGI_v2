@@ -304,6 +304,9 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
     try:  # профиль под защитой
         rep["profile"] = profile_ingest(); rep["ast_loops"] = len(ast_hotspots())  # профиль и число циклов
         rep["proposals"] = {"reuse_vector": propose_reuse_vectors(), "from_profile": propose_from_profile(rep.get("profile") or {})}  # предложения по профилю
+        try: _u = Unified.load(); rep["adapter_commutativity"] = _u.adapter_bank.commutativity() if getattr(_u, "adapter_bank", None) is not None else None  # некоммутативность адаптеров (Nil_n / F_n)
+        except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
+        except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
         try: rep["capacity"] = capacity_probe()  # ёмкость и калибровка (TO-CODE 33/34): M_eff, ECE, G по доменам
         except Exception as e: rep["capacity_error"] = repr(e)[:300]  # не критично
         try: rep["loss_spectrum"] = loss_spectrum()  # волны ошибки: периоды с заметной энергией — сигнал для окна/чанка/словаря
