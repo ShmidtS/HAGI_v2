@@ -1645,7 +1645,7 @@ class Unified:
         worst, worst_name = float("-inf"), None  # наихудший прирост и его домен
         for i, nm in enumerate(n_pre):  # по доменам
             a, b = int(b_pre[i]), int(b_pre[i + 1])  # границы окон домена
-            if (self.WORST_SKIP_ENTROPIC and self._h1(nm, self.domains.get(nm) or {}) >= self.ENTROPIC_FRAC * float(np.log(256))) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
+            if (getattr(self, "WORST_SKIP_ENTROPIC", False) and self._h1(nm, self.domains.get(nm) or {}) >= getattr(self, "ENTROPIC_FRAC", 0.985) * float(np.log(256))) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
                 continue  # пропустить (в среднем CE остаётся)
             grow = float(np.asarray(v_post[a:b], dtype=float).mean() - np.asarray(v_pre[a:b], dtype=float).mean())  # прирост CE домена
             if grow > worst:  # хуже
@@ -1745,7 +1745,7 @@ class Unified:
                 unprotected.append((nm, 0, ("rolled_back_no_anchor" if (self.domains.get(nm) or {}).get("rolled_back") else "no_anchor")))  # записать: без опоры; откатанные помечаются отдельно (они участвуют в повторе, но опоры не получают)
                 continue  # пропустить
             seg = v_post[int(bounds[i]):int(bounds[i + 1])]  # окна домена
-            if self.WORST_SKIP_ENTROPIC and self._h1(nm, self.domains.get(nm) or {}) >= self.ENTROPIC_FRAC * float(np.log(256)):  # шумовой домен (по данным): у шума нет знаний, CE лишь колеблется вокруг равномерного
+            if getattr(self, "WORST_SKIP_ENTROPIC", False) and self._h1(nm, self.domains.get(nm) or {}) >= getattr(self, "ENTROPIC_FRAC", 0.985) * float(np.log(256)):  # шумовой домен (по данным): у шума нет знаний, CE лишь колеблется вокруг равномерного
                 unprotected.append((nm, int(bounds[i + 1]) - int(bounds[i]), "entropic"))  # записать: не защищён опорой, потому что судить не о чем
                 continue  # пропустить
             if len(seg) < self.ANCHOR_MIN_WINDOWS:  # мало окон: радиус больше допуска — проверка слепа, пропустить (честнее, чем ложные откат)
