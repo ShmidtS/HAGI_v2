@@ -76,3 +76,17 @@ def test_plateau_stop_never_trains_longer():  # плато-стоп безопа
     assert int(r1["steps_done"]) <= int(r0["steps_done"]), f"с плато-стопом шагов больше: {r1['steps_done']} > {r0['steps_done']}"  # не дольше
     assert r1["val_ce_after"] <= r0["val_ce_after"] + 0.05, f"контроль хуже при досрочном стопе: {r1['best_holdout_ce']:.3f} vs {r0['best_holdout_ce']:.3f}"  # контроль не хуже (тот же лучший снимок с точностью до случайности инициализации)
     assert r1.get("plateau_stopped") in (True, False) and "plateau_stopped" in r0, "флаг плато-стопа не возвращается"  # флаг есть всегда
+
+
+def test_anchor_reset_on_code_rev_change(tmp_path):  # сброс опор при смене отпечатка кода: опора переустанавливается на текущий вектор, уровень запоминается
+    import numpy as np  # массивы
+    from hagi.selfdev import unified as U  # цикл
+    b = U.Unified.__new__(U.Unified)  # заглушка без конструктора
+    b.ANCHOR_RESET = True; b.ANCHOR_MIN_WINDOWS = 4; b.PAIRED_MIGRATE_PER_CALL = 0  # настройки
+    b.domains = {"d1": {"gate_anchor": 1.0, "gate_anchor_vec": [1.0] * 6}, "d2": {"gate_anchor": 2.0, "gate_anchor_vec": None}, "d3": {"rolled_back": True, "gate_anchor": 0.5}}  # книга
+    b._vec_names = ["d1", "d2", "d3"]; b._vec_bounds = [0, 6, 10, 12]; v = np.array([3.0] * 6 + [4.0] * 4 + [9.0] * 2)  # вектор «до» на текущем состоянии
+    b._backfill_gate_anchors(v)  # первый запуск: опоры — на текущее состояние
+    assert b.domains["d1"]["gate_anchor"] == 3.0 and b.domains["d2"]["gate_anchor"] == 4.0 and b.domains["d3"]["gate_anchor"] == 0.5, "опоры не переустановлены (откатанный домен не трогается)"  # сброс
+    assert b.domains["_anchor_rev"]["rev"] == U._code_rev() and b.domains["_anchor_rev"]["resets"] == 1, "уровень не запомнен"  # уровень
+    b.domains["d1"]["gate_anchor"] = 3.5; b._backfill_gate_anchors(v)  # тот же уровень: сброса быть не должно
+    assert b.domains["d1"]["gate_anchor"] == 3.5, "при том же уровне опоры переписываются"  # без сброса

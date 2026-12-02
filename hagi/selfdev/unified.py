@@ -825,6 +825,7 @@ class Unified:
     # Парная опора (PairedGain: разности «после − до» на ОДНИХ И ТЕХ ЖЕ окнах). Без вектора опоры радиус считается по отклонению
     # окон от СКАЛЯРА опоры — это разброс окон домена (СКО ~1.9), а не шум изменения: на живой книге радиус 0.51 > допуска
     # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
+    ANCHOR_RESET = os.environ.get("HAGI_ANCHOR_RESET", "1") == "1"  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
     PAIRED_MIGRATE_PER_CALL = int(os.environ.get("HAGI_PAIRED_MIGRATE", "32"))  # сколько доменов за вызов перевести на парную опору (вектор на полной сетке)
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
@@ -1707,6 +1708,18 @@ class Unified:
         остаётся, дальнейший прирост останавливается. Возвращает число достроенных опор."""
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
         made = 0; migrated = 0  # счётчики опор и миграций на парную опору
+        rev = _code_rev(); meta = self.domains.get("_anchor_rev") or {}  # отпечаток кода и запись последнего сброса опор
+        reset = bool(self.ANCHOR_RESET) and (meta.get("rev") is None or meta.get("rev") != rev)  # первый запуск или сменился уровень (код обучения/модели): старые опоры измеряют вековой дрейф, а не шаг
+        if reset and v_pre is not None:  # сброс опор на ТЕКУЩЕЕ состояние (RelayReset: опора — сертификат уровня, при смене уровня переустанавливается)
+            for i, nm in enumerate(names):  # по доменам
+                entry = self.domains.get(nm) or {}  # запись книги
+                if entry.get("rolled_back") or i + 1 >= len(bounds): continue  # пропустить
+                seg = v_pre[int(bounds[i]):int(bounds[i + 1])]  # окна домена
+                if len(seg) < self.ANCHOR_MIN_WINDOWS: continue  # пропустить
+                entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_vec"] = None; entry["gate_anchor_reset"] = True  # скалярная опора на текущем состоянии (парная — достроится миграцией)
+            self.domains["_anchor_rev"] = {"rev": rev, "resets": int(meta.get("resets") or 0) + 1, "domains": len(names)}  # запомнить уровень
+            print(f"    [anchor] сброс опор: новый уровень кода {rev} (был {meta.get('rev')}), доменов {len(names)}", flush=True)  # печать
+            return 0  # опоры переустановлены — достройка не нужна (первый запуск: опоры устарели на дни, как и при смене уровня)
         for i, nm in enumerate(names):  # по доменам вектора
             entry = self.domains.get(nm) or {}  # запись книги
             if entry.get("rolled_back") or i + 1 >= len(bounds):  # откатован или раскладка оборвана
@@ -1723,6 +1736,7 @@ class Unified:
                 # Опора фиксирует ТЕКУЩЕЕ состояние (как и при обратном достроении опор): накопленный дрейф остаётся,
                 # дальнейший прирост останавливается. Иначе исторический дрейф старого домена откатывал бы каждый новый приём.
                 entry["gate_anchor"] = float(_bv.mean()); entry["gate_anchor_vec"] = [float(x) for x in _bv]  # скаляр и вектор из одной сетки
+        if self.ANCHOR_RESET and meta.get("rev") != rev: self.domains["_anchor_rev"] = {"rev": rev, "resets": int(meta.get("resets") or 0), "domains": len(names)}  # запомнить уровень (первый раз — без сброса)
         return made  # итог
 
 

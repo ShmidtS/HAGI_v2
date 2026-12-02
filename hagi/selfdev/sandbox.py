@@ -44,7 +44,7 @@ class Sandbox:  # песочница
         os.environ["HAGI_SANDBOX"] = "1"  # запрет save() в этом процессе и подпроцессах
         if copy_ckpts:  # нужна книга
             src = ROOT / "checkpoints"; dst = self.tmp / "checkpoints"; (dst / "domains").mkdir(parents=True)  # каталоги
-            for f in ("unified.pt", "unified_ledger.json"):  # модель и книга
+            for f in ("unified.pt", "unified_ledger.json", "unified_negative.json", "bypass_l.bin", "bypass_t5.bin", "bypass_t3.bin", "critique_stream.buf"):  # модель, книга, реестр отрицательных сертификатов и словари обхода (без них стенд не соответствует живому циклу)
                 if (src / f).exists(): shutil.copy2(src / f, dst / f)  # копия
             for b in (src / "domains").glob("*.bin"): shutil.copy2(b, dst / "domains" / b.name)  # домены
             import hagi.base.util as util  # утилиты
