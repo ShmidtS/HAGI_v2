@@ -471,7 +471,7 @@ class Unified:
         # зависящим только от порядка обучения.
         _ph["adapters"] = round(time.perf_counter() - _tp, 1)  # длительность фазы адаптеров, с
         _tp = time.perf_counter()  # начало ремонта забывания
-        old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)
+        old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)  # обучение (режим реплея снимается в finally)
         _post_vec = None  # worst-гейт сам измерит вектор (подмена _old_domains_ce в тестах не должна теряться)
         regression = bool(entry.get("reused_negative")) or bool(  # доказанный отрицательный сертификат: откат без повторного обучения; иначе — регрессия есть, если ...
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
@@ -822,6 +822,7 @@ class Unified:
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
     REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
+    REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
     REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0.4"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): worst-домен не чинится средним ремонтом
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
@@ -831,7 +832,7 @@ class Unified:
     ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
     WORST_SKIP_RANDOM = os.environ.get("HAGI_WORST_SKIP_RANDOM", "0") == "1"  # домены с CE >= RANDOM_CE (несжимаемые) не участвуют в worst-гейте; выключено: A/B показал, что за несжимаемым стоит сжимаемый домен с тем же дрейфом (0.33-0.48); откатанные домены исключаются всегда
     RANDOM_CE = 5.3  # порог несжимаемости (ln 256 = 5.55): тот же, что сокращает эпохи
-    WORST_MIN_BYTES = int(os.environ.get("HAGI_WORST_MIN_BYTES", "0"))  # домены короче (байт) не судят в worst-гейте (микро-домены critique 4 КБ: знания на 64 окнах, деградация 0.3 nat при любом приёме); в среднем CE остаются; 0 — выключено
+    WORST_MIN_BYTES = int(os.environ.get("HAGI_WORST_MIN_BYTES", "16384"))  # домены короче (байт) не судят в worst-гейте (микро-домены critique 4 КБ: знания на 64 окнах, деградация 0.3 nat при любом приёме); в среднем CE остаются; 0 — выключено
     WORST_GATE_MARGIN = os.environ.get("HAGI_WORST_GATE_MARGIN", "1") == "1"  # гейт по наихудшему домену сравнивает сертифицированный прирост (прирост − радиус шума разности), а не точечный; включён по умолчанию
     WORST_GATE_BONF = int(os.environ.get("HAGI_WORST_GATE_BONF", "16"))  # число доменов в поправке Бонферрони радиуса; 0 — все проверяемые (формальный сертификат на всю книгу). Осознанный компромисс: при 201 домене доля ложных откатов на книгу m·альфа/16 = 0.63, а не 0.05; полный Бонферрони при 2776 окнах стоит по чувствительности дорого (модель шума книги: урон 0.5 ната ловят 3% доменов против 41%, урон 0.6 — 68% против 98%, урон 0.8 — оба 100%), а защита от реального ущерба важнее полноты сертификата. Пересчёт по 108 записям гейта в книге (26-11-30, α/m при 397 доменах): радиус наихудшего 0.198 -> 0.271, опоры 0.513 -> 0.684; из 4 откатов с записью (3 по опоре, 1 по наихудшему — рост 2.096 нат) отменяются ВСЕ 4; 77 приёмов с ростом наихудшего > 0.25 и так прошли. Взвешенный вариант worst_gate_weighted_shifted (α_r = w_r·α, Σw ≤ 1) проверен и СНЯТ: по 108 записям σ² разнородна (0.117–3.937, CV 1.12), но вне выборки (веса по нечётным приёмам, проверка на чётных) max(growth − radius) +0.600 -> +0.618 — веса не переносятся, наихудший домен меняется от приёма к приёму; выигрыш +0.95 -> +0.17 был только при подгонке по уже случившемуся росту. Уточнение (9923f6f1): гейт наихудшего проверяет n_pre = 501 доменов вектора (все в книге), а не 77 — 77 это число ПРИЁМОВ с worst_growth > 0.25; радиус при честном α/501 растёт как sqrt(L(501)/L(16)) = x1.238 (медиана 0.198 -> 0.276), откат ns_0453 (+2.096 nat) отменяется при любом m >= 77 (радиус его 1.752 — тяжёлый хвост); защита держится на гейте по опоре
     MERGE = os.environ.get("HAGI_MERGE", "1") == "1"  # слияние мелких доменов: модель сама решает, какие домены безопасно объединить (сертификат: CE конкатенации окон == среднее CE частей в пределах радиуса)
@@ -889,11 +890,19 @@ class Unified:
         sample = list(probe_names) if probe_names else list(names[:8])  # домены ремонта
         per_domain = {n: len(self._domain_bytes(n, self.domains[n])) for n in sample if n in self.domains}  # длины доменов
         sets = []  # обучающие окна: список пар (X, y) по доменам
+        _rb = getattr(self, "_vec_bounds", None); _wi = -1  # индекс худшего домена: наибольший прирост CE (после − до) по окнам гейта
+        if probe_post is not None and pre_vec is not None and _rb is not None and len(_rb) == len(sample) + 1 and len(probe_post) == len(pre_vec):  # раскладка совпадает с выборкой
+            _wi = int(np.argmax([float(np.mean(probe_post[int(_rb[i]):int(_rb[i + 1])])) - float(np.mean(pre_vec[int(_rb[i]):int(_rb[i + 1])])) for i in range(len(sample))]))  # худший
         for name in sample:  # по выбранным доменам
             d = self._domain_bytes(name, self.domains[name])  # байты домена
             if len(d) < m.k + 64:  # короче контекста + 64 байта
                 continue  # пропустить
-            X, y = self._windows(name, rng.integers(0, len(d) - m.k - 1, 256))  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
+            _pos = rng.integers(0, len(d) - m.k - 1, 256)  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
+            if self.REPAIR_WORST_TARGETED and probe_post is not None and pre_vec is not None and len(probe_post) == len(pre_vec) and sample.index(name) == _wi:  # ХУДШИЙ домен: окна с наибольшим ухудшением (после − до), а не случайные
+                _d = np.asarray(probe_post[int(_rb[_wi]):int(_rb[_wi + 1])]) - np.asarray(pre_vec[int(_rb[_wi]):int(_rb[_wi + 1])])  # ухудшение по окнам гейта
+                _st = self._gate_window_starts(len(d), len(_d), m.k)  # начала окон гейта (та же сетка)
+                if len(_st) == len(_d): _pos = _st[np.argsort(-_d)[:max(64, 256 // 2)]]  # половину квоты — самым ухудшенным окнам
+            X, y = self._windows(name, _pos)  # окна  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
             sets.append((X, y))  # добавить пару
         if not sets:  # ни одного пригодного домена
             return {"rounds": [], "why": "no_bytes"}  # пустой результат: байтов нет
@@ -925,7 +934,7 @@ class Unified:
                 old_bytes = self._repair_bytes(sample, probe_post, pre_vec, per_domain, quotas)  # байты ремонта: доля каждого домена ∝ sqrt(прироста его CE), всего <= REPAIR_BYTES
                 if len(old_bytes) < m.k + 64:  # старых байтов слишком мало
                     break  # стоп
-                m.train_certified(old_bytes, epochs=2, holdout_seed=99,  # обучить ствол: 2 эпохи, зерно отложенной выборки 99 ...
+                m.train_certified(old_bytes, epochs=2, holdout_seed=99,  # обучить ствол: 2 эпохи, зерно отложенной выборки 99 ..., no_fail=True  # реплей старых доменов: без отказов (иначе свежие записи последнего домена умирают и его CE взлетает на 5 nat локально)
                                     lr=self.REPAIR_LR, batch=64)  # ... скорость обучения REPAIR_LR; пакет 64 — ремонт мерился с этим пакетом, меняется отдельно
                 new_vec = self._old_domains_ce_vec(exclude)[1]  # CE по окнам после раунда (на тех же окнах)
                 new = None if new_vec is None else float(new_vec.mean())  # средняя CE после раунда

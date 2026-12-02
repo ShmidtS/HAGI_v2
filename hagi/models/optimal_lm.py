@@ -465,12 +465,14 @@ class HagiOptimalLM:
         return bytes(out)  # байты
 
     def train_certified(self, data: bytes, epochs: int = 60, holdout: float = 0.15, batch: int | None = None,  # обучение, совместимое с Unified
-                        log_every: int = 0, holdout_seed: int | None = None, lr: float | None = None, start_mask: np.ndarray | None = None, uncovered_only: bool = False) -> dict:  # (имена аргументов как у HNetByteLM)
+                        log_every: int = 0, holdout_seed: int | None = None, lr: float | None = None, start_mask: np.ndarray | None = None, uncovered_only: bool = False, no_fail: bool = False) -> dict:  # (имена аргументов как у HNetByteLM)
         """Сертифицированное обучение: train_optimal + лучшее по контролю; GPM-базисы берутся из self.gpm_left, если заданы."""
         if batch is None:  # пакет не задан
             from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
             batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
-        r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout, start_mask=start_mask, uncovered_only=uncovered_only)  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
+        self._bypass_replay_mode = no_fail  # реплей: словари пополняются только успехами
+        try: r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout, start_mask=start_mask, uncovered_only=uncovered_only)  # обучение (режим реплея снимается в finally)
+        finally: self._bypass_replay_mode = False  # снять режим  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
         return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": r.get("val_ok", True), "pick": r.get("pick"), "steps": r["steps"], "anytime_stopped": r.get("anytime_stopped"), "anytime_sum": r.get("anytime_sum"), "anytime_checks": r.get("anytime_checks"), "anytime_kappa": r.get("anytime_kappa"), "anytime_lamM": r.get("anytime_lamM"), "anytime_tkappa": r.get("anytime_tkappa"), "step_efficiency": r.get("step_efficiency"), "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
@@ -591,7 +593,8 @@ class HagiOptimalLM:
     def bypass_rel(self, e: list, key: bytes) -> float:  # надёжность записи: доля успехов × фактор нулевых отказов
         """c = n/(n+f) · δ^(1/(n+f)): n — успехи (e[1]), f — отказы (bypass_fail[key]); при f = 0 — Clopper–Pearson δ^(1/n)."""
         f = self.bypass_fail.get(key, 0)  # отказы
-        return (e[1] / (e[1] + f)) * (BYPASS_DELTA ** (1.0 / (e[1] + f)))  # надёжность
+        _nf = max(e[1] + f, 1)  # ноль наблюдений — как одно (надёжность δ)
+        return (e[1] / _nf) * (BYPASS_DELTA ** (1.0 / _nf))  # надёжность
 
     def _trie_put(self, d: dict, key: bytes, nxt: int) -> None:  # метод: отказы учитываются отдельно
         """Записать в словарь наблюдение «за key идёт nxt»: первый раз — новая запись,
@@ -603,15 +606,17 @@ class HagiOptimalLM:
         elif not e[2]:  # запись живая
             if e[0] == nxt:  # тот же следующий байт
                 e[1] = min(e[1] + 1, 60000)  # успех +1
-            else:  # другой следующий байт
+            elif not getattr(self, "_bypass_no_fail", False):  # другой следующий байт (в режиме no_fail — не отказ)
                 if getattr(self, "_bj_on", False) and key not in self._bj_fail: self._bj_fail[key] = self.bypass_fail.get(key, 0)  # журнал: прежнее число отказов
                 self.bypass_fail[key] = self.bypass_fail.get(key, 0) + 1; e[2] = self.bypass_fail[key] >= e[1]  # отказ +1; dead, когда отказов не меньше успехов
 
-    def bypass_fit(self, data: bytes) -> None:
+    def bypass_fit(self, data: bytes, no_fail: bool = False) -> None:
         """Обучить точные словари причинно по потоку: за 5 и 3 предыдущими байтами — следующий.
-        Записи накапливаются между доменами (старые контексты остаются в силе)."""
+        Записи накапливаются между доменами (старые контексты остаются в силе). no_fail: только успехи (реплей старых
+        доменов не опровергает записи — их контексты домен-специфичны, а отказы у свежих записей последнего домена убивают его словарный ответ)."""
         if self.bypass_boost == 0:  # обход выключен (формула −1 и константа — включены)
             return  # ничего не делать
+        self._bypass_no_fail = no_fail  # режим без отказов (на этот вызов)
         t5, t3, put, tl, L = self.bypass_t5, self.bypass_t3, self._trie_put, self.bypass_l, BYPASS_L  # словари, запись и длина дальнего ключа
         _bj = getattr(self, "_bj_on", False)  # журнал включён — записывать прежние значения
         for i in range(L, len(data)):  # по позициям следующего байта
@@ -623,6 +628,7 @@ class HagiOptimalLM:
             if e is not None: put(tl, key, data[i]) if not _bj else (self._bj_put(tl, key, e), put(tl, key, data[i]))  # повтор — голос (журнал: прежняя запись — ДО изменения, e — ссылка на тот же список)
             else: tl[key] = [data[i], 0, False]; self._bj_put(tl, key, None) if _bj else None  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим); журнал — новый ключ
         if len(tl) > BYPASS_L_MAX and not _bj: self.bypass_l_prune()  # потолок памяти: чистка только вне журнала (иначе удалённые записи не вернуть откатом)
+        self._bypass_no_fail = False  # режим только на этот вызов
 
     def bypass_coverage(self, data: bytes, limit: int = 20000) -> float:  # доля позиций, где словари обхода уже отвечают уверенно
         """Покрытие домена точным обходом (5-байтовый и дальний, живые записи с порогом): высокая доля — нейросети нечему долго учиться,
@@ -736,7 +742,7 @@ class HagiOptimalLM:
                     continue  # 3-байтовый не спрашивается
                 if i >= BYPASS_L - 1:  # есть 24-байтовый контекст
                     kl_ = row[i - BYPASS_L + 1:i + 1]; e = t3l.get(kl_)  # дальний словарь
-                    if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый
+                    if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый (слабые записи n < MIN не участвуют: A/B — калибровка вниз по одному голосу ВРЕДИТ: old CE 2.00 -> 2.08, worst 0.05 -> 0.35; CE inf на расходящихся прогнозах)
                         rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * self.bypass_rel(e, kl_)); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
                 e = t3.get(k3_)  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
@@ -885,7 +891,7 @@ class HagiOptimalLM:
             del _cache[_old]  # вытеснить
         return _cache[_key]  # [окно, позиция, байт]
 
-    def train_optimal(self, data: bytes, epochs: int = 5, batch: int = 16, seq_len: int = 64,  # обучение
+    def train_optimal(self, data: bytes, epochs: int = 5, batch: int = 16, seq_len: int = 64,  # обучение  # раскладка совпадает с выборкой
                       lr_muon: float | None = None, lr_adam: float | None = None, momentum: float | None = None, wd: float | None = None,  # шаги, момент, затухание: None — из эволюции (selfdev.evolve.current), иначе заданное значение
                       warmup_frac: float | None = None, min_scale: float | None = None, beta2: float | None = None, max_steps_per_epoch: int | None = None,  # предел масштаба и beta2 — из эволюции при None; потолок шагов на эпоху: None — выводится из данных (один проход потока), иначе внешний бюджет
                       holdout: float = 0.15, seed: int = 7, opt_override: Any = None, gpm_left: dict | None = None, state_carry: bool = True, start_mask: np.ndarray | None = None, uncovered_only: bool = False,  # контроль, оптимизатор, базисы, маска стартов (True — окно учится), только непокрытые словарём окна GPM, перенос состояния между чанками
@@ -1003,7 +1009,7 @@ class HagiOptimalLM:
             pne = t.log_softmax(lg.double(), dim=-1).gather(-1, by[..., None])[..., 0].exp()  # вероятность нейрона на верном байте
             psym = t.as_tensor(ps, device=lg.device)  # символьная часть
             return -(mix_w * pne + (1.0 - mix_w) * psym).clamp_min(1e-12).log().mean()  # ошибка смеси
-        self.bypass_fit(data[:cut])  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (контроль остаётся невидимым)
+        self.bypass_fit(data[:cut], no_fail=getattr(self, "_bypass_replay_mode", False) or getattr(self, "_bj_on", False))  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (реплей или приём с журналом: без отказов — опровержение записей старого домена новым не есть забывание; честная рекалибровка — при пересборке словаря по всей книге) (контроль остаётся невидимым)
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
             self.spike_off = step < SPIKE_START * total_steps  # последние 20% шагов — со спайкингом (доводка STE)
