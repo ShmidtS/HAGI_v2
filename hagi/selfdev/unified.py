@@ -289,7 +289,8 @@ class Unified:
             }
         _arr_c = np.bincount(np.frombuffer(data, dtype=np.uint8), minlength=256); _top = int(_arr_c.max()) / max(1, len(data))  # доля самого частого байта
         _pr = _arr_c[_arr_c > 0] / len(data); _h0 = float(-(_pr * np.log(_pr)).sum()) if _pr.size else 0.0  # энтропия порядка 0 (нат)
-        if _top >= self.DEGENERATE_TOP or (_h0 < self.DEGENERATE_H0 and (h2 := self._h2_arr(np.frombuffer(data, dtype=np.uint8))) < self.DEGENERATE_H2):  # вырожденный домен: >= 80 % одного байта, либо H0 < 1.6 И условная энтропия порядка 2 < 1.5 (нет структуры и на порядке 2 — caveat агента к 00614f3; XOR-структура с H0 ~ ln256 сюда не попадает). Обучение на нём разрушает модель (worst 7–8 nat, 10+ мин GPU впустую)
+        _head = bytes(data[:4096]); _bin = _head.startswith(self.BINARY_MAGIC) or (float(np.mean([b < 9 or (13 < b < 32) for b in _head])) >= 0.3)  # бинарный файл: сигнатура (MZ, PNG, ELF, OLE, ZIP, gzip, класс Java) либо >= 30 % управляющих байтов в первых 4 КБ
+        if _bin or _top >= self.DEGENERATE_TOP or (_h0 < self.DEGENERATE_H0 and (h2 := self._h2_arr(np.frombuffer(data, dtype=np.uint8))) < self.DEGENERATE_H2):  # вырожденный домен: >= 80 % одного байта, либо H0 < 1.6 И условная энтропия порядка 2 < 1.5 (нет структуры и на порядке 2 — caveat агента к 00614f3; XOR-структура с H0 ~ ln256 сюда не попадает). Обучение на нём разрушает модель (worst 7–8 nat, 10+ мин GPU впустую)
             entry["degenerate"] = True; entry["ce"] = None; entry["rolled_back"] = True; entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # пометка без обучения
             self.save()  # сохранить состояние
             return {"source": source, "bytes": len(data), "new": is_new, "skipped": "degenerate", "top_byte_frac": round(_top, 3), "h0": round(_h0, 3)}  # итог без обучения
@@ -848,6 +849,7 @@ class Unified:
     ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
     WORST_SKIP_RANDOM = os.environ.get("HAGI_WORST_SKIP_RANDOM", "0") == "1"  # домены с CE >= RANDOM_CE (несжимаемые) не участвуют в worst-гейте; выключено: A/B показал, что за несжимаемым стоит сжимаемый домен с тем же дрейфом (0.33-0.48); откатанные домены исключаются всегда
     RANDOM_CE = 5.3  # порог несжимаемости (ln 256 = 5.55): тот же, что сокращает эпохи
+    BINARY_MAGIC = (b"MZ", bytes([0x89]) + b"PNG", bytes([0x7f]) + b"ELF", bytes([0xd0, 0xcf, 0x11, 0xe0]), b"PK" + bytes([3, 4]), bytes([0x1f, 0x8b]), bytes([0xca, 0xfe, 0xba, 0xbe]), bytes([0, 1, 0, 0]), b"OggS", bytes([0xff, 0xd8, 0xff]), b"GIF8", b"BM", bytes([0x1a, 0x45, 0xdf, 0xa3]))  # сигнатуры бинарных форматов (exe, png, elf, ole, zip, gzip, class, ttf, ogg, jpeg, gif, bmp, mkv): не домен языковой модели
     DEGENERATE_TOP = float(os.environ.get("HAGI_DEGENERATE_TOP", "0.8"))  # доля одного байта, выше которой домен вырожден (бинарные нули) — приём пропускается без обучения
     DEGENERATE_H0 = float(os.environ.get("HAGI_DEGENERATE_H0", "1.6"))  # энтропия порядка 0 (нат), ниже которой домен подозревается в вырожденности
     DEGENERATE_H2 = float(os.environ.get("HAGI_DEGENERATE_H2", "1.5"))  # условная энтропия порядка 2 (нат), ниже которой подозрение подтверждается (нет структуры)

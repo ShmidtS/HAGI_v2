@@ -154,3 +154,18 @@ def test_degenerate_domain_is_skipped_without_training():  # вырожденн�
         assert r2.get("skipped") != "degenerate", "текст ошибочно назван вырожденным"  # текст проходит
     finally:  # вернуть
         U.CKPT_DIR = old  # прежнее
+
+
+def test_binary_files_are_skipped_by_signature_or_control_bytes():  # бинарные файлы (exe/png) — не домен модели: пропуск по сигнатуре или доле управляющих байтов
+    import os, tempfile  # окружение
+    from hagi.selfdev import unified as U  # цикл
+    old = U.CKPT_DIR; import pathlib as _pl; _tmp = _pl.Path(tempfile.mkdtemp()); (_tmp / "domains").mkdir(); U.CKPT_DIR = _tmp  # изолированный каталог
+    try:  # вернуть окружение
+        u = U.Unified(); w0 = [p.detach().clone() for p in u.model.params()]  # веса до
+        png = bytes([0x89]) + b"PNG\r\n\x1a\n" + os.urandom(20000); exe = b"MZ" + bytes(20000)  # png и exe
+        assert u.ingest("png", png).get("skipped") == "degenerate" and u.ingest("exe", exe).get("skipped") == "degenerate", "бинарные не пропущены"  # пропуск
+        assert all(t.equal(a, b) for a, b in zip(w0, u.model.params())), "веса изменились"  # модель не тронута
+        r = u.ingest("html", b"<!DOCTYPE html><html><body>" + b"<p>hello world</p>" * 1000)  # html — текст
+        assert r.get("skipped") != "degenerate", "html ошибочно назван бинарным"  # текст проходит
+    finally:  # вернуть
+        U.CKPT_DIR = old  # прежнее
