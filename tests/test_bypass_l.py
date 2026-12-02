@@ -123,3 +123,12 @@ def test_start_mask_marks_uncovered_windows():  # маска стартов: о�
     assert int(mk.sum()) == 0, f"покрытая фраза должна дать 0 непокрытых окон, а {int(mk.sum())}"  # всё покрыто
     noise = bytes(np.random.RandomState(0).randint(0, 256, 3000).tolist()); mk2 = m.bypass_start_mask(np.frombuffer(noise + ph, dtype=np.uint8).astype(np.int64), 64)  # шум + фраза
     assert int(mk2.sum()) >= 0.4 * len(mk2), f"шум должен остаться непокрытым: {int(mk2.sum())}/{len(mk2)}"  # шум непокрыт
+
+
+def test_bypass_stat_measures_hits_and_accuracy_on_unseen_data():  # честная статистика словарей на новых данных: доля попаданий и точность
+    m = M.HagiOptimalLM()  # модель
+    ph = b"abcdefghijklmnopqrstuvwxyz01" * 100; m.bypass_fit(ph)  # выучена словарём
+    st = m.bypass_stat(ph)  # та же фраза
+    assert abs(st["t5_hits"] - 1.0) < 1e-9 and abs(st["t5_acc"] - 1.0) < 1e-9 and st["l_hits"] == 0.0, f"фраза: 5-байтовый отвечает везде и верно, дальний не спрашивается: {st}"  # фраза
+    noise = bytes(np.random.RandomState(1).randint(0, 256, 4000).tolist()); st2 = m.bypass_stat(noise)  # невиданный шум
+    assert st2["l_hits"] == 0.0 and st2["t5_hits"] < 0.3, f"на невиданном шуме дальний не отвечает: {st2}"  # шум

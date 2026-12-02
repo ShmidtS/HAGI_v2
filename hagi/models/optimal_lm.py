@@ -639,6 +639,19 @@ class HagiOptimalLM:
         cert_check(0.0 <= cov <= 1.0, "bypass.coverage", f"cov={cov:.3f}")  # доля в [0, 1]
         return cov  # итог
 
+    def bypass_stat(self, data: bytes, limit: int = 20000) -> dict:  # честная проверка словарей на новых данных ДО их обучения
+        """По домену: доля позиций, где словарь (5-байтовый, дальний) уверенно отвечает, и доля верных ответов среди них.
+        Эмпирическая надёжность c для калибровки цели (сравнить с δ^(1/n) по счётчику)."""
+        t5, tl, L = self.bypass_t5, self.bypass_l, BYPASS_L; out = {"t5": [0, 0, 0], "l": [0, 0, 0]}  # [попаданий, верных, позиций]
+        step = max(1, (len(data) - L) // limit)  # шаг, чтобы не более limit проверок
+        for i in range(L, len(data), step):  # по позициям
+            e = t5.get(data[i - 5:i])  # 5-байтовый
+            if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN: out["t5"][0] += 1; out["t5"][1] += int(e[0] == data[i]); out["t5"][2] += 1; continue  # ответил
+            e = tl.get(data[i - L:i])  # дальний
+            if e is not None and not e[2] and e[1] >= BYPASS_L_MIN: out["l"][0] += 1; out["l"][1] += int(e[0] == data[i])  # ответил
+            out["t5"][2] += 1; out["l"][2] += 1  # позиция
+        return {"t5_hits": out["t5"][0] / max(out["t5"][2], 1), "t5_acc": out["t5"][1] / max(out["t5"][0], 1), "l_hits": out["l"][0] / max(out["l"][2], 1), "l_acc": out["l"][1] / max(out["l"][0], 1)}  # доли
+
     def bypass_start_mask(self, arr: np.ndarray, seq_len: int, covered_frac: float = 0.8) -> np.ndarray:  # маска стартов окон, НЕ покрытых словарём
         """Окно покрыто, если >= covered_frac его позиций уверенно отвечает обход (5-байтовый или дальний); True в маске — окно для обучения нейросети.
         Обучение только на непокрытых окнах: словарная часть не создаёт градиентного давления на старые домены."""

@@ -1098,7 +1098,7 @@ class Unified:
         if not ok: return rec  # не объединять
         # применить: файл, запись (опора = свежий вектор), удалить части
         (CKPT_DIR / "domains" / f"{new}.bin").write_bytes(data)  # байты
-        entry = {"sha": _sha(data), "bytes": total, "ce": ce_new, "rolled_back": False, "weights": "merged", "tail_ce": ce_new, "gate_anchor": ce_new, "gate_anchor_vec": [float(x) for x in vec], "merged_from": [{"name": n, "bytes": int(e["bytes"]), "ce": float(e["ce"]), "adapter": e.get("adapter"), "trained_at": e.get("trained_at")} for n, e in group], "trained_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # запись с сохранением адаптеров частей
+        entry = {"bypass_stat": (self.model.bypass_stat(data) if hasattr(self.model, "bypass_stat") else None), "sha": _sha(data), "bytes": total, "ce": ce_new, "rolled_back": False, "weights": "merged", "tail_ce": ce_new, "gate_anchor": ce_new, "gate_anchor_vec": [float(x) for x in vec], "merged_from": [{"name": n, "bytes": int(e["bytes"]), "ce": float(e["ce"]), "adapter": e.get("adapter"), "trained_at": e.get("trained_at")} for n, e in group], "trained_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # запись с сохранением адаптеров частей
         self.domains[new] = entry  # добавить
         for n, _ in group:  # удалить части
             (CKPT_DIR / "domains" / f"{n}.bin").rename(CKPT_DIR / "domains" / f"{n}.bin.merged")  # переименовать (обратимо)
