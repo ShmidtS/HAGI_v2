@@ -395,10 +395,13 @@ class Unified:
             reps = []  # итоги повторов обучения
         for rep_i in range(0 if entry.get("reused_negative") else max(1, repeat)):  # по повторам, минимум 1 (0 — доказанный отрицательный сертификат повторно не обучается)
 
+            _cov = (self.model.bypass_coverage(data) if (self.COVER_EPOCHS and hasattr(self.model, "bypass_coverage")) else 0.0)  # словарное покрытие нового домена
+            _ep = (1 if _cov >= 0.8 else max(1, epochs // 2)) if _cov >= 0.5 else epochs  # высокое покрытие: нейросети нечему долго учиться — меньше эпох (иначе переобучение на остатке двигает старые домена)
             reps.append(  # добавить итог повтора
                 self.model.train_certified(  # сертифицированное обучение
                     combined,  # на собранной выборке
-                    epochs=epochs,  # число эпох
+                    **({"uncovered_only": True} if (_cov >= 0.5 and self.COVER_EPOCHS and hasattr(self.model, "bypass_start_mask")) else {}),  # непокрытые словарём окна: словарная часть не двигает нейросеть (только если модель это умеет)
+                    epochs=_ep,  # число эпох (по словарному покрытию)
                     holdout=holdout_frac,  # доля контроля: чистый хвост нового домена (20% его байтов), а не 15% склейки
                     holdout_seed=7 + rep_i * 131 + len(self.domains) * 17,  # зерно разбиения: 7 + 131·rep_i + 17·N
                 )  # конец вызова train_certified
@@ -811,6 +814,7 @@ class Unified:
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
     REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
+    REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0.4"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): worst-домен не чинится средним ремонтом
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
@@ -835,13 +839,14 @@ class Unified:
     # окон от СКАЛЯРА опоры — это разброс окон домена (СКО ~1.9), а не шум изменения: на живой книге радиус 0.51 > допуска
     # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
     ANCHOR_RESET = os.environ.get("HAGI_ANCHOR_RESET", "1") == "1"  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
+    COVER_EPOCHS = os.environ.get("HAGI_COVER_EPOCHS", "1") == "1"  # меньше эпох при высоком словарном покрытии домена (>= 0.5 — вдвое, >= 0.8 — одна): словарь уже отвечает, длинное обучение лишь дрейфует  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
     PAIRED_MIGRATE_PER_CALL = int(os.environ.get("HAGI_PAIRED_MIGRATE", "32"))  # сколько доменов за вызов перевести на парную опору (вектор на полной сетке)
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
-    REPAIR_ROUNDS = 6       # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
+    REPAIR_ROUNDS = int(os.environ.get("HAGI_REPAIR_ROUNDS", "6"))  # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
     REPAIR_LR = 3e-4  # скорость обучения раунда переучивания: 3·10^−4
     REPAIR_WORST = os.environ.get("HAGI_REPAIR_WORST", "1") == "1"  # раунд ремонта принимается, только если наихудший домен не ухудшился (RepairLoop.loop_f_le); 0 — прежнее правило (приём по одной средней). Замер по книге: в 58 из 389 принятых раундов наихудший домен ухудшился (худший случай +0.598 нат, 9 раз домен ушёл за допуск), средняя это скрывала (TailGate)
     REPAIR_BYTES = 400_000  # не более 400 000 байтов старых доменов на раунд
@@ -1473,7 +1478,7 @@ class Unified:
         lengths = [per_domain.get(n, 0) for n in sample]  # длины доменов
         usable = [max(0, L - m.k - 64) for L in lengths]  # пригодные байты каждого (короче k+64 — не берём)
         if post_vec is None or pre_vec is None or len(post_vec) != len(pre_vec):  # векторов нет — поровну
-            share = [1.0] * len(sample)  # равные веса
+            share = [1.0] * len(sample); costs = [1.0] * len(sample)  # равные веса (стоимости равны — худшего нет)
         else:  # векторы есть
             real_bounds = getattr(self, "_vec_bounds", None)  # границы, записанные последним замером вектора
             bounds = _np.asarray(real_bounds) if (real_bounds is not None and len(real_bounds) == len(sample) + 1) else _np.cumsum([0] + [min(256, max(0, u)) for u in usable])  # реальные границы доменов в векторе (или оценка до 256 окон)
@@ -1503,6 +1508,9 @@ class Unified:
             else:  # по умолчанию
                 share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
         share = _np.asarray(share, dtype=float)  # вектор весов
+        if self.REPAIR_TOP_SHARE > 0 and share.size and float(share.sum()) > 0:  # гарантированная доля ХУДШЕМУ домену: среднее чинится и без него, worst — нет (sqrt даёт ему малую долю при большой Δ)
+            _i = int(_np.argmax(costs)); _w = share / share.sum(); _rest = 1.0 - self.REPAIR_TOP_SHARE  # худший и остаток прочим
+            _others = _w.copy(); _others[_i] = 0.0; _others = (_others / _others.sum() * _rest) if _others.sum() > 0 else _others; _others[_i] = self.REPAIR_TOP_SHARE; share = _others  # доля top-1 не меньше REPAIR_TOP_SHARE
         quotas = (share / share.sum() * total).astype(int) if share.sum() > 0 else _np.zeros(len(sample), dtype=int)  # квоты байтов: n_i = sqrt(c_i)·N / Σ_j sqrt(c_j)
         if self.REPAIR_FLOOR > 0 and post_vec is not None and pre_vec is not None and len(post_vec) == len(pre_vec):  # ПОЛ байтов для сильно забытых доменов: мелкий домен (5 КБ) при квоте ∝ √Δ получает ~650 Б и не восстанавливается; worst-откат по ним — 58/39 последних
             _cst = costs if self.REPAIR_COST == "delta" else [max(costs[i], (float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean() - ((self.domains.get(sample[i]) or {}).get("gate_anchor") or float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean()))) if (b := int(bounds[i + 1])) > (a := int(bounds[i])) and (self.domains.get(sample[i]) or {}).get("gate_anchor") is not None else 0.0)) for i in range(len(sample))]  # стоимость (та же, что в долях)
@@ -2033,6 +2041,7 @@ class Unified:
                             "t3": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t3.items()]}  # 3-байтовый словарь
         st["spike_k"] = getattr(self.model, "spike_k", None)  # порог спайкинга (None — выключен): режим переживает перезапуск
         if hasattr(self.model, "bypass_l") and self.model.bypass_l: (CKPT_DIR / "bypass_l.bin").unlink(missing_ok=True); self.model.bypass_save(CKPT_DIR / "bypass_l.bin")  # дальний словарь  # дальний словарь — рядом с состоянием (JSON слишком велик)
+        if hasattr(self.model, "bypass_l") and self.model.bypass_l and hasattr(self.model, "bypass_fail_save"): self.model.bypass_fail_save(CKPT_DIR / "bypass_fail.bin")  # отказы (надёжность записей) — только с дальним словарём (в песочнице l пуст — не писать)
         st["frozen_blocks"] = sorted(getattr(self.model, "frozen_blocks", ()))  # номера замороженных блоков по возрастанию
         if getattr(self, "fibers", None):  # волокна доменов
             st["fibers"] = {dom: {n: p_.detach().cpu() for n, p_ in fib.__dict__.items() if isinstance(p_, _t.nn.Parameter)} for dom, fib in self.fibers.items()}  # домен -> параметры волокна
@@ -2207,6 +2216,7 @@ class Unified:
             u.model.bypass_t5 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t5"]}  # восстановить 5-байтовый словарь
             u.model.bypass_t3 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t3"]}  # и 3-байтовый  # восстановить его
         if hasattr(u.model, "bypass_l"): u.model.bypass_l_load(CKPT_DIR / "bypass_l.bin")  # дальний словарь из бинарного файла (нет — пустой)
+        if hasattr(u.model, "bypass_fail_load"): u.model.bypass_fail_load(CKPT_DIR / "bypass_fail.bin")  # отказы
         for _nm, _attr, _ln in (("bypass_t5.bin", "bypass_t5", 5), ("bypass_t3.bin", "bypass_t3", 3)):  # 5- и 3-байтовый словари по ВСЕЙ книге (полнее, чем JSON состояния: там — только обучающая часть доменов)
             _d = u.model.bypass_load(CKPT_DIR / _nm, _ln) if hasattr(u.model, "bypass_load") else None  # прочитать
             if _d: setattr(u.model, _attr, _d)  # заменить (записей больше — словарь точный, только выигрывает)

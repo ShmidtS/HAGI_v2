@@ -16,7 +16,10 @@ def test_bypass_l_remembers_long_context_and_is_causal():  # дальний сл
     m.bypass_fit(head)  # словари по потоку
     keys = [phrase[i:i + M.BYPASS_L] for i in range(len(phrase) - M.BYPASS_L)]  # ключи внутри фразы
     assert all(k in m.bypass_l for k in keys) and all(m.bypass_l[k][1] >= 5 and not m.bypass_l[k][2] for k in keys), "повторённые 12-байтовые контексты не запомнены"  # помнит
-    assert m.bypass_t5[b"def f"][2], "конфликтный 5-байтовый контекст должен быть сбойным"  # предпосылка
+    assert not m.bypass_t5[b"def f"][2] and 5 <= m.bypass_t5[b"def f"][1] <= 9, "один отказ не опровергает запись со многими успехами (голосование)"  # предпосылка: голосование
+    for _ in range(m.bypass_t5[b"def f"][1]): m._trie_put(m.bypass_t5, b"def f", ord("Z"))  # отказов не меньше успехов
+    assert m.bypass_t5[b"def f"][2], "при отказах >= успехов запись сбойная"  # голосование
+    m.bypass_t5.pop(b"def f", None); m.bypass_fit(phrase * 2)  # запись «def f» заново: только успехи (для вклада дальнего поверх живого 5-байтового)
     tail = phrase * 3; m.bypass_t3 = {}  # отложенный кусок; 3-байтовый убрать, чтобы измерить вклад дальнего поверх 5-байтового
     x = t.as_tensor(list(tail[:-1]), device=m.device)[None]; y = t.as_tensor(list(tail[1:]), device=m.device)[None]  # вход и цели (на устройстве модели)
     with t.no_grad():  # без градиентов
@@ -38,9 +41,8 @@ def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула
     m.bypass_fit(phrase + bytes(range(256)) * 2)  # словари
     x = t.as_tensor(list(phrase[4:4 + 60]))[None]  # окно из повтора
     with t.no_grad():  # без графа
-        lg = m.forward_seq(x); live = [i for i in range(30, 50) if not m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][2]]; ps = [float(t.softmax(lg[0, i], -1)[m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][0]]) for i in live]  # вероятность ответа по живым записям (опровергнутые не отвечают)
-    c_l = 0.05 ** (1.0 / m.bypass_l[bytes(x[0, live[0] - 23:live[0] + 1].tolist())][1]); c_5 = 0.85 * 0.05 ** (1.0 / m.bypass_t5[bytes(x[0, 20 - 4:21].tolist())][1])  # калиброванные цели: надёжность δ^(1/n) по фактическому счётчику записи, с весом w для 5-байтового
-    assert abs(max(ps) - c_l) < 1e-3 and abs(min(ps) - c_5) < 1e-3, f"цели не достигнуты: дальний {c_l:.4f} (max {max(ps):.4f}), 5-байтовый {c_5:.4f} (min {min(ps):.4f})"  # P(S) = w·δ^(1/n) точно: цель растёт с доказательностью словаря
+        lg = m.forward_seq(x); live = [i for i in range(30, 50) if not m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][2] and not ((e5 := m.bypass_t5.get(bytes(x[0, i - 4:i + 1].tolist()))) and not e5[2] and e5[1] >= M.BYPASS_T5_MIN)]; ps = [(float(t.softmax(lg[0, i], -1)[m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][0]]), 0.05 ** (1.0 / m.bypass_l[bytes(x[0, i - 23:i + 1].tolist())][1])) for i in live]  # вероятность ответа и цель по счётчику этой записи
+    assert all(abs(p - c) < 1e-3 for p, c in ps), f"цели не достигнуты по позициям: {[(round(p, 4), round(c, 4)) for p, c in ps if abs(p - c) >= 1e-3][:3]}"  # P(S) = w·δ^(1/n) точно по каждой позиции: цель растёт с доказательностью словаря
     m.bypass_l_load(tmp_path / "bypass_l.bin")  # нет файла — ничего
     assert m.bypass_l, "отсутствие файла не должно очищать словарь"  # пустой запрос
     m.bypass_save(tmp_path / "bypass_l.bin"); v = M.HagiOptimalLM(); v.bypass_l_load(tmp_path / "bypass_l.bin")  # сохранить и прочитать в новую модель
@@ -104,9 +106,20 @@ def test_bypass_journal_rolls_back_all_dictionaries():  # журнал: опро
     m.bypass_fit(ph)  # исходные словари
     key = ph[:24]; before = list(m.bypass_l[key]); t5k = ph[:5]; t5_before = list(m.bypass_t5[t5k])  # записи до
     j = m.bypass_journal_start(); m.bypass_fit(b"zzzzzzzzzzzzzzzzzzzzzzzz" + key + b"Q")  # приём: тот же дальний ключ с ИНЫМ продолжением — опровергает
-    assert m.bypass_l[key][2] is True, "новый домен должен опровергнуть запись"  # сбой
+    assert m.bypass_l[key][1] == before[1] and m.bypass_fail.get(key) == 1, "один отказ не трогает успехи, отказы считаются отдельно"  # раздельные счётчики
+    for _ in range(before[1] - 1): m.bypass_fit(b"zzzzzzzzzzzzzzzzzzzzzzzz" + key + b"Q")  # отказов не меньше успехов
+    assert m.bypass_l[key][2] is True, "при отказах >= успехов запись сбойная"  # сбой
     n = m.bypass_rollback(j)  # откат
-    assert m.bypass_l[key] == before and m.bypass_t5[t5k] == t5_before and not getattr(m, "_bj_on", False) and n >= 3, f"журнал не вернул записи: {m.bypass_l[key]} vs {before}, n={n}"  # восстановлено
+    assert m.bypass_l[key] == before and m.bypass_t5[t5k] == t5_before and m.bypass_fail.get(key, 0) == 0 and not getattr(m, "_bj_on", False) and n >= 3, f"журнал не вернул записи/отказы: {m.bypass_l[key]} vs {before}, fail={m.bypass_fail.get(key)}, n={n}"  # восстановлено (и отказы)
     assert m.bypass_l.get(b"zzzzzzzzzzzzzzzzzzzzzzzz" + key) is None, "новый ключ чужого домена остался после отката"  # новые ключи удалены
     j2 = m.bypass_journal_start(); m.bypass_fit(key + b"Q" * 30); m.bypass_rollback(j2)  # второй приём с новыми ключами
     assert all(k in m.bypass_l for k in (key,)) and m.bypass_l[key] == before, "повторный журнал испортил запись"  # идемпотентно
+
+
+def test_start_mask_marks_uncovered_windows():  # маска стартов: окно, покрытое словарём >= 80 %, не для нейросети
+    m = M.HagiOptimalLM()  # модель
+    ph = b"abcdefghijklmnopqrstuvwxyz01" * 100; m.bypass_fit(ph)  # фраза — выучена словарём
+    mk = m.bypass_start_mask(np.frombuffer(ph, dtype=np.uint8).astype(np.int64), 64)  # маска фразы
+    assert int(mk.sum()) == 0, f"покрытая фраза должна дать 0 непокрытых окон, а {int(mk.sum())}"  # всё покрыто
+    noise = bytes(np.random.RandomState(0).randint(0, 256, 3000).tolist()); mk2 = m.bypass_start_mask(np.frombuffer(noise + ph, dtype=np.uint8).astype(np.int64), 64)  # шум + фраза
+    assert int(mk2.sum()) >= 0.4 * len(mk2), f"шум должен остаться непокрытым: {int(mk2.sum())}/{len(mk2)}"  # шум непокрыт

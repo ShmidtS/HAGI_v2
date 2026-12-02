@@ -17,7 +17,7 @@ def main() -> None:  # построение
         if len(doms) > 50 and doms.index(p) % 50 == 0: print(f"  {doms.index(p)}/{len(doms)} | l {len(m.bypass_l)}", flush=True)  # прогресс
     gone = m.bypass_l_prune()  # убрать одиночные и опровергнутые
     out = CKPT_DIR / "bypass_l.bin"; m.bypass_save(out)  # сохранить
-    m.bypass_save(CKPT_DIR / "bypass_t5.bin", m.bypass_t5); m.bypass_save(CKPT_DIR / "bypass_t3.bin", m.bypass_t3)  # 5- и 3-байтовые по всей книге (полнее JSON состояния)
+    m.bypass_save(CKPT_DIR / "bypass_t5.bin", m.bypass_t5); m.bypass_save(CKPT_DIR / "bypass_t3.bin", m.bypass_t3); m.bypass_fail_save(CKPT_DIR / "bypass_fail.bin")  # отказы  # 5- и 3-байтовые по всей книге (полнее JSON состояния)
     print(f"доменов {len(doms)} | байтов {n} | l живых {len(m.bypass_l)} (удалено {gone}) | файл {out} {out.stat().st_size / 1e6:.0f} МБ", flush=True)  # итог
 
 
