@@ -606,7 +606,7 @@ class HagiOptimalLM:
             d[key] = [nxt, 1, False]  # предсказание, один успех, без сбоя
         elif not e[2]:  # запись живая
             if e[0] == nxt:  # тот же следующий байт
-                e[1] = min(e[1] + 1, 60000)  # успех +1
+                if not getattr(self, '_bypass_no_fail', False): e[1] = min(e[1] + 1, 60000)  # успех +1 (в режиме no_fail — реплей/приём не добавляют доказательности: цель δ^(1/n) требует независимых наблюдений, а не повторов старых байтов)
             elif not getattr(self, "_bypass_no_fail", False):  # другой следующий байт (в режиме no_fail — не отказ)
                 if getattr(self, "_bj_on", False) and key not in self._bj_fail: self._bj_fail[key] = self.bypass_fail.get(key, 0)  # журнал: прежнее число отказов
                 self.bypass_fail[key] = self.bypass_fail.get(key, 0) + 1; e[2] = self.bypass_fail[key] >= e[1]  # отказ +1; dead, когда отказов не меньше успехов
