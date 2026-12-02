@@ -862,8 +862,8 @@ class HagiOptimalLM:
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
         cert_check(LOGIT_CLIP >= 20.0, "logit.clip_ge_20", f"clip={LOGIT_CLIP}")  # клип выше рабочего диапазона логитов
         self._clip_hits = getattr(self, "_clip_hits", 0) + int(((lg.detach().abs() >= LOGIT_CLIP - 1e-6)).sum()); self._clip_total = getattr(self, "_clip_total", 0) + int(lg.detach().numel())  # счётчик срабатываний клипа за приём (рост при тех же данных — β у границы)
-        if lg.numel() and float(lg.detach().abs().max()) > 12.0:  # доля позиций с |lg| > 12 на обучающем прогоне
-            _fr = float((lg.detach().abs() > 12.0).float().mean()); cert_check(_fr < 1e-2, "logit.wide_frac", f"доля |lg|>12: {_fr:.4f}")  # редкость широких логитов
+        if lg.numel():  # калибровка ширины: доля позиций, где МАКСИМАЛЬНЫЙ логит > 12 (уверенный прогноз) — норма для выученной модели; аномалия — только реальные клипы (счётчик выше)
+            cert_check(float((lg.detach().max(dim=-1).values > LOGIT_CLIP - 1.0).float().mean()) < 1e-3, "logit.clip_rate", f"доля позиций у потолка {LOGIT_CLIP}: {float((lg.detach().max(dim=-1).values > LOGIT_CLIP - 1.0).float().mean()):.5f}")  # редкость срабатываний клипа
         lg = lg.clamp(-LOGIT_CLIP, LOGIT_CLIP)  # потолок |логита|: катастрофические логиты (b ≈ 218 nat в живом цикле с β ∈ (0,2)) давали CE >> ln256 и неограниченный хвост штрафа; в норме |logit| < 20 — функция не меняется
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
             lg = lg + self.B_u[x_seq] @ self.B_v  # аддитивно

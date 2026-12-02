@@ -154,7 +154,7 @@ def loss_spectrum(n_domains: int = 6, max_bytes: int = 4096, top: int = 3) -> li
         with m.t.no_grad():  # без графа
             for s0 in range(0, len(ell), 512):  # батчами окон
                 sl = slice(s0, min(s0 + 512, len(ell))); X = m.t.as_tensor(np.stack([a[i:i + k] for i in range(sl.start, sl.stop)]), dtype=m.t.long, device=dev)  # окна
-                lg = m.forward_seq(X)[:, -1, :].reshape(-1, 256); y = m.t.as_tensor(a[k + sl.start:k + sl.stop], dtype=m.t.long, device=dev)  # логиты следующего байта и цели
+                lg = m.logits(X).reshape(-1, 256); y = m.t.as_tensor(a[k + sl.start:k + sl.stop], dtype=m.t.long, device=dev)  # логиты следующего байта (путь гейта: m.logits) и цели
                 ell[sl] = m.t.nn.functional.cross_entropy(lg, y, reduction="none").cpu().numpy()  # CE позиций
         F = np.fft.rfft(ell - ell.mean()); pw = (np.abs(F) ** 2); ac = float(2.0 * pw[1:-1].sum() + pw[-1])  # односторонний спектр: энергия волн = 2·Σ_{k=1}^{N/2−1}|F_k|² + |F_Nyq|² (Парсеваль)
         pw = pw * np.concatenate([[1.0], np.full(len(pw) - 2, 2.0), [1.0]])  # веса одностороннего спектра для долей
@@ -162,6 +162,34 @@ def loss_spectrum(n_domains: int = 6, max_bytes: int = 4096, top: int = 3) -> li
         out.append({"domain": nm, "mean_ce": float(ell.mean()), "ac_energy": ac / max(1, len(ell)), "peaks": [{"period": round(len(ell) / int(i), 2), "share": float(pw[i] / ac) if ac > 0 else 0.0} for i in idx]})  # итог
     return out  # спектры
 
+
+def capacity_probe(n_domains: int = 4, max_windows: int = 2000) -> dict:  # ёмкость по TO-CODE 33/34: M_eff (различные выходы), ECE (калибровка), G (дефицит до H1)
+    """M_eff — число различных выходных распределений на контекстах holdout (уникальные top-3 множества и argmax);
+    по nfl_bernoulli_count ε-калибровка требует M >= 1/(2√ε) − 1. ECE — ожидаемая калибровочная ошибка (10 бакетов уверенности).
+    G = CE_holdout − H1(данных, порядок 1, KT) — стартовый дефицит; δ за шаг — из train (step_efficiency)."""
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # живая модель (чтение)
+    import torch as t_  # тензорная библиотека
+    u = Unified.load(); m = u.model; m.sync_device(); dev = m.device; k = int(m.k)  # модель
+    names = sorted(n for n, e in u.domains.items() if isinstance(e, dict) and (e.get("bytes") or 0) > k + 4096 and not e.get("rolled_back") and not e.get("degenerate") and not e.get("entropic"))[-n_domains:]  # обычные домены
+    out = {"domains": [], "M_eff_top3": 0, "M_eff_argmax": 0}  # итог
+    conf_all, hit_all = [], []  # калибровка
+    for nm in names:  # по доменам
+        a = np.frombuffer(u._domain_bytes(nm, u.domains[nm]), dtype=np.uint8).astype(np.int64); tail = a[-16384:]; X = np.stack([tail[i:i + k] for i in range(0, len(tail) - k - 1)][:max_windows])  # окна хвоста
+        with t_.no_grad():  # без графа
+            pr = t_.softmax(m.logits(t_.as_tensor(X, dtype=t_.long, device=dev)), dim=-1).cpu().numpy()  # вероятности (тот же путь, что у гейта: m.logits)
+        y = tail[k:k + len(X)]; top3 = [tuple(r) for r in np.argsort(-pr, axis=1)[:, :3]]; am = list(np.argmax(pr, axis=1))  # шаблоны
+        out["M_eff_top3"] += len(set(top3)); out["M_eff_argmax"] += len(set(am))  # различные выходы
+        conf = pr.max(axis=1); hit = (np.argmax(pr, axis=1) == y).astype(float); conf_all.append(conf); hit_all.append(hit)  # уверенность и верность
+        cnt = np.zeros((256, 256), dtype=np.int64); np.add.at(cnt, (tail[:-1], tail[1:]), 1); pr1 = (cnt + 0.5) / np.maximum(cnt.sum(1, keepdims=True) + 128, 1); h1 = float(-(cnt * np.log(pr1)).sum() / max(1, len(tail) - 1))  # H1 по самому хвосту (KT)
+        ce = float(-np.log(np.maximum(pr[np.arange(len(y)), y], 1e-12)).mean())  # средняя кросс-энтропия
+        out["domains"].append({"domain": nm, "ce": round(ce, 3), "h1_kt": round(h1, 3), "G": round(ce - h1, 3), "unique_top3": len(set(top3)), "windows": len(X)})  # по домену
+    conf = np.concatenate(conf_all); hit = np.concatenate(hit_all); ece = 0.0  # ECE по 10 бакетам
+    for b in range(10):  # бакеты уверенности
+        sel = (conf >= b / 10) & (conf < (b + 1) / 10 + (1e-9 if b == 9 else 0))  # бакет уверенности [b/10, (b+1)/10)
+        if sel.any(): ece += float(sel.mean()) * abs(float(conf[sel].mean()) - float(hit[sel].mean()))  # взвешенный разрыв
+    out["ece"] = round(ece, 4); out["M_required_for_ece"] = round(1.0 / (2.0 * max(ece, 1e-9) ** 0.5) - 1.0, 1)  # ECE и требуемая ёмкость
+    return out  # итог
 
 def propose_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:  # модель читает профиль и предлагает правки
     """Правила чтения профиля (каждое — с обоснованием и ожидаемым эффектом; применение — только через автотест):
@@ -276,6 +304,8 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
     try:  # профиль под защитой
         rep["profile"] = profile_ingest(); rep["ast_loops"] = len(ast_hotspots())  # профиль и число циклов
         rep["proposals"] = {"reuse_vector": propose_reuse_vectors(), "from_profile": propose_from_profile(rep.get("profile") or {})}  # предложения по профилю
+        try: rep["capacity"] = capacity_probe()  # ёмкость и калибровка (TO-CODE 33/34): M_eff, ECE, G по доменам
+        except Exception as e: rep["capacity_error"] = repr(e)[:300]  # не критично
         try: rep["loss_spectrum"] = loss_spectrum()  # волны ошибки: периоды с заметной энергией — сигнал для окна/чанка/словаря
         except Exception as e: rep["loss_spectrum_error"] = repr(e)[:300]  # спектр не обязателен  # предложения модели (кандидаты на правку)
     except Exception as e:  # сбой трассировки не прерывает цикл
