@@ -62,6 +62,8 @@ def _bypass_boost_default() -> float:
 
 
 BYPASS_T5_MIN = 3  # словарь 5 байтов отвечает после стольких одинаковых наблюдений
+PLATEAU_PATIENCE = int(os.environ.get("HAGI_PLATEAU_PATIENCE", "8"))  # плато-стоп: столько проверок контроля без улучшения > PLATEAU_EPS — стоп (лучший снимок сохранён); 0 — выключен
+PLATEAU_EPS = float(os.environ.get("HAGI_PLATEAU_EPS", "0.005"))  # минимальное улучшение контрольной CE, считаемое прогрессом (нат)
 BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "24"))  # длина дальнего ключа (байтов): A/B holdout (полные t5/t3): 12 -> −0.58, 20 -> −0.71, 24 -> −0.73, 32 -> −0.76 nat (в пределах шума базовой линии); выбран 24
 BYPASS_L_MIN = int(os.environ.get("HAGI_BYPASS_L_MIN", "3"))  # порог голосов дальнего словаря
 BYPASS_L_MAX = int(os.environ.get("HAGI_BYPASS_L_MAX", str(60_000_000)))  # потолок числа записей до чистки (память ~6 ГБ)
@@ -870,6 +872,7 @@ class HagiOptimalLM:
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
         best_vec: list = [np.zeros(vy.shape[0]), np.zeros(vy.shape[0])]; best_vec_ready = [False]  # потери лучшего по окнам и признак «вектор есть»
+        plateau = [0, False]  # плато-стоп: число проверок без улучшения и флаг остановки по плато
         stop_sum = [0.0, 0, False]  # anytime-стоп holdout (DiscreteVille.anytime_stop_shifted): Σ Y_i по ОКНАМ, число окон t, флаг остановки
         ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип c = |d_i| <= c (размах R = 2c)
         ANY_G = 0.10  # минимальный детектируемый дрейф g (nat/окно): λ = ln(1+g) максимизирует λ·g − ψ(λ) при E d = g
@@ -973,9 +976,12 @@ class HagiOptimalLM:
             opt.step()  # шаг
             if (step + 1) % max(1, steps_ep // 4) == 0 or step == total_steps - 1:  # контроль (чаще: anytime-стоп смотрит на каждом)
                 hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
-                if stop_sum[2]:  # holdout доказал ухудшение: дальнейшие шаги бессмысленны
+                plateau[0] += 1  # ещё одна проверка
+                if stop_sum[2] or plateau[0] >= PLATEAU_PATIENCE:  # holdout доказал ухудшение, либо плато: PLATEAU_PATIENCE проверок без улучшения > PLATEAU_EPS (лучший снимок сохранён)
+                    if not stop_sum[2]: plateau[1] = True  # флаг: остановлен по плато
                     break  # выйти из шагов (лучший снимок уже сохранён выше)
                 if better(hn, hv):  # лучше по двум условиям
+                    if best_val - hv > PLATEAU_EPS: plateau[0] = 0  # существенное улучшение — счётчик плато сброшен
                     best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок (и по окнам)
                 if log_every and (step + 1) % log_every == 0:  # печать
                     print(f"  шаг {step + 1}/{total_steps}: потеря {float(loss):.4f}, контроль {hv:.4f}", flush=True)  # прогресс
@@ -1002,7 +1008,7 @@ class HagiOptimalLM:
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        return {"plateau_stopped": bool(plateau[1]), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку

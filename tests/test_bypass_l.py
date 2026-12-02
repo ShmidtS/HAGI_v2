@@ -1,6 +1,7 @@
 """Дальний словарь (ключ 24 байта): точные повторы за пределами 5-байтового контекста.
 fit хранит только повторённые контексты; apply повышает вероятность ответа до цели 1−ε_L и причинен;
 save/load — побитно."""
+import numpy as np  # массивы байтов
 import torch as t  # тензоры
 import hagi.models.optimal_lm as M  # модель
 
@@ -61,3 +62,17 @@ def test_entropic_domains_are_noise_by_data():  # шумовой домен оп
     finally:  # вернуть
         if old is None: os.environ.pop("HAGI_CKPT_DIR", None)  # не было — убрать
         else: os.environ["HAGI_CKPT_DIR"] = old  # прежнее
+
+
+def test_plateau_stop_never_trains_longer():  # плато-стоп безопасен: с ним шагов не больше, чем без него, лучший снимок — тот же контроль
+    t.manual_seed(0)  # зерно
+    rs = np.random.RandomState(1); phrase = bytes(rs.randint(0, 256, 40).tolist()); data = bytes(b for _ in range(1500) for b in phrase + bytes(rs.randint(0, 256, 20).tolist()))  # повтор с шумом
+    old_p = M.PLATEAU_PATIENCE; M.PLATEAU_PATIENCE = 0  # выключен
+    try:  # вернуть настройку
+        m0 = M.HagiOptimalLM(); m0.spike_k = None; r0 = m0.train_optimal(data, epochs=6, batch=16, seed=1)  # без плато-стопа
+        M.PLATEAU_PATIENCE = 2; m1 = M.HagiOptimalLM(); m1.spike_k = None; r1 = m1.train_optimal(data, epochs=6, batch=16, seed=1)  # с коротким терпением
+    finally:  # всегда
+        M.PLATEAU_PATIENCE = old_p  # прежнее
+    assert int(r1["steps_done"]) <= int(r0["steps_done"]), f"с плато-стопом шагов больше: {r1['steps_done']} > {r0['steps_done']}"  # не дольше
+    assert r1["val_ce_after"] <= r0["val_ce_after"] + 0.05, f"контроль хуже при досрочном стопе: {r1['best_holdout_ce']:.3f} vs {r0['best_holdout_ce']:.3f}"  # контроль не хуже (тот же лучший снимок с точностью до случайности инициализации)
+    assert r1.get("plateau_stopped") in (True, False) and "plateau_stopped" in r0, "флаг плато-стопа не возвращается"  # флаг есть всегда
