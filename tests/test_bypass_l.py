@@ -95,3 +95,18 @@ def test_anchor_reset_on_code_rev_change(tmp_path):  # сброс опор пр�
     assert b.domains["_anchor_rev"]["rev"] == U._code_rev() and b.domains["_anchor_rev"]["resets"] == 1, "уровень не запомнен"  # уровень
     b.domains["d1"]["gate_anchor"] = 3.5; b._backfill_gate_anchors(v)  # тот же уровень: сброса быть не должно
     assert b.domains["d1"]["gate_anchor"] == 3.5, "при том же уровне опоры переписываются"  # без сброса
+
+
+def test_bypass_journal_rolls_back_all_dictionaries():  # журнал: опровергнутый новым доменом дальний контекст возвращается откатом
+    t.manual_seed(0)  # зерно
+    m = M.HagiOptimalLM(); m.spike_k = None; m.bypass_boost = 8.0  # модель
+    ph = b"abcdefghijklmnopqrstuvwxyz01" * 5  # фраза = ключ 24 + 2
+    m.bypass_fit(ph)  # исходные словари
+    key = ph[:24]; before = list(m.bypass_l[key]); t5k = ph[:5]; t5_before = list(m.bypass_t5[t5k])  # записи до
+    j = m.bypass_journal_start(); m.bypass_fit(b"zzzzzzzzzzzzzzzzzzzzzzzz" + key + b"Q")  # приём: тот же дальний ключ с ИНЫМ продолжением — опровергает
+    assert m.bypass_l[key][2] is True, "новый домен должен опровергнуть запись"  # сбой
+    n = m.bypass_rollback(j)  # откат
+    assert m.bypass_l[key] == before and m.bypass_t5[t5k] == t5_before and not getattr(m, "_bj_on", False) and n >= 3, f"журнал не вернул записи: {m.bypass_l[key]} vs {before}, n={n}"  # восстановлено
+    assert m.bypass_l.get(b"zzzzzzzzzzzzzzzzzzzzzzzz" + key) is None, "новый ключ чужого домена остался после отката"  # новые ключи удалены
+    j2 = m.bypass_journal_start(); m.bypass_fit(key + b"Q" * 30); m.bypass_rollback(j2)  # второй приём с новыми ключами
+    assert all(k in m.bypass_l for k in (key,)) and m.bypass_l[key] == before, "повторный журнал испортил запись"  # идемпотентно

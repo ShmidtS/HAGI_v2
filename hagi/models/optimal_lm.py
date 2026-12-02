@@ -563,6 +563,28 @@ class HagiOptimalLM:
         (rms_widen_needs_eps). До роста rms_eps = 1e-6 совпадает с умолчанием — поведение то же."""
         return rms_norm(x, g, getattr(self, "rms_eps", 1e-6))  # нормировка с eps модели
 
+    def bypass_journal_start(self) -> dict:  # начать журнал изменений словарей обхода (за приём)
+        """Журнал: по каждому словарю — только изменённые ключи с прежним значением (None — ключа не было).
+        Откат приёма восстанавливает словари без побитовой копии миллионов записей."""
+        self._bjournal = {}; self._bj_on = True  # включить запись изменений
+        return self._bjournal  # журнал (пустой)
+
+    def bypass_rollback(self, journal: dict | None) -> int:  # откатить словари по журналу
+        """Вернуть изменённые записи к прежним значениям (новые ключи удалить). Число восстановленных записей."""
+        self._bj_on = False; n = 0  # выключить запись
+        for j in (journal or {}).values():  # по словарям
+            d, ch = j[0], j[1]  # словарь и его изменения
+            for key, old in ch.items():  # по изменениям
+                if old is None: d.pop(key, None)  # новый ключ — удалить
+                else: d[key] = list(old)  # прежняя запись
+                n += 1  # счётчик
+        return n  # итог
+
+    def _bj_put(self, d: dict, key: bytes, old) -> None:  # записать в журнал прежнее значение ключа (один раз за приём)
+        if getattr(self, "_bj_on", False):  # журнал включён
+            j = self._bjournal.setdefault(id(d), [d, {}])  # словарь и его изменения
+            if key not in j[1]: j[1][key] = None if old is None else list(old)  # прежнее значение
+
     @staticmethod  # статический метод (без self)
     def _trie_put(d: dict, key: bytes, nxt: int) -> None:
         """Записать в словарь наблюдение «за key идёт nxt»: первый раз — новая запись,
@@ -582,13 +604,16 @@ class HagiOptimalLM:
         if self.bypass_boost == 0:  # обход выключен (формула −1 и константа — включены)
             return  # ничего не делать
         t5, t3, put, tl, L = self.bypass_t5, self.bypass_t3, self._trie_put, self.bypass_l, BYPASS_L  # словари, запись и длина дальнего ключа
+        _bj = getattr(self, "_bj_on", False)  # журнал включён — записывать прежние значения
         for i in range(L, len(data)):  # по позициям следующего байта
-            put(t5, data[i - 5:i], data[i])  # голос 5-байтового контекста
-            put(t3, data[i - 3:i], data[i])  # голос 3-байтового контекста
+            k5, k3 = data[i - 5:i], data[i - 3:i]  # ключи 5- и 3-байтового
+            if _bj: self._bj_put(t5, k5, t5.get(k5)); self._bj_put(t3, k3, t3.get(k3))  # журнал: прежние значения
+            put(t5, k5, data[i])  # голос 5-байтового контекста
+            put(t3, k3, data[i])  # голос 3-байтового контекста
             key = data[i - L:i]; e = tl.get(key)  # дальний ключ: одиночный контекст не хранится (память), только повторённый
-            if e is not None: put(tl, key, data[i])  # повтор — голос
-            else: tl[key] = [data[i], 0, False]  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим)
-        if len(tl) > BYPASS_L_MAX: self.bypass_l_prune()  # потолок памяти: убрать одиночные и опровергнутые (живые повторённые остаются)
+            if e is not None: put(tl, key, data[i]) if not _bj else (self._bj_put(tl, key, e), put(tl, key, data[i]))  # повтор — голос (журнал: прежняя запись — ДО изменения, e — ссылка на тот же список)
+            else: tl[key] = [data[i], 0, False]; self._bj_put(tl, key, None) if _bj else None  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим); журнал — новый ключ
+        if len(tl) > BYPASS_L_MAX and not _bj: self.bypass_l_prune()  # потолок памяти: чистка только вне журнала (иначе удалённые записи не вернуть откатом)
 
     def bypass_l_load(self, path) -> None:  # дальний словарь из файла (нет или не тот ключ — ничего не менять)
         d = self.bypass_load(path, BYPASS_L)  # прочитать
