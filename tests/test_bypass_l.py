@@ -58,6 +58,10 @@ def test_entropic_domains_are_noise_by_data():  # шумовой домен оп
         e_noise, e_text = {}, {}  # записи
         h_noise, h_text = u._h1("noise", e_noise), u._h1("text", e_text)  # энтропии
         assert h_noise >= U.Unified.ENTROPIC_FRAC * float(np.log(256)) > h_text, f"шум {h_noise:.3f} должен быть выше порога, текст {h_text:.3f} — ниже"  # критерий
+        y = rs.randint(0, 256, 60000, dtype=np.int64)  # порядок 2: рекуррентный XOR
+        for i in range(2, len(y)): y[i] = y[i - 2] ^ y[i - 1]  # рекуррентный XOR: взаимная информация с одним предыдущим нулю, с парой — полная
+        (U.CKPT_DIR / "domains" / "xor.bin").write_bytes(y.astype(np.uint8).tobytes()); h_xor = u._h1("xor", {})  # энтропия XOR-домена
+        assert h_xor < 0.5 * float(np.log(256)), f"структура порядка 2 не замечена (XOR признан шумом): {h_xor:.3f}"  # порядок 2
         assert e_noise["h1"] == h_noise, "кэш не записан"  # кэш
         assert u._h1("noise", e_noise) == h_noise, "повторное чтение должно брать кэш"  # кэш
     finally:  # вернуть
