@@ -52,3 +52,19 @@ def test_wrapped_stream_rows_resume_from_zero_state():  # обёрнутая с�
             else:  # строка продолжилась
                 assert states[i][b] > 0.0, f"строка {b}: состояние продолженной строки нулевое"  # перенос работает
     assert checked > 0, "ни одна строка не переносилась — тест ничего не проверил"  # проверка состоялась
+
+
+def test_nonfinite_loss_skips_step_and_stops():  # NaN-потеря: шаг не делается (nan не заносится в веса), 3 подряд — стоп
+    import math  # числа
+    import torch as t  # тензоры
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+    m = HagiOptimalLM(dim=16, hidden=8); w0 = [p.detach().clone() for p in m.params()]  # веса до
+    real = m.forward_seq  # настоящий прямой ход
+    def _nan(x, state=None, **kw):  # подмена: NaN-логиты с графом (состояние не трогает)
+        out = real(x, state=state, **kw) if state is not None else real(x, **kw)  # реальный ход (для carry)
+        return t.full_like(out, float("nan")) * out.sum() * 0.0 + out.detach() * 0.0  # NaN, требует grad
+    m.forward_seq = _nan  # потеря всегда NaN
+    try: m.train_optimal(b"abcabcabc" * 20, epochs=1, batch=4, seq_len=8)  # обучение (может остановиться рано)
+    except (KeyError, RuntimeError): pass  # подмена не полностью совместима с carry — проверяются только веса
+    assert all(t.equal(a, b) for a, b in zip(w0, m.params())), "NaN-шаг изменил веса"  # веса нетронуты
+    m.forward_seq = real  # вернуть

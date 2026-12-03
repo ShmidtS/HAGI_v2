@@ -916,6 +916,7 @@ class HagiOptimalLM:
                       holdout: float = 0.15, seed: int = 7, opt_override: Any = None, gpm_left: dict | None = None, state_carry: bool = True, start_mask: np.ndarray | None = None, uncovered_only: bool = False,  # контроль, оптимизатор, базисы, маска стартов (True — окно учится), только непокрытые словарём окна GPM, перенос состояния между чанками
                       log_every: int = 0) -> dict:  # печать
         import numpy as np  # численные массивы
+        nan_steps = [0]  # счётчик нестабильных шагов (NaN-потеря): шаг не делается, 3 подряд — стоп
         n = len(data); cut = int(n * (1.0 - holdout))  # граница обучение/контроль
         tr_arr = np.frombuffer(data[:cut], dtype=np.uint8).astype(np.int64)  # обучение
         va_arr = np.frombuffer(data[cut:], dtype=np.uint8).astype(np.int64)  # контроль
@@ -1058,7 +1059,11 @@ class HagiOptimalLM:
                     for bi in np.where(wrap)[0]:  # сброс состояния обернувшихся строк
                         carry["S1"][bi] = 0  # нулевое состояние
                         if carry["S2"] is not None: carry["S2"][bi] = 0  # нулевое
-                loss.backward(); opt.step()  # градиент и шаг
+                loss.backward()  # градиент
+                if math.isfinite(float(loss)): opt.step()  # шаг — только при конечной потере
+                else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
+                    opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
+                    if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
                 if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
                     hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
                     if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # снимок лучше (вектор лучшего есть: anytime-стоп активен) по двум условиям (и по окнам)
@@ -1080,7 +1085,9 @@ class HagiOptimalLM:
                         if ANYTIME_MODE == "sum": _units_ok = _units_ok and cert_check(ANY_LAM * ANY_CLIP * max(1, _m_win) < 3.0, "anytime.units.sum", f"lam*c*m={ANY_LAM * ANY_CLIP * max(1, _m_win):.3f}")  # sum-режим: в диапазоне ψ?
                         if _units_ok:  # единицы согласованы — применять границу
                             _nan = int(np.isnan(d_i).sum())  # NaN-окна контроля (числовая нестабильность шага): не накапливать
-                            if _nan: cert_check(False, "anytime.nan_windows", f"{_nan} NaN из {int(d_i.size)} — окна пропущены"); d_i = np.where(np.isnan(d_i), 0.0, d_i)  # пропуск с журналом
+                            if _nan:  # NaN-окна контроля (числовой взрыв шага): считать ХУДШИМ на полный клип (nan -> 0 скрывал взрыв: 200 нарушений bypass.boost_formula за приём), при >= половины — стоп
+                                cert_check(False, "anytime.nan_windows", f"{_nan} NaN из {int(d_i.size)} — окна учтены как вред"); d_i = np.where(np.isnan(d_i), ANY_CLIP, d_i)  # вред на полный клип
+                                if _nan * 2 >= int(d_i.size): stop_sum[2] = True; self._nan_burst = int(getattr(self, "_nan_burst", 0)) + 1  # взрыв: стоп немедленно
                             _y_w = (ANY_LAM * d_i) if ANYTIME_MODE == "mean" else (ANY_LAM * d_i * _m_win)  # Y_w по окнам: mean — d_i уже mean_j; sum — Σ_j = m·mean_j
                             stop_sum[0] += float(_y_w.sum()); stop_sum[1] += _n_new; any_hist.extend(d_i.tolist())  # Σ Y_w, t (окна) и история d (mean_j)
                         if stop_sum[0] >= any_tk + ANY_L:  # сумма Y >= Σ κ_t + ln(1/δ) (порог anytime-стопа)
