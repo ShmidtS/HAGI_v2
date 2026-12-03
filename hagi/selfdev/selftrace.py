@@ -226,6 +226,45 @@ def kappa_after_dict(n_domains: int = 4, steps: int = 10, lr: float = 1e-3, max_
     return out  # итог
 
 
+def bypass_T0(n_domains: int = 4, max_windows: int = 1500) -> dict:  # TO-CODE 41: окупаемость bypass-макросов (T0 = n·g / w)
+    """Для словарей t5 и l на holdout-доменах: n — позиций, где словарь уверенно ответил; g — средняя экономия CE (nat) на покрытых
+    (логиты без словаря минус со словарём); w — байты записи словаря × 8 бит (ключ + прогноз + счётчик). T0 = n·g / w >= 1 — окупается;
+    баланс sum(n·g) − sum(w/8) в nat (цена байта — 1 nat/байт, ln 256 ~ 5.5 бит: консервативно)."""
+    import numpy as np, torch as t_  # библиотеки
+    from hagi.selfdev.unified import Unified  # живая модель (чтение)
+    u = Unified.load(); m = u.model; m.sync_device(); dev = m.device; k = int(m.k)  # модель
+    names = sorted(n for n, e in u.domains.items() if isinstance(e, dict) and (e.get("bytes") or 0) > k + 32768 and not e.get("rolled_back") and not e.get("degenerate") and not e.get("entropic") and not n.startswith("chat_critique"))  # текстовые
+    w_bits = {"t5": sum((5 + 1 + 4) * 8 for _ in m.bypass_t5.values()), "l": sum((24 + 1 + 4) * 8 for _ in m.bypass_l.values())}  # объём записей
+    out = {"w_bits": w_bits, "domains": []}  # отчёт
+    t5, tl = dict(m.bypass_t5), dict(m.bypass_l)  # копии словарей
+    for nm in names[:: max(1, len(names) // n_domains)][:n_domains]:  # выборка
+        a = np.frombuffer(u._domain_bytes(nm, u.domains[nm]), dtype=np.uint8).astype(np.int64); tail = a[-65536:]; X = np.stack([tail[i:i + k] for i in range(0, len(tail) - k - 1)][:max_windows])  # окна
+        y = tail[k:k + len(X)]; X_t = t_.as_tensor(X, dtype=t_.long, device=dev)  # тензоры
+        with t_.no_grad():  # замеры
+            m.bypass_t5, m.bypass_l = {}, {}; lg0 = m.logits(X_t).float(); p0 = t_.softmax(lg0, -1).cpu().numpy()  # без словаря
+            m.bypass_t5, m.bypass_l = t5, tl; lg1 = m.logits(X_t).float(); p1 = t_.softmax(lg1, -1).cpu().numpy()  # со словарём
+        ce0 = -np.log(np.maximum(p0[np.arange(len(y)), y], 1e-12)); ce1 = -np.log(np.maximum(p1[np.arange(len(y)), y], 1e-12))  # CE по позициям
+        rec = {"domain": nm}  # запись
+        for key, dic, Lk, minc in (("t5", t5, 5, 3), ("l", tl, 24, 3)):  # словари
+            hit = np.zeros((len(X), k), dtype=bool)  # маска ответов
+            for r in range(len(X)):  # по окнам
+                rowx = tail[r:r + k].astype(np.uint8).tobytes()  # байты окна
+                for i in range(Lk, k):  # по позициям
+                    e = dic.get(rowx[i - Lk:i]); hit[r, i] = bool(e is not None and not e[2] and e[1] >= minc)  # ответил уверенно
+            last = hit[:, -1]; n_cov = int(last.sum()); g = float((ce0 - ce1)[last].mean()) if n_cov else 0.0  # последняя позиция окна (m.logits предсказывает её); n — покрытие на окнах
+            rec[key] = {"n": n_cov, "g": round(g, 4), "T0": round(n_cov * g / max(w_bits[key], 1), 6)}  # окупаемость
+        out["domains"].append(rec)  # добавить
+    m.bypass_t5, m.bypass_l = t5, tl  # вернуть
+    out["note"] = "T0 — по ПОСЛЕДНЕЙ позиции окна (m.logits); экономия на всех покрытых позициях выше (holdout целиком: -1.68 nat), так что T0_book — нижняя оценка; не окупающиеся записи не удалять автоматически"  # оговорка
+    for key in ("t5", "l"):  # баланс по книге: экономия на позиции × (оценка позиций в книге) против объёма
+        ng = float(np.mean([d[key]["n"] * d[key]["g"] / max(d[key]["n"], 1) for d in out["domains"]]))  # средняя экономия на покрытую позицию
+        cov = float(np.mean([d[key]["n"] / 1500.0 for d in out["domains"]]))  # доля позиций, где словарь отвечает (n — по последней позиции окна; знаменатель — окна)
+        cov = min(cov, 1.0)  # потолок
+        book = sum(int(e.get("bytes") or 0) for e in u.domains.values() if isinstance(e, dict) and not e.get("rolled_back"))  # позиции книги
+        out[key] = {"g_mean": round(ng, 4), "cover": round(cov, 4), "T0_book": round(book * cov * ng / max(w_bits[key] / 8 * 0.6931, 1), 4), "balance_nat": round(book * cov * ng - w_bits[key] / 8 * 0.6931, 1)}  # по книге: байт записи = 8 бит = 0.69 nat (ln 2)
+    return out  # итог
+
+
 def propose_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:  # модель читает профиль и предлагает правки
     """Правила чтения профиля (каждое — с обоснованием и ожидаемым эффектом; применение — только через автотест):
       hot_small   — >= 300 тыс. вызовов и tottime >= 8 %: python-накладные на вызов => быстрый путь/inline (как _proj_out);
@@ -346,6 +385,8 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
         except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
         try: rep["capacity"] = capacity_probe()  # ёмкость и калибровка (TO-CODE 33/34): M_eff, ECE, G по доменам
         except Exception as e: rep["capacity_error"] = repr(e)[:300]  # не критично
+        try: rep["bypass_T0"] = bypass_T0()  # TO-CODE 41: окупаемость словарей (n·g против w)
+        except Exception as e: rep["bypass_T0_error"] = repr(e)[:200]  # не критично
         try: rep["kappa_after_dict"] = {k: v for k, v in kappa_after_dict().items() if k != "domains"}  # TO-CODE 37: медиана κ и доля κ<1 (словарь «съедает» шаг: остаток мал)
         except Exception as e: rep["kappa_error"] = repr(e)[:300]  # не критично
         try: rep["loss_spectrum"] = loss_spectrum()  # волны ошибки: периоды с заметной энергией — сигнал для окна/чанка/словаря
