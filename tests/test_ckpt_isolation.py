@@ -58,7 +58,8 @@ def test_save_refuses_production_path_under_pytest(monkeypatch):
 def test_skip_rank_padding_loads_rank8_ckpt(tmp_path, monkeypatch):  # HAGI_SKIP_RANK=16: чекпоинт с рангом 8 грузится с нулевым паддингом (тождественный скип)
     import torch as t  # тензоры
     from hagi.models.optimal_lm import HagiOptimalLM  # модель
-    a = HagiOptimalLM(dim=16, hidden=8); sd = {n: p.detach().clone() for n, p in zip(a.param_names(), a.params())}  # ранг 8 по умолчанию
+    monkeypatch.setenv("HAGI_SKIP_RANK", "8")  # чекпоинт ранга 8
+    a = HagiOptimalLM(dim=16, hidden=8); sd = {n: p.detach().clone() for n, p in zip(a.param_names(), a.params())}  # модель ранга 8
     monkeypatch.setenv("HAGI_SKIP_RANK", "16")  # больший ранг
     b = HagiOptimalLM(dim=16, hidden=8); assert tuple(b.B_u.shape) == (256, 16), "ранг не применён"  # форма
     with t.no_grad():  # загрузка вручную (как Unified.load)
@@ -69,3 +70,11 @@ def test_skip_rank_padding_loads_rank8_ckpt(tmp_path, monkeypatch):  # HAGI_SKIP
             elif n in sd: p_.copy_(sd[n])  # прочие
     x = t.zeros((1, 8), dtype=t.long)  # нулевой контекст
     assert t.allclose(a.logits(x), b.logits(x), atol=1e-5), "паддинг изменил логиты"  # тождественность
+
+
+def test_skip_rank_derived_from_audit(tmp_path, monkeypatch):  # TO-CODE 40: HAGI_SKIP_RANK=auto — ранг из аудита (медиана min{r: tail_r <= eps}), нет аудита — 8
+    import json  # отчёт
+    from hagi.models import optimal_lm as M  # модель
+    monkeypatch.setenv("HAGI_SKIP_RANK", "auto")  # выведенный ранг
+    monkeypatch.setattr(M, "_derived_skip_rank", lambda: 8); m = M.HagiOptimalLM(dim=16, hidden=8); assert tuple(m.B_u.shape) == (256, 8)  # медиана 8
+    monkeypatch.setattr(M, "_derived_skip_rank", lambda: 32); m = M.HagiOptimalLM(dim=16, hidden=8); assert tuple(m.B_u.shape) == (256, 32) and tuple(m.B_v.shape) == (32, 256)  # медиана 32

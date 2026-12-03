@@ -12,9 +12,11 @@ from pathlib import Path  # пути
 from hagi.selfdev.unified import Unified  # книга доменов (чтение)
 
 ROOT = Path(__file__).resolve().parents[1]  # корень проекта
+EPS_TARGET = float(__import__("os").environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # целевой уровень дефицита — допуск worst-гейта (та же константа, не новая; TO-CODE 40)
 
 
-def pmi_sigma_tail(a: np.ndarray, ranks=(4, 8, 16)) -> dict:  # (а) хвост сингулярных чисел PMI
+
+def pmi_sigma_tail(a: np.ndarray, ranks=(4, 8, 16, 32)) -> dict:  # (а) хвост сингулярных чисел PMI
     cnt = np.zeros((256, 256), dtype=np.int64); np.add.at(cnt, (a[:-1], a[1:]), 1)  # биграммы
     px = cnt.sum(1, keepdims=True); py = cnt.sum(0, keepdims=True); n = cnt.sum()  # маргиналы
     m = (px > 0) & (py > 0)  # наблюдаемые пары
@@ -24,6 +26,12 @@ def pmi_sigma_tail(a: np.ndarray, ranks=(4, 8, 16)) -> dict:  # (а) хвост 
     S = np.linalg.svd(pmi * w, compute_uv=False)  # сингулярные числа взвешенной PMI
     e = S * S  # энергии
     return {"sigma": [float(x) for x in S[:16]], "tail": {str(r): float(np.sqrt(e[r:].sum())) for r in ranks}, "full_frob": float(np.sqrt(e.sum()))}  # итог
+
+
+def rank_select(tails: dict, eps: float, ranks=(4, 8, 16, 32)) -> tuple[int, float]:  # DERIVED ранг (TO-CODE 40: rank_select_exists): min r с tail_r <= eps
+    for r in ranks:  # по возрастанию
+        if tails.get(str(r), float("inf")) <= eps: return r, float(tails[str(r)])  # первый допустимый
+    return ranks[-1], float(tails.get(str(ranks[-1]), float("inf")))  # не достигнут — максимум (tail_rmax > eps: границы нет, логируется)
 
 
 def bigram_rank_ce(a_tr: np.ndarray, a_ho: np.ndarray, r: int) -> tuple[float, float]:  # CE train/holdout биграммы ранга r
@@ -53,20 +61,22 @@ def h1_plugin_kt(a_tr: np.ndarray, a_ho: np.ndarray) -> dict:  # H1 plug-in vs K
     return {"plugin": ce(pl), "kt": ce(kt), "rare_frac": float(rare.mean()), "deficit_common_kt": ce_m(kt, ~rare), "deficit_rare_kt": ce_m(kt, rare)}  # итог
 
 
-def audit(n_domains: int = 8, max_bytes: int = 262144) -> dict:  # аудит по книге
+def audit(n_domains: int = 8, max_bytes: int = 262144, out_path: Path | None = None) -> dict:  # аудит по книге (out_path — куда записать отчёт)
     u = Unified.load(); k = int(u.model.k)  # книга
     names = sorted(n for n, e in u.domains.items() if isinstance(e, dict) and (e.get("bytes") or 0) > max_bytes // 2 + k and not e.get("rolled_back") and not e.get("degenerate") and not e.get("entropic") and not n.startswith("chat_critique"))  # текстовые
-    out = {"domains": [], "n": len(names)}  # отчёт
+    out = {"domains": [], "n": len(names), "eps_target": EPS_TARGET}  # отчёт
     for nm in names[:: max(1, len(names) // n_domains)][:n_domains]:  # выборка
         a = np.frombuffer(u._domain_bytes(nm, u.domains[nm])[:max_bytes], dtype=np.uint8).astype(np.int64)  # байты
         cut = len(a) // 2; tr, ho = a[:cut], a[cut:]  # обучающая и контрольная половины
-        rec = {"name": nm, "bytes": int(len(a)), "pmi": pmi_sigma_tail(tr), "h1": h1_plugin_kt(tr, ho)}  # запись
+        _pm = pmi_sigma_tail(tr); _r, _tl = rank_select(_pm["tail"], EPS_TARGET)  # хвост и DERIVED ранг
+        rec = {"name": nm, "bytes": int(len(a)), "pmi": _pm, "rank_derived": _r, "tail_at_rank": round(_tl, 4), "h1": h1_plugin_kt(tr, ho)}  # запись
         rec["rank_ce"] = {str(r): dict(zip(("train", "holdout"), bigram_rank_ce(tr, ho, r))) for r in (4, 8, 16, 256)}  # CE по рангам
         out["domains"].append(rec)  # добавить
+    rs = [d["rank_derived"] for d in out["domains"]]; out["rank_derived_median"] = int(np.median(rs)); out["rank_derived_max"] = int(max(rs))  # итог по книге
+    if out_path is not None: out_path.write_bytes(json.dumps(out, ensure_ascii=False, indent=1).encode("utf-8"))  # отчёт в файл
     return out  # итог
 
 
 if __name__ == "__main__":  # запуск
-    rep = audit()  # аудит
+    rep = audit(out_path=ROOT / "checkpoints" / "bigram_skip_audit.json")  # аудит и отчёт
     print(json.dumps(rep, ensure_ascii=False, indent=1))  # печать
-    (ROOT / "checkpoints" / "bigram_skip_audit.json").write_bytes(json.dumps(rep, ensure_ascii=False, indent=1).encode("utf-8"))  # файл

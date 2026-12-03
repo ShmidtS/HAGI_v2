@@ -339,7 +339,9 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
     try:  # профиль под защитой
         rep["profile"] = profile_ingest(); rep["ast_loops"] = len(ast_hotspots())  # профиль и число циклов
         rep["proposals"] = {"reuse_vector": propose_reuse_vectors(), "from_profile": propose_from_profile(rep.get("profile") or {})}  # предложения по профилю
-        try: _u = Unified.load(); rep["adapter_commutativity"] = _u.adapter_bank.commutativity() if getattr(_u, "adapter_bank", None) is not None else None  # некоммутативность адаптеров (Nil_n / F_n)
+        try:  # некоммутативность адаптеров (Nil_n / F_n)
+            from hagi.selfdev.unified import Unified  # живая модель (чтение)
+            _u = Unified.load(); rep["adapter_commutativity"] = _u.adapter_bank.commutativity() if getattr(_u, "adapter_bank", None) is not None else None  # некоммутативность адаптеров (Nil_n / F_n)
         except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
         except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
         try: rep["capacity"] = capacity_probe()  # ёмкость и калибровка (TO-CODE 33/34): M_eff, ECE, G по доменам
@@ -379,6 +381,12 @@ def maybe_selftrace(counter: list[int], every: int | None = None) -> dict[str, A
         try:  # журнал нарушений посылок сертификатов (13h) — для совместного анализа
             from hagi.models.optimal_lm import _CERT_VIOLATIONS; rep["cert_violations"] = list(_CERT_VIOLATIONS[-50:]); rep["cert_violations_total"] = len(_CERT_VIOLATIONS)  # последние 50
         except Exception as e: rep["cert_violations_error"] = repr(e)[:200]  # защита
+        try:  # аудит bigram-скипа (TO-CODE 38–40): DERIVED ранг для следующего load — пересчёт раз в 4 самотрассировки
+            if counter[0] % 4 == 0:  # раз в 4 самотрассировки
+                import importlib.util as _ilu  # импорт скрипта не-пакета
+                _sp = _ilu.spec_from_file_location("bigram_skip_audit", ROOT / "scripts" / "bigram_skip_audit.py"); _m = _ilu.module_from_spec(_sp); _sp.loader.exec_module(_m)  # модуль скрипта
+                _a = _m.audit(n_domains=6, out_path=CKPT / "bigram_skip_audit.json"); rep["skip_rank_derived"] = {"median": _a.get("rank_derived_median"), "eps": _a.get("eps_target")}  # отчёт
+        except Exception as e: rep["skip_rank_error"] = repr(e)[:200]  # не критично
         rep["evolve_summary"] = [{"func": r.get("func"), "attr": r.get("attr"), "committed": r.get("committed"), "evidence": r.get("evidence")} for r in (rep["evolve"].get("bind") or [])]  # краткий журнал решений модели (для совместного анализа)
         try: (CKPT / "self_trace_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1), encoding="utf-8")  # перезаписать отчёт с evolve/violations (self_optimize пишет свою версию без них)
         except Exception: pass  # не критично

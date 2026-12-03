@@ -55,6 +55,15 @@ def swiglu(x: t.Tensor, W_gate: t.Tensor, W_up: t.Tensor, W_down: t.Tensor) -> t
     return (g_act * (x @ W_up)) @ W_down  # произведение и проекция назад
 
 
+def _derived_skip_rank() -> int:  # DERIVED ранг скипа (TO-CODE 40: rank_select_exists): медиана min{r: tail_r <= eps} по книге из аудита
+    import json  # отчёт аудита
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "checkpoints", "bigram_skip_audit.json")  # файл аудита
+    if not os.path.exists(p): return 8  # нет данных — прежний ранг
+    try: r = int(json.load(open(p, encoding="utf-8")).get("rank_derived_median") or 8)  # медиана
+    except Exception: return 8  # повреждён — прежний ранг
+    return max(8, min(32, r))  # границы {8..32}: load с паддингом нулями (тождественный скип)
+
+
 def _bypass_boost_default() -> float:
     """Прибавка к логиту точного словаря по умолчанию: HAGI_BYPASS_BOOST (по умолчанию 8); «0» — выключено."""
     if os.environ.get("HAGI_BYPASS_BOOST", "").strip(): return float(os.environ["HAGI_BYPASS_BOOST"])  # задано явно — прежняя константа (режим совместимости)
@@ -349,7 +358,9 @@ class HagiOptimalLM:
         self.W_loc = p((d, d), 0.08); self.g_loc = t.nn.Parameter(t.ones(d))  # локальная проекция и масштаб
         self.E_bi = p((256, d_bi), 0.08); self.W_bi = p((d_bi, d), 0.08)  # хэш-биграммные вложения
         if use_bigram_logit_skip:  # факторизованный скип в логиты
-            _sr = int(os.environ.get("HAGI_SKIP_RANK", "8"))  # ранг скипа (TO-CODE 39: хвост PMI за рангом 8 — 0.9–1.2 nat, за 16 — 0.6–1.0: ранг 8 — реальное ограничение)
+            _sre = os.environ.get("HAGI_SKIP_RANK", "auto").strip()  # ранг скипа: auto — DERIVED по книге (TO-CODE 40), иначе число
+            _sr = (8 if _sre == "auto" else int(_sre))  # по умолчанию 8; DERIVED подставляет Unified.load
+            if _sre == "auto": _sr = _derived_skip_rank()  # медиана DERIVED ранга из аудита книги (нет аудита — 8) (TO-CODE 39: хвост PMI за рангом 8 — 0.9–1.2 nat, за 16 — 0.6–1.0: ранг 8 — реальное ограничение)
             self.B_u = p((256, _sr), 0.04); self.B_v = p((_sr, 256), 0.04)  # ранг _sr
         self.w_sc = t.nn.Parameter(t.tensor([[0.7] * d, [0.2] * d, [0.1] * d]))  # 3-tap короткая свёртка
         self.W_gq, self.W_gk, self.W_gv = p((d, d), 0.08), p((d, d), 0.08), p((d, d), 0.08)  # GDN уровень 1: запросы, ключи, значения
