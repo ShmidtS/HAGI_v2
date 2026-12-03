@@ -131,3 +131,29 @@ def test_anchor_cat_sign_improvement_is_not_catastrophe():  # регрессия
     hit, _, _ = u._anchor_exceeds(v.copy()); assert not hit, "улучшение опоры принято за катастрофу (знак вреда)"  # не откат
     v2 = u._old_domains_ce_vec()[1]; v2[idx] = pre[idx] + 19.0; v2[:] += 0.5  # хвост УХУДШЕН на 19 nat
     hit2, _, _ = u._anchor_exceeds(v2); assert hit2, "катастрофа (вред >10 nat на 3 % окон) пропущена"  # откат
+
+
+def test_repair_bytes_quotas_aligned_by_name_not_by_position():  # регрессия: sample — подмножество имён вектора (degenerate/entropic отфильтрованы);
+    import numpy as np  # массивы                                                            # прежде требовалось len(bounds) == len(sample)+1 — всегда ложь, границы шли со сдвигом и квоты доставались чужим доменам
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.REPAIR_BYTES = 3000; u.REPAIR_SHARE = "sqrt"; u.REPAIR_COST = "anchor"; u.REPAIR_TOP_SHARE = 0.0; u.REPAIR_FLOOR = 0; u.REPAIR_SKIP_RANDOM = False; u.WORST_TOL_ROLLBACK = 0.25; u.RANDOM_CE = 4.0  # настройки
+    u.model = type("M", (), {"k": 8})(); A, B, C = "domA", "domB", "domC"; u.domains = {A: {"gate_anchor": 1.0}, B: {"gate_anchor": 1.0}, C: {"gate_anchor": 1.0}}  # опоры
+    b = [0, 282, 564, 846]; u._vec_bounds = b; u._vec_names = [A, B, C]  # вектор по A, B, C
+    pre = np.full(846, 1.0); post = np.full(846, 1.0); post[282:564] = 3.0  # B забыт (+2) — но B НЕ в sample; A и C целы
+    u._domain_bytes = lambda nm, e, A=A, C=C: (bytes(range(256)) * 16) if nm == A else bytes((i * 7) % 256 for i in range(4000))  # байты доменов (текст): A — периодический, C — другой
+    sample = [A, C]; per_domain = {A: 4000, C: 4000}; quotas = []  # B отфильтрован (degenerate)
+    out = u._repair_bytes(sample, post, pre, per_domain, quotas)  # байты ремонта
+    assert len(out) > 0, "нет байтов ремонта"  # что-то есть
+    # квоты ∝ sqrt(cost): A ~ sqrt(2) , C ~ sqrt(0.5) → A получает больше половины, C — меньше; при сдвиге на B было бы наоборот
+    assert quotas[0] <= quotas[1] * 1.5 and quotas[1] <= quotas[0] * 1.5, quotas  # A и C целы — квоты равны; при сдвиге границ C получил бы стоимость B (x√2)
+
+
+def test_tail_harm_beyond_D_trips_gate_below_cat_frac():  # регрессия ns_0993: 4 окна по 68 nat (cat_frac 1.4 % < 2 %, клип ±1 прячет) дали рост 1.47 nat на ns_0333 и приём прошёл;
+    import numpy as np  # массивы                                                           # правило: Σ(вред − D)₊/n > tol — откат (вклад хвоста в средний вред)
+    from hagi.selfdev.unified import Unified  # класс
+    for n_tail, expect in ((4, False), (12, True)):  # число окон с вредом 68 nat из 2000
+        u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02; u.WORST_GATE_BONF = 0  # гейт
+        u.WORST_STRATIFY_BYPASS = False; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False; u.domains = {"txt": {"bytes": 4096}}; u._h1 = lambda nm, e: (4.0, False)  # без стратификации
+        rng = np.random.default_rng(4); pre = rng.normal(2.0, 1.0, 2000); post = pre + rng.normal(0.0, 0.3, 2000); post[rng.choice(2000, n_tail, replace=False)] += 68.0  # хвост
+        lay = lambda v: (v, np.array([0, 2000]), ["txt"]); u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, 2000]); u._vec_names = ["txt"]  # раскладка и замер
+        got = u._worst_exceeds(lay(pre), "new"); assert got is expect, (n_tail, got, u._worst_decision)  # вердикт

@@ -916,16 +916,16 @@ class Unified:
         sample = [nm for nm in (list(probe_names) if probe_names else list(names[:8])) if not (self.domains.get(nm) or {}).get("degenerate") and not (self.domains.get(nm) or {}).get("entropic")]  # домены ремонта: без вырожденных (бинарные байты в ретрейне — источник разрушения) и шумовых
         per_domain = {n: len(self._domain_bytes(n, self.domains[n])) for n in sample if n in self.domains}  # длины доменов
         sets = []  # обучающие окна: список пар (X, y) по доменам
-        _rb = getattr(self, "_vec_bounds", None); _wi = -1  # индекс худшего домена: наибольший прирост CE (после − до) по окнам гейта
-        if probe_post is not None and pre_vec is not None and _rb is not None and len(_rb) == len(sample) + 1 and len(probe_post) == len(pre_vec):  # раскладка совпадает с выборкой
-            _wi = int(np.argmax([float(np.mean(probe_post[int(_rb[i]):int(_rb[i + 1])])) - float(np.mean(pre_vec[int(_rb[i]):int(_rb[i + 1])])) for i in range(len(sample))]))  # худший
+        _rb = getattr(self, "_vec_bounds", None); _rn = list(getattr(self, "_vec_names", []) or []); _wi = -1; _wseg = None  # индекс и срез худшего домена: наибольший прирост CE (после − до) по окнам гейта
+        if probe_post is not None and pre_vec is not None and _rb is not None and len(_rb) == len(_rn) + 1 and all(nm in _rn for nm in sample) and len(probe_post) == len(pre_vec):  # sample — подмножество имён вектора (прежнее условие len(_rb) == len(sample)+1 при отфильтрованных доменах всегда ложно: худший не находился)
+            _segs = [(int(_rb[_rn.index(nm)]), int(_rb[_rn.index(nm) + 1])) for nm in sample]; _wi = int(np.argmax([float(np.mean(probe_post[a:b])) - float(np.mean(pre_vec[a:b])) for a, b in _segs])); _wseg = _segs[_wi]  # худший и его срез
         for name in sample:  # по выбранным доменам
             d = self._domain_bytes(name, self.domains[name])  # байты домена
             if len(d) < m.k + 64:  # короче контекста + 64 байта
                 continue  # пропустить
             _pos = rng.integers(0, len(d) - m.k - 1, 256)  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
             if self.REPAIR_WORST_TARGETED and probe_post is not None and pre_vec is not None and len(probe_post) == len(pre_vec) and sample.index(name) == _wi:  # ХУДШИЙ домен: окна с наибольшим ухудшением (после − до), а не случайные
-                _d = np.asarray(probe_post[int(_rb[_wi]):int(_rb[_wi + 1])]) - np.asarray(pre_vec[int(_rb[_wi]):int(_rb[_wi + 1])])  # ухудшение по окнам гейта
+                _d = np.asarray(probe_post[_wseg[0]:_wseg[1]]) - np.asarray(pre_vec[_wseg[0]:_wseg[1]])  # ухудшение по окнам гейта (срез худшего по имени)
                 _st = self._gate_window_starts(len(d), len(_d), m.k)  # начала окон гейта (та же сетка)
                 if len(_st) == len(_d): _pos = _st[np.argsort(-_d)[:max(64, 256 // 2)]]  # половину квоты — самым ухудшенным окнам
             X, y = self._windows(name, _pos)  # окна  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
@@ -1525,11 +1525,14 @@ class Unified:
         if post_vec is None or pre_vec is None or len(post_vec) != len(pre_vec):  # векторов нет — поровну
             share = [1.0] * len(sample); costs = [1.0] * len(sample)  # равные веса (стоимости равны — худшего нет)
         else:  # векторы есть
-            real_bounds = getattr(self, "_vec_bounds", None)  # границы, записанные последним замером вектора
-            bounds = _np.asarray(real_bounds) if (real_bounds is not None and len(real_bounds) == len(sample) + 1) else _np.cumsum([0] + [min(256, max(0, u)) for u in usable])  # реальные границы доменов в векторе (или оценка до 256 окон)
+            real_bounds = getattr(self, "_vec_bounds", None); real_names = list(getattr(self, "_vec_names", []) or [])  # границы и ИМЕНА доменов последнего замера вектора
+            _align = real_bounds is not None and len(real_bounds) == len(real_names) + 1 and all(nm in real_names for nm in sample)  # sample — подмножество имён вектора (degenerate/entropic отфильтрованы): срезы берутся по индексу ИМЕНИ
+            _rb = _np.asarray(real_bounds) if _align else _np.cumsum([0] + [min(256, max(0, u)) for u in usable])  # реальные границы вектора (или оценка до 256 окон, когда имён нет)
+            bounds = _np.cumsum([0] + [int(_rb[real_names.index(nm) + 1] - _rb[real_names.index(nm)]) for nm in sample]) if _align else _rb  # кумулятивные границы ПО SAMPLE (плотно); прежде требовалось len(real_bounds) == len(sample) + 1 — при 213 отфильтрованных доменах всегда ложь, границы шли со сдвигом 26 окон/домен: квоты ремонта доставались ЧУЖИМ доменам (ns_0256 получал 40 % бюджета, свежие ns_0983–0988 — 700 байт)
+            segs = [(int(_rb[real_names.index(nm)]), int(_rb[real_names.index(nm) + 1])) for nm in sample] if _align else [(int(bounds[i]), int(bounds[i + 1])) for i in range(len(sample))]  # срез (a, b) каждого домена sample в векторе
             costs = []  # c_i по доменам
             for i in range(len(sample)):  # по доменам
-                a, b = int(bounds[i]), int(bounds[i + 1])  # срез окон домена i
+                a, b = segs[i]  # срез окон домена i (по имени в векторе)
                 c = float(post_vec[a:b].mean() - pre_vec[a:b].mean()) if b > a else 0.0  # прирост CE: mean(post) − mean(pre)
                 if self.REPAIR_COST == "anchor":  # стоимость от ОПОРЫ (накопленное забывание домена, а не только за приём): забытый домен получает приоритет ремонта
                     _an = (self.domains.get(sample[i]) or {}).get("gate_anchor")  # опора домена
@@ -1558,7 +1561,7 @@ class Unified:
             _others = _w.copy(); _others[_i] = 0.0; _others = (_others / _others.sum() * _rest) if _others.sum() > 0 else _others; _others[_i] = self.REPAIR_TOP_SHARE; share = _others  # доля top-1 не меньше REPAIR_TOP_SHARE
         quotas = (share / share.sum() * total).astype(int) if share.sum() > 0 else _np.zeros(len(sample), dtype=int)  # квоты байтов: n_i = sqrt(c_i)·N / Σ_j sqrt(c_j)
         if self.REPAIR_FLOOR > 0 and post_vec is not None and pre_vec is not None and len(post_vec) == len(pre_vec):  # ПОЛ байтов для сильно забытых доменов: мелкий домен (5 КБ) при квоте ∝ √Δ получает ~650 Б и не восстанавливается; worst-откат по ним — 58/39 последних
-            _cst = costs if self.REPAIR_COST == "delta" else [max(costs[i], (float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean() - ((self.domains.get(sample[i]) or {}).get("gate_anchor") or float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean()))) if (b := int(bounds[i + 1])) > (a := int(bounds[i])) and (self.domains.get(sample[i]) or {}).get("gate_anchor") is not None else 0.0)) for i in range(len(sample))]  # стоимость (та же, что в долях)
+            _cst = costs if self.REPAIR_COST == "delta" else [max(costs[i], (float(post_vec[segs[i][0]:segs[i][1]].mean() - ((self.domains.get(sample[i]) or {}).get("gate_anchor") or float(post_vec[int(bounds[i]):int(bounds[i + 1])].mean()))) if (b := int(bounds[i + 1])) > (a := int(bounds[i])) and (self.domains.get(sample[i]) or {}).get("gate_anchor") is not None else 0.0)) for i in range(len(sample))]  # стоимость (та же, что в долях)
             for i in range(len(sample)):  # по доменам
                 if _cst[i] > self.WORST_TOL_ROLLBACK: quotas[i] = max(int(quotas[i]), min(self.REPAIR_FLOOR, usable[i]))  # не меньше пола (не больше, чем есть байтов)
         if share_out is not None: share_out[:] = [int(q) for q in quotas]  # отдать квоты по доменам (для диагностики отдачи ремонта; на выбор байтов не влияет)
@@ -1988,8 +1991,9 @@ class Unified:
         _harm = float(np.clip(-_d_s, -1.0, 1.0).mean())  # средний клипнутый вред окна
         beyond = bool((_harm - _r1) - self.WORST_TOL_ROLLBACK > 0.0)  # сертифицированный вред: нижняя граница прироста > tol
         _cat_frac = float(np.mean(-_d_s > self.WORST_CAT_D)) if len(_d_s) else 0.0  # доля катастрофических окон (вред > WORST_CAT_D nat): клип их прячет (цена clipped-границы)
-        beyond = bool(beyond or _cat_frac > self.WORST_CAT_FRAC)  # эвристика (FREE): катастрофа на достаточной доле окон — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
-        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+        _tail = float(np.mean(np.maximum(-_d_s - self.WORST_CAT_D, 0.0))) if len(_d_s) else 0.0  # вклад хвоста в средний вред: Σ(вред − D)₊/n (nat на окно); клип ±1 прячет 5 окон по 60 nat = 1 nat на среднее (ns_0993: рост 1.47 на ns_0333 принят при cat_frac 1.8 % < 2 %)
+        beyond = bool(beyond or _cat_frac > self.WORST_CAT_FRAC or _tail > self.WORST_TOL_ROLLBACK)  # эвристика (FREE): катастрофа на достаточной доле окон ИЛИ хвост сверх D больше tol — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
