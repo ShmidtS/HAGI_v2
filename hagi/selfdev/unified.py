@@ -844,6 +844,8 @@ class Unified:
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
+    WORST_CAT_D = float(os.environ.get("HAGI_WORST_CAT_D", "10.0"))  # вред окна (nat), считаемый катастрофическим (FREE; обычный приём: b до 8.7 nat, cat 7 % при пороге 3 — не катастрофа)
+    WORST_CAT_FRAC = float(os.environ.get("HAGI_WORST_CAT_FRAC", "0.02"))  # доля катастрофических окон для отката (FREE; ns_0857: b 40 nat, sig2 54–109, прирост 1.5–2.0 — принято из-за клипа)
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
     WORST_SKIP_ENTROPIC = os.environ.get("HAGI_WORST_SKIP_ENTROPIC", "1") == "1"  # домены БЕЗ СТРУКТУРЫ (энтропия 1-го порядка >= 0.985·ln256 — свойство данных, а не модели) не судят в worst-гейте: у шума нечего забывать, CE на нём лишь колеблется вокруг равномерного
     ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
@@ -1965,12 +1967,19 @@ class Unified:
         # односторонний хвост <= симметричного, граница никогда не слабее прежней EB с b = max|d|). При тяжёлом хвосте
         # (|d| до 6–14 nat) EB-радиус 0.9–2.1 пропускал прирост наихудшего домена 1.8 nat (mean_gate_blind);
         # Clipped c = 1.0 (априорная константа) даёт b = 2c и измеренный отрицательный хвост.
-        _cm = float(np.clip(_d_s, None, 1.0).mean())  # среднее клипнутого выигрыша (d = до − после)
+        _cm = float(np.clip(_d_s, None, 1.0).mean())  # среднее клипнутого выигрыша (диагностика)
         # Откат — если НИЖНЯЯ граница прироста mean(D) − radius > tol (PairedGain.worst_gate_false_rollback_le, D = −d).
         # Прежнее −lcb давало ВЕРХНЮЮ границу (growth + radius + tail > tol — истинно при любом growth ≥ 0:
         # три дня нулевых приёмов текста с 561bc8a). Отсутствие доказательства улучшения — не доказательство вреда.
-        beyond = bool((_cl_scored - 2.0 * _cm) - self.WORST_TOL_ROLLBACK > 0.0)  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
-        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+        # Правило по теореме (D = вред = post − pre = −d; clip D ∈ [−c, c], c = 1): откат, если mean(clip D) − radius' > tol.
+        # радиус ' — из клипнутой дисперсии (paired_margin_eb_clipped, b = 2c); хвост tail в правиле НЕ участвует (он — в посылке теоремы о ложном откате).
+        # Прежняя запись через _cl (gain-lcb с односторонним клипом сверху и вычитанием tail) пропускала вред: ns_0857 принят с приростом 2.0 nat (tail ~1 съедал хвост).
+        _r1, _ = paired_margin_eb_clipped(-_d_s, c=1.0, n_states=_n_st, delta=0.05)  # радиус по вреду (тот же клип)
+        _harm = float(np.clip(-_d_s, -1.0, 1.0).mean())  # средний клипнутый вред окна
+        beyond = bool((_harm - _r1) - self.WORST_TOL_ROLLBACK > 0.0)  # сертифицированный вред: нижняя граница прироста > tol
+        _cat_frac = float(np.mean(-_d_s > self.WORST_CAT_D)) if len(_d_s) else 0.0  # доля катастрофических окон (вред > WORST_CAT_D nat): клип их прячет (цена clipped-границы)
+        beyond = bool(beyond or _cat_frac > self.WORST_CAT_FRAC)  # эвристика (FREE): катастрофа на достаточной доле окон — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
+        self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:

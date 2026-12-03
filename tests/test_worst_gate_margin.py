@@ -81,3 +81,16 @@ def test_clipped_gate_rollback_only_on_certified_growth():  # знак гран�
         lay = lambda v: (v, np.array([0, 2000]), ["txt"])  # раскладка одного домена
         u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, 2000]); u._vec_names = ["txt"]  # замер «после» — заглушка
         assert u._worst_exceeds(lay(pre), "new") is expect, (growth, u._worst_decision)  # вердикт по знаку границы
+
+
+def test_catastrophic_tail_trips_gate():  # катастрофа: 5 % окон с вредом 40 nat — откат и без сертификата (клип прячет хвост); 7 % окон по 5 nat — не катастрофа
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    for cat, expect in ((40.0, True), (5.0, False)):  # магнитуда вреда на 5–7 % окон
+        u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02  # гейт
+        u.WORST_GATE_BONF = 0; u.WORST_STRATIFY_BYPASS = False; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False  # без стратификации
+        u.domains = {"txt": {"bytes": 4096}}; u._h1 = lambda nm, e: (4.0, False)  # домен
+        rng = np.random.default_rng(2); pre = rng.normal(2.0, 1.0, 2000); post = pre + rng.normal(0.0, 0.3, 2000); post[rng.choice(2000, 100, replace=False)] += cat  # хвост
+        lay = lambda v: (v, np.array([0, 2000]), ["txt"])  # раскладка
+        u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, 2000]); u._vec_names = ["txt"]  # замер «после»
+        assert u._worst_exceeds(lay(pre), "new") is expect, (cat, u._worst_decision)  # вердикт
