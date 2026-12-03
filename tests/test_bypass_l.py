@@ -185,3 +185,13 @@ def test_bypass_save_drops_dead_entries_bitwise_neutral():  # мёртвые з�
     with t.no_grad(): assert t.equal(m.logits(X), ref), "логиты изменились"  # побитно те же
     os.environ["HAGI_BYPASS_DROP_DEAD"] = "0"; m.bypass_t5[bytes([250]) * 5] = [1, 5, True]; m.bypass_save(p, m.bypass_t5, 5); assert len(m.bypass_load(p, 5)) == 101  # режим совместимости
     os.environ["HAGI_BYPASS_DROP_DEAD"] = "1"  # вернуть
+
+
+def test_bypass_formula_stable_for_huge_logits():  # β* в лог-области: логиты > 88 (exp переполнял float32 -> inf − inf = NaN в контроле, ns_0941/ns_0951) не дают NaN
+    import torch as t  # тензоры
+    import hagi.models.optimal_lm as M  # модель
+    m = M.HagiOptimalLM(dim=16, hidden=8); m.bypass_boost = -1.0; m.bypass_t5 = {b"abcde": [7, 9, False]}  # уверенный словарь
+    lg = t.full((1, 8, 256), -50.0); lg[0, :, 7] = 200.0; lg[0, 4, 7] = -300.0  # огромные логиты
+    x = t.zeros((1, 8), dtype=t.long); x[0, 0:5] = t.tensor(list(b"abcde"))  # контекст
+    with t.no_grad(): out = m.bypass_apply(x, lg)  # применить обход
+    assert not t.isnan(out).any() and t.isfinite(out).all(), "NaN в обходе при больших логитах"  # конечные логиты

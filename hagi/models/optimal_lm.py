@@ -771,12 +771,13 @@ class HagiOptimalLM:
             with t.no_grad():  # без графа
                 _r = t.as_tensor(rows, device=lg.device); _c = t.as_tensor(cols, device=lg.device); _p = t.as_tensor(preds, device=lg.device)  # индексы ответов
                 _lg = lg[_r, _c].float(); _zs = _lg.gather(1, _p[:, None]).squeeze(1)  # логиты позиций и логит ответа словаря
-                _zother = t.exp(_lg).sum(1) - t.exp(_zs)  # Z¬S — сумма остальных
+                _ps = t.softmax(_lg.float(), dim=1).gather(1, _p[:, None]).squeeze(1)  # P(S) по сырым логитам (softmax численно устойчив: exp(logit > 88) = inf в float32 давал inf − inf = NaN в контроле — ns_0941/ns_0951)
+                _log_zother = (_zs + t.log((1.0 / _ps.clamp(1e-30, 1.0) - 1.0).clamp_min(1e-30)))  # ln Z¬S = ln Z_S + ln(1/P(S) − 1), весь расчёт в лог-области: прежнее exp(Σ lg) переполнялось при |lg| > 88 (inf − inf = NaN в контроле — ns_0941/ns_0951)
                 _eps = t.as_tensor(epses, device=lg.device, dtype=t.float32)  # цель по позициям
-                beta = t.log1p(-_eps) + t.log(_zother.clamp_min(1e-30)) - t.log(_eps) - _zs  # β* по позиции
+                beta = t.log1p(-_eps) + _log_zother - t.log(_eps) - _zs  # β* по позиции
                 _w = t.as_tensor(vals, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
                 _add = beta  # прибавка = β* без веса: вес словаря входит в ЦЕЛЬ (ε_w = 1 − w(1−ε)), поэтому P(S) = w(1−ε) точно (замечание 16b: ln w в логите занижал бы цель)
-                ps = t.exp(_zs + _add) / (t.exp(_zs + _add) + _zother)  # P(S) после прибавки
+                ps = t.sigmoid((_zs + _add) - _log_zother)  # P(S) после прибавки (лог-область)
                 cert_check(bool((ps - (1.0 - _eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
                 vals = _add.clamp_min(0.0).tolist()  # отрицательная прибавка (словарь и так увереннее цели) — не убавлять
         if not formula: vals = [boost * v for v in vals]  # константный режим: прибавка = boost · вес словаря
