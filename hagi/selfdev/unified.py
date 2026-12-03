@@ -953,6 +953,8 @@ class Unified:
                 # уйти в минус, пока один домен остаётся забытым
                 if post <= pre + self.FORGET_TOL and (worst is None or worst <= self.WORST_TOL):  # post <= pre + 0 и worst <= WORST_TOL
                     break  # стоп
+                if worst is not None and worst > self.WORST_CAT_D:  # катастрофический домен (вред > WORST_CAT_D nat): переучивание старых байт не чинит взрыв — стоп без раундов (ns_0870: 6 раундов, worst_after 11.4)
+                    break  # стоп
                 snap = [q.detach().clone() for q in m.params()]  # снимок всех параметров для отката
                 quotas: list = []  # квоты байтов по доменам (диагностика отдачи ремонта)
                 old_bytes = self._repair_bytes(sample, probe_post, pre_vec, per_domain, quotas)  # байты ремонта: доля каждого домена ∝ sqrt(прироста его CE), всего <= REPAIR_BYTES
