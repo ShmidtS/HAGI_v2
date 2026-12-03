@@ -37,7 +37,7 @@ import time  # замер длительности шагов обучения �
 import math  # математические функции
 import os  # переменные окружения
 ROPE_DYADIC_Q = int(os.environ.get("HAGI_ROPE_DYADIC_Q", "0"))  # диадические углы RoPE: q (>= 12 — ошибка 7.7e-4 < BF16); 0 — точные cos/sin (без замера не переключать)
-if 0 < ROPE_DYADIC_Q < 12: print(f"Предупреждение: HAGI_ROPE_DYADIC_Q={ROPE_DYADIC_Q} < 12 — ошибка блока 2π/2^{ROPE_DYADIC_Q + 1} выходит за бюджет TO-CODE 42а (ниже BF16-округления только при q >= 12)", file=__import__("sys").stderr, flush=True)  # TO-CODE 43
+if 0 < ROPE_DYADIC_Q < 12: print(f"Предупреждение: HAGI_ROPE_DYADIC_Q={ROPE_DYADIC_Q} < 12 — ошибка блока 2π/2^{ROPE_DYADIC_Q + 1} выходит за бюджет TO-CODE 42а (ниже BF16-округления только при q >= 12)", file=__import__("sys").stderr, flush=True)  # ТО-КОД 43: бюджет только при q >= 12
 import json  # чтение и запись JSON
 from pathlib import Path  # пути к файлам
 from typing import Any  # тип Any для аннотаций
