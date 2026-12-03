@@ -98,3 +98,15 @@ def test_rope_dyadic_angles_close_to_exact():  # TO-CODE 42а: диадичес�
     M.ROPE_DYADIC_Q = 12; r1 = m._rope(e.clone(), 5, e.device); M.ROPE_DYADIC_Q = 0  # диадические q=12 и возврат
     err = float((r1 - r0).norm() / r0.norm()); assert err <= 2 * math.pi / 2 ** 13 + 1e-5, err  # граница rot2_sub_le (по норме всего тензора)
     assert float((m._rope(e.clone(), 5, e.device) - r0).abs().max()) == 0.0, "q=0 не вернул точные углы"  # возврат
+
+
+def test_save_keeps_bypass_dicts_only_in_bin_files(tmp_path, monkeypatch):  # unified.pt не дублирует t5/t3 (256 МБ из 403): словари — в bypass_t5/t3.bin, load читает их прежде всего
+    import os  # пути
+    from hagi.selfdev import unified as U  # книга
+    monkeypatch.setenv("HAGI_SANDBOX", "0"); monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # запись разрешена во временный каталог
+    monkeypatch.setattr(U, "_unified_pt", lambda: tmp_path / "unified.pt")  # путь модели
+    u = U.Unified(); u.model.bypass_t5 = {b"abcde": [1, 3, 0], b"fghij": [2, 5, 0]}; u.model.bypass_t3 = {b"xyz": [7, 4, 0]}  # словари
+    u.save(); st = __import__("torch").load(tmp_path / "unified.pt", weights_only=False)  # сохранить и прочитать
+    assert set(st["bypass"]) == {"boost"} and (tmp_path / "bypass_t5.bin").exists() and (tmp_path / "bypass_t3.bin").exists(), st["bypass"].keys()  # в pt только прибавка
+    monkeypatch.setattr(U.Unified, "load", U.Unified.load)  # загрузка
+    u2 = U.Unified.load(); assert u2.model.bypass_t5 == u.model.bypass_t5 and u2.model.bypass_t3 == u.model.bypass_t3  # словари восстановлены из бинарных файлов

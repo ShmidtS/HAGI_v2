@@ -714,10 +714,10 @@ class HagiOptimalLM:
         n = len(self.bypass_l) - len(keep); self.bypass_fail = {k: f for k, f in self.bypass_fail.items() if k in keep}; self.bypass_l = keep  # заменить (отказы — только живых записей)
         return n  # сколько удалено
 
-    def bypass_save(self, path, d: dict | None = None) -> None:  # словарь обхода — компактный бинарный файл (ключ L байтов + прогноз + счёт + сбой), JSON слишком велик; по умолчанию дальний
+    def bypass_save(self, path, d: dict | None = None, L: int | None = None) -> None:  # словарь обхода — компактный бинарный файл (ключ L байтов + прогноз + счёт + сбой), JSON слишком велик; по умолчанию дальний
         """Сохранить словарь обхода в бинарный файл: заголовок (длина ключа, число записей), затем записи ключ/прогноз/счёт/сбой подряд."""
         import struct  # упаковка записей
-        d = self.bypass_l if d is None else d; L = len(next(iter(d))) if d else BYPASS_L  # словарь и длина его ключа
+        d = self.bypass_l if d is None else d; L = int(L or (len(next(iter(d))) if d else BYPASS_L))  # словарь и длина его ключа (для пустого — аргумент или BYPASS_L)
         out = bytearray(struct.pack("<BH", L, len(d) & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
         out += struct.pack("<I", len(d))  # полное число записей
         for k, v in d.items(): out += k + struct.pack("<BH", v[0], min(v[1], 65535) & 0xFFFF) + bytes([1 if v[2] else 0])  # запись
@@ -1518,7 +1518,7 @@ class MirrorHedgeStreamPredictor:
             h = 0  # накапливаемый хэш контекста
             for b in self.hist[-order:]: h = (h * 257 + b) & 0xFFFFFFFFFFFFFFFF  # хэш
             row = self.ctx[order - 1].setdefault(h, {}); row[s] = row.get(s, 0) + 1  # счётчик
-        self.hist.append(s); self.hist = self.hist[-16:]  # обрезать
+        self.hist.append(s); self.hist = self.hist[-max(16, BYPASS_L):]  # обрезать (не короче дальнего ключа обхода: иначе словарь L=24 — главный вклад — молчит в потоке)
         n_l = len(self.long_hist)  # позиция нового байта в длинной истории
         for kl in (6, 4, 3):  # якоря LZP: ключ = последние kl байтов ДО нового байта
             if n_l >= kl:  # ключ помещается

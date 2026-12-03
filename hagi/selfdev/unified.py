@@ -2107,9 +2107,11 @@ class Unified:
             # только до перезапуска; после load модель теряла его (хвосты 0.66 -> 1.21).
             st["blocks"] = [[p_.detach().cpu() for p_ in blk] for blk in getattr(self.model, "blocks", [])]  # список блоков — списки тензоров
         if hasattr(self.model, "bypass_t5"):  # у модели есть точный обход
-            st["bypass"] = {"boost": self.model.bypass_boost,  # прибавка к логиту
-                            "t5": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t5.items()],  # 5-байтовый словарь: ключ в hex, предсказание, счёт, сбой
-                            "t3": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t3.items()]}  # 3-байтовый словарь
+            _in_pt = os.environ.get("HAGI_BYPASS_IN_PT", "0") == "1"  # словари t5/t3 внутри unified.pt (режим совместимости); иначе — только в bypass_t5/t3.bin, которые load читает прежде всего: 256 МБ из 403 были дублем
+            st["bypass"] = {"boost": self.model.bypass_boost}  # прибавка к логиту; словари — в бинарных файлах (либо в pt при HAGI_BYPASS_IN_PT=1)
+            if _in_pt: st["bypass"].update({"t5": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t5.items()], "t3": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t3.items()]})  # 5-байтовый словарь: ключ в hex, предсказание, счёт, сбой; и 3-байтовый
+            if hasattr(self.model, "bypass_save"):  # бинарные словари — компактно (load заменяет ими содержимое pt)
+                for _nm, _d in (("bypass_t5.bin", self.model.bypass_t5), ("bypass_t3.bin", self.model.bypass_t3)): (CKPT_DIR / _nm).parent.mkdir(parents=True, exist_ok=True); (CKPT_DIR / _nm).unlink(missing_ok=True); self.model.bypass_save(CKPT_DIR / _nm, _d, 5 if "t5" in _nm else 3)  # записать (длина ключа — и для пустого словаря)
         st["spike_k"] = getattr(self.model, "spike_k", None)  # порог спайкинга (None — выключен): режим переживает перезапуск
         if hasattr(self.model, "bypass_l") and self.model.bypass_l: (CKPT_DIR / "bypass_l.bin").unlink(missing_ok=True); self.model.bypass_save(CKPT_DIR / "bypass_l.bin")  # дальний словарь  # дальний словарь — рядом с состоянием (JSON слишком велик)
         if hasattr(self.model, "bypass_l") and self.model.bypass_l and hasattr(self.model, "bypass_fail_save"): self.model.bypass_fail_save(CKPT_DIR / "bypass_fail.bin")  # отказы (надёжность записей) — только с дальним словарём (в песочнице l пуст — не писать)
@@ -2289,8 +2291,8 @@ class Unified:
             u.model.spike_k = st["spike_k"]  # восстановить порог спайкинга
         if "bypass" in st and hasattr(u.model, "bypass_t5"):  # в состоянии сохранён точный обход
             u.model.bypass_boost = (-1.0 if float(st["bypass"]["boost"]) == 8.0 else float(st["bypass"]["boost"]))  # прибавка; 8 — прежнее умолчание (константа) -> формула β* (BypassBoost), иное заданное значение сохраняется
-            u.model.bypass_t5 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t5"]}  # восстановить 5-байтовый словарь
-            u.model.bypass_t3 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t3"]}  # и 3-байтовый  # восстановить его
+            if "t5" in st["bypass"]: u.model.bypass_t5 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t5"]}  # 5-байтовый словарь из pt (режим совместимости)
+            if "t3" in st["bypass"]: u.model.bypass_t3 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t3"]}  # и 3-байтовый из pt
         if hasattr(u.model, "bypass_l"): u.model.bypass_l_load(CKPT_DIR / "bypass_l.bin")  # дальний словарь из бинарного файла (нет — пустой)
         if hasattr(u.model, "bypass_fail_load"): u.model.bypass_fail_load(CKPT_DIR / "bypass_fail.bin")  # отказы
         for _nm, _attr, _ln in (("bypass_t5.bin", "bypass_t5", 5), ("bypass_t3.bin", "bypass_t3", 3)):  # 5- и 3-байтовый словари по ВСЕЙ книге (полнее, чем JSON состояния: там — только обучающая часть доменов)
