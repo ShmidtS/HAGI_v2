@@ -198,6 +198,7 @@ def _param_name(model, q) -> str:  # имя параметра q модели п
 def _round8(x: Any) -> Any:  # округлить числа с плавающей точкой до 8 значащих цифр
     """Относительная погрешность не выше 5e-8 — в 10^4 раз меньше допусков ремонта (0.003 ната)."""
     if isinstance(x, float):  # число с плавающей точкой
+        if x != x or x in (float("inf"), float("-inf")): return None  # NaN/inf недопустимы в JSON (валидный JSON — только null; ns_0941: ce = NaN в книге)
         return float(f"{x:.8g}")  # 8 значащих цифр (float, чтобы тип сохранился)
     if isinstance(x, list):  # список
         return [_round8(v) for v in x]  # округлить каждый элемент
@@ -480,7 +481,8 @@ class Unified:
         _tp = time.perf_counter()  # начало ремонта забывания
         old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)  # обучение (режим реплея снимается в finally)
         _post_vec = None  # worst-гейт сам измерит вектор (подмена _old_domains_ce в тестах не должна теряться)
-        regression = bool(entry.get("reused_negative")) or bool(  # доказанный отрицательный сертификат: откат без повторного обучения; иначе — регрессия есть, если ...
+        _nonfinite = any((not r.get("val_ok", True)) or not math.isfinite(float(r.get("best_holdout_ce") if r.get("best_holdout_ce") is not None else 0.0)) for r in reps) if reps else False  # контроль нового домена вернул не число: веса после train непроверяемы — откат (ns_0941 принят с ce = NaN)
+        regression = _nonfinite or bool(entry.get("reused_negative")) or bool(  # доказанный отрицательный сертификат: откат без повторного обучения; иначе — регрессия есть, если ...
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
             and (old_ce_post > old_ce_pre * 1.25  # ... и CE_после > 1.25·CE_до (среднее) ...
                  or self._worst_exceeds(pre_layout, source, _post_vec)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)

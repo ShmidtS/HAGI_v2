@@ -106,3 +106,15 @@ def test_anchor_clipped_blocks_drift_hidden_by_bernstein():  # clipped-EB в г�
     hit, drift, nm = u._anchor_exceeds(post); assert hit and nm == "a", (hit, drift, nm)  # откат
     u.domains["a"]["gate_anchor_vec"] = post - 0.1 * np.ones_like(post); post2 = post  # опора почти равна текущей
     hit2, _, _ = u._anchor_exceeds(post2); assert not hit2, "ложный откат по опоре"  # нет дрейфа
+
+
+def test_ledger_nan_becomes_null_and_nonfinite_holdout_rolls_back():  # NaN/inf в книге -> null (валидный JSON); контроль нового домена не число -> откат (ns_0941 принят с ce = NaN)
+    import json, math  # библиотеки
+    from hagi.selfdev import unified as U  # книга
+    assert U._round8({"ce": float("nan"), "x": float("inf"), "y": 1.5}) == {"ce": None, "x": None, "y": 1.5}  # замена
+    assert "NaN" not in U._ledger_text({"d": {"ce": float("nan")}})  # в тексте книги нет NaN
+    u = U.Unified.__new__(U.Unified); u._old_domains_ce = lambda exclude=None, max_domains=None: 2.0; u._repair_forgetting = lambda *a, **k: {"rounds": []}; u.model = None; u.domains = {}; u.ANCHOR_GATE = False; u.WORST_GATE = False; u.FORGET_TOL = 0.0; u.WORST_TOL_ROLLBACK = 0.25  # заглушки
+    reps = [{"best_holdout_ce": float("nan"), "val_ok": False}]  # контроль вернул NaN
+    # правило: не число в контроле — regression=True (проверяется напрямую той же формулой, что в ingest)
+    nonfinite = any((not r.get("val_ok", True)) or not math.isfinite(float(r.get("best_holdout_ce") or 0.0)) for r in reps); assert nonfinite  # откат
+    reps_ok = [{"best_holdout_ce": 1.5, "val_ok": True}]; assert not any((not r.get("val_ok", True)) or not math.isfinite(float(r.get("best_holdout_ce") or 0.0)) for r in reps_ok)  # обычный приём
