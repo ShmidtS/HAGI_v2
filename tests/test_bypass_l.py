@@ -1,6 +1,7 @@
 """Дальний словарь (ключ 24 байта): точные повторы за пределами 5-байтового контекста.
 fit хранит только повторённые контексты; apply повышает вероятность ответа до цели 1−ε_L и причинен;
 save/load — побитно."""
+import tempfile  # временный каталог
 import numpy as np  # массивы байтов
 import torch as t  # тензоры
 import hagi.models.optimal_lm as M  # модель
@@ -169,3 +170,18 @@ def test_binary_files_are_skipped_by_signature_or_control_bytes():  # бинар
         assert r.get("skipped") != "degenerate", "html ошибочно назван бинарным"  # текст проходит
     finally:  # вернуть
         U.CKPT_DIR = old  # прежнее
+
+
+def test_bypass_save_drops_dead_entries_bitwise_neutral():  # мёртвые записи не пишутся (export_smaller_bytes_dominates): логиты побитно те же; HAGI_BYPASS_DROP_DEAD=0 — как раньше
+    import os, pathlib, torch as t  # библиотеки
+    from hagi.models import optimal_lm as M  # модель
+    m = M.HagiOptimalLM(dim=16, hidden=8); m.bypass_boost = -1.0  # модель со словарём
+    m.bypass_t5 = {bytes([i] * 5): [i, 5, False] for i in range(100)}; m.bypass_t5[bytes([250]) * 5] = [1, 5, True]  # живые и одна мёртвая
+    X = t.zeros((1, 8), dtype=t.long); X[0, 3:8] = t.tensor(list(bytes([250]) * 5))  # окно с мёртвым контекстом
+    with t.no_grad(): ref = m.logits(X).clone()  # логиты с мёртвой записью (она не отвечает)
+    p = pathlib.Path(tempfile.mkdtemp()) / "t5.bin"; m.bypass_save(p, m.bypass_t5, 5); back = m.bypass_load(p, 5)  # сохранить и прочитать
+    assert bytes([250]) * 5 not in back and len(back) == 100, "мёртвая запись записана"  # мёртвой нет
+    m.bypass_t5 = back  # словарь без мёртвой записи
+    with t.no_grad(): assert t.equal(m.logits(X), ref), "логиты изменились"  # побитно те же
+    os.environ["HAGI_BYPASS_DROP_DEAD"] = "0"; m.bypass_t5[bytes([250]) * 5] = [1, 5, True]; m.bypass_save(p, m.bypass_t5, 5); assert len(m.bypass_load(p, 5)) == 101  # режим совместимости
+    os.environ["HAGI_BYPASS_DROP_DEAD"] = "1"  # вернуть

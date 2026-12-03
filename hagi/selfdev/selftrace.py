@@ -265,6 +265,35 @@ def bypass_T0(n_domains: int = 4, max_windows: int = 1500) -> dict:  # TO-CODE 4
     return out  # итог
 
 
+def ckpt_size_audit() -> dict:  # размер чекпоинта в байтах и натах своей книги (IdealModel.ideal_is_bytes_minimization: байты при тех же obj и риске)
+    """По компонентам: веса (fp32 и 4-бит по quantize_model), словари t5/t3/l (мёртвые / кандидаты n<MIN / отвечающие), fibers, law_registry, adapters.
+    Цена байта по MDL книги: лямбда = 8·ln2/N (AnchorGate.mdl_lambda), N — байты живой книги. Кандидаты на удаление — только те,
+    чьё хранение строго доминируется (мёртвые записи: не отвечают и не обновляются); кандидаты n<MIN растут — их трогать нельзя без политики."""
+    import numpy as np, torch as t_, os  # библиотеки
+    from hagi.selfdev.unified import Unified  # живая модель (чтение)
+    u = Unified.load(); m = u.model  # модель
+    N = sum(int(e.get("bytes") or 0) for e in u.domains.values() if isinstance(e, dict) and not e.get("rolled_back"))  # байты живой книги
+    lam = 8.0 * float(np.log(2.0)) / max(1, N)  # nat/байт: цена байта по MDL книги
+    fp32 = sum(q.numel() * q.element_size() for q in m.params())  # веса fp32
+    try:  # 4-битные веса
+        from hagi.models.optimal_lm import quantize_model  # квантование
+        q4 = int(quantize_model(m, bits=4)[1])  # байты
+    except Exception: q4 = None  # не удалось
+    out = {"book_bytes": N, "nat_per_byte": round(lam, 10), "weights_fp32": fp32, "weights_4bit": q4}  # веса
+    dom = 0.0  # доминируемое хранение (байты)
+    for key, d, kl, minn in (("t5", m.bypass_t5, 5, 3), ("t3", m.bypass_t3, 3, 3), ("l", m.bypass_l, 24, 3)):  # словари
+        dead = sum(1 for v in d.values() if v[2]); cand = sum(1 for v in d.values() if not v[2] and v[1] < minn); live = len(d) - dead - cand; rec = kl + 4  # байт на запись
+        out[key] = {"entries": len(d), "dead": dead, "candidates_n_lt_min": cand, "answering": live, "bytes_total": len(d) * rec, "bytes_dead": dead * rec, "bytes_candidates": cand * rec, "bytes_answering": live * rec, "nat_total": round(len(d) * rec * lam, 4)}  # по категориям
+        dom += dead * rec  # мёртвые — строго доминируемы
+    out["fibers"] = sum(q.numel() * q.element_size() for fib in (getattr(u, "fibers", {}) or {}).values() for q in fib.__dict__.values() if isinstance(q, t_.nn.Parameter))  # волокна
+    _nb = lambda x: (x.numel() * x.element_size()) if hasattr(x, "numel") else int(np.asarray(x).size * 8)  # байты тензора/массива
+    out["adapters"] = sum(_nb(a.A) + _nb(a.B) for a in (getattr(getattr(u, "adapter_bank", None), "_adapters", {}) or {}).values())  # адаптеры
+    out["dominated_bytes"] = int(dom); out["dominated_nat"] = round(dom * lam, 4)  # доминируемое хранение
+    out["proposal"] = ([{"what": "drop_dead_dictionary_entries", "bytes": int(dom), "nat": round(dom * lam, 4), "verdict": "strictly dominated: dead entries never answer and never update (IdealModel.export_smaller_bytes_dominates)"}] if dom > 0 else [])  # предложение модели: только теоремно доминируемое
+    out["proposal"].append({"what": "candidates_n_lt_min", "bytes": int(sum(out[k]["bytes_candidates"] for k in ("t5", "t3", "l"))), "nat": round(sum(out[k]["bytes_candidates"] for k in ("t5", "t3", "l")) * lam, 4), "verdict": "NOT dominated: they grow into answering entries; removal is a policy choice (BYPASS_*_MIN is FREE), not a theorem"})  # не доминирует
+    return out  # итог
+
+
 def propose_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:  # модель читает профиль и предлагает правки
     """Правила чтения профиля (каждое — с обоснованием и ожидаемым эффектом; применение — только через автотест):
       hot_small   — >= 300 тыс. вызовов и tottime >= 8 %: python-накладные на вызов => быстрый путь/inline (как _proj_out);
@@ -385,6 +414,8 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
         except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
         try: rep["capacity"] = capacity_probe()  # ёмкость и калибровка (TO-CODE 33/34): M_eff, ECE, G по доменам
         except Exception as e: rep["capacity_error"] = repr(e)[:300]  # не критично
+        try: rep["ckpt_size"] = ckpt_size_audit()  # размер чекпоинта в натах книги и предложение по доминируемому хранению
+        except Exception as e: rep["ckpt_size_error"] = repr(e)[:200]  # не критично
         try: rep["bypass_T0"] = bypass_T0()  # TO-CODE 41: окупаемость словарей (n·g против w)
         except Exception as e: rep["bypass_T0_error"] = repr(e)[:200]  # не критично
         try: rep["kappa_after_dict"] = {k: v for k, v in kappa_after_dict().items() if k != "domains"}  # TO-CODE 37: медиана κ и доля κ<1 (словарь «съедает» шаг: остаток мал)
