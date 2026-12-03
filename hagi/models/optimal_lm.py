@@ -349,7 +349,8 @@ class HagiOptimalLM:
         self.W_loc = p((d, d), 0.08); self.g_loc = t.nn.Parameter(t.ones(d))  # локальная проекция и масштаб
         self.E_bi = p((256, d_bi), 0.08); self.W_bi = p((d_bi, d), 0.08)  # хэш-биграммные вложения
         if use_bigram_logit_skip:  # факторизованный скип в логиты
-            self.B_u = p((256, 8), 0.04); self.B_v = p((8, 256), 0.04)  # ранг 8
+            _sr = int(os.environ.get("HAGI_SKIP_RANK", "8"))  # ранг скипа (TO-CODE 39: хвост PMI за рангом 8 — 0.9–1.2 nat, за 16 — 0.6–1.0: ранг 8 — реальное ограничение)
+            self.B_u = p((256, _sr), 0.04); self.B_v = p((_sr, 256), 0.04)  # ранг _sr
         self.w_sc = t.nn.Parameter(t.tensor([[0.7] * d, [0.2] * d, [0.1] * d]))  # 3-tap короткая свёртка
         self.W_gq, self.W_gk, self.W_gv = p((d, d), 0.08), p((d, d), 0.08), p((d, d), 0.08)  # GDN уровень 1: запросы, ключи, значения
         self.W_go = p((d, d), 0.05)  # выход GDN 1

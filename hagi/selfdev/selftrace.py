@@ -191,6 +191,41 @@ def capacity_probe(n_domains: int = 4, max_windows: int = 2000) -> dict:  # ём
     out["ece"] = round(ece, 4); out["M_required_for_ece"] = round(1.0 / (2.0 * max(ece, 1e-9) ** 0.5) - 1.0, 1)  # ECE и требуемая ёмкость
     return out  # итог
 
+def kappa_after_dict(n_domains: int = 4, steps: int = 10, lr: float = 1e-3, max_windows: int = 256) -> dict:  # TO-CODE 37: укрупнение шага kappa после словаря
+    """Для каждого домена: 10 шагов Adam по CE на фиксированном окне — клоны модели БЕЗ словаря (пустые bypass_t5/t3/l) и СО словарём;
+    drop_t = CE(t) − CE(t+1) на ОКНЕ holdout (другие байты домена). kappa = sum(drop_after)/sum(drop_before) по домену; медиана и доля kappa < 1
+    (словарь «мешает» — кандидат на отключение обхода). CurriculumMacro: при kappa >= 1 фазе 2 нужно в kappa раз меньше шагов."""
+    import copy, numpy as np, torch as t_  # библиотеки
+    from hagi.selfdev.unified import Unified  # живая модель (чтение)
+    u = Unified.load(); m0 = u.model; m0.sync_device(); dev = m0.device; k = int(m0.k)  # модель
+    names = sorted(n for n, e in u.domains.items() if isinstance(e, dict) and (e.get("bytes") or 0) > k + 32768 and not e.get("rolled_back") and not e.get("degenerate") and not e.get("entropic") and not n.startswith("chat_critique"))  # текстовые
+    out = {"domains": [], "steps": steps}  # отчёт
+    for nm in names[:: max(1, len(names) // n_domains)][:n_domains]:  # выборка
+        a = np.frombuffer(u._domain_bytes(nm, u.domains[nm]), dtype=np.uint8).astype(np.int64); cut = int(len(a) * 0.8); tr, ho = a[:cut], a[cut:]  # обучающая/контрольная части
+        wins = lambda arr, cap: np.stack([arr[i:i + k] for i in range(0, len(arr) - k - 1)][:cap])  # окна
+        Xtr, ytr = wins(tr, 2048), tr[k:k + 2048][: len(wins(tr, 2048))]  # train окна
+        Xho, yho = wins(ho, max_windows), ho[k:k + max_windows][: len(wins(ho, max_windows))]  # holdout окно
+        Xtr_t, ytr_t = t_.as_tensor(Xtr, dtype=t_.long, device=dev), t_.as_tensor(ytr, dtype=t_.long, device=dev); Xho_t, yho_t = t_.as_tensor(Xho, dtype=t_.long, device=dev), t_.as_tensor(yho, dtype=t_.long, device=dev)  # тензоры
+        rec = {"domain": nm}  # запись
+        for mode in ("before", "after"):  # без словаря / со словарём
+            m = type(m0)(dim=m0.dim, hidden=m0.hidden, **({k: getattr(m0, k) for k in ("theta0", "lam") if hasattr(m0, k)})) if hasattr(m0, "state_dict") else copy.deepcopy(m0)  # клон модели
+            if hasattr(m, "load_state_dict_from"): m.load_state_dict_from(m0); m.sync_device() if hasattr(m, "sync_device") else None  # веса
+            for attr in ("bypass_t5", "bypass_t3", "bypass_l", "bypass_fail", "bypass_boost"): setattr(m, attr, copy.deepcopy(getattr(m0, attr, None)))  # словари — копии
+            m.blocks = copy.deepcopy(getattr(m0, "blocks", [])); m.frozen_blocks = set(getattr(m0, "frozen_blocks", set())); m.gpm_left = {}; m.gpm_right = {}  # блоки и без GPM-проекции в клоне
+            if mode == "before": m.bypass_t5 = {}; m.bypass_t3 = {}; m.bypass_l = {}; m.bypass_fail = {}  # убрать словарь
+            opt = t_.optim.Adam([p for p in m.params() if p.requires_grad], lr=lr)  # оптимизатор
+            ces = []  # CE holdout по шагам
+            with t_.no_grad(): ces.append(float(t_.nn.functional.cross_entropy(m.logits(Xho_t), yho_t)))  # до
+            for s_ in range(steps):  # шаги
+                idx = np.random.default_rng(s_).integers(0, len(ytr), 64); opt.zero_grad(); t_.nn.functional.cross_entropy(m.logits(Xtr_t[idx]), ytr_t[idx]).backward(); opt.step()  # шаг
+                with t_.no_grad(): ces.append(float(t_.nn.functional.cross_entropy(m.logits(Xho_t), yho_t)))  # после
+            rec[mode] = {"ce": [round(c, 4) for c in ces], "drop": round(float(np.sum(np.array(ces[:-1]) - np.array(ces[1:]))), 4)}  # трасса и суммарное снижение
+        rec["kappa"] = round(rec["after"]["drop"] / rec["before"]["drop"], 3) if rec["before"]["drop"] > 1e-9 else None  # отношение
+        out["domains"].append(rec)  # добавить
+    ks = [d["kappa"] for d in out["domains"] if d["kappa"] is not None]; out["kappa_median"] = float(np.median(ks)) if ks else None; out["kappa_lt1_frac"] = float(np.mean([x < 1 for x in ks])) if ks else None  # итог
+    return out  # итог
+
+
 def propose_from_profile(profile: dict[str, Any]) -> list[dict[str, Any]]:  # модель читает профиль и предлагает правки
     """Правила чтения профиля (каждое — с обоснованием и ожидаемым эффектом; применение — только через автотест):
       hot_small   — >= 300 тыс. вызовов и tottime >= 8 %: python-накладные на вызов => быстрый путь/inline (как _proj_out);
@@ -309,6 +344,8 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
         except Exception as e: rep["adapter_commutativity_error"] = repr(e)[:200]  # не критично
         try: rep["capacity"] = capacity_probe()  # ёмкость и калибровка (TO-CODE 33/34): M_eff, ECE, G по доменам
         except Exception as e: rep["capacity_error"] = repr(e)[:300]  # не критично
+        try: rep["kappa_after_dict"] = {k: v for k, v in kappa_after_dict().items() if k != "domains"}  # TO-CODE 37: медиана κ и доля κ<1 (словарь «съедает» шаг: остаток мал)
+        except Exception as e: rep["kappa_error"] = repr(e)[:300]  # не критично
         try: rep["loss_spectrum"] = loss_spectrum()  # волны ошибки: периоды с заметной энергией — сигнал для окна/чанка/словаря
         except Exception as e: rep["loss_spectrum_error"] = repr(e)[:300]  # спектр не обязателен  # предложения модели (кандидаты на правку)
     except Exception as e:  # сбой трассировки не прерывает цикл

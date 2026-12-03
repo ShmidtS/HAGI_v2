@@ -53,3 +53,19 @@ def test_save_refuses_production_path_under_pytest(monkeypatch):
     u = U.Unified()  # новая единая модель
     with pytest.raises(RuntimeError, match="production checkpoint"):  # ожидается RuntimeError с этим текстом
         u.save()  # попытка записи в рабочую контрольную точку — должна быть отклонена
+
+
+def test_skip_rank_padding_loads_rank8_ckpt(tmp_path, monkeypatch):  # HAGI_SKIP_RANK=16: чекпоинт с рангом 8 грузится с нулевым паддингом (тождественный скип)
+    import torch as t  # тензоры
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+    a = HagiOptimalLM(dim=16, hidden=8); sd = {n: p.detach().clone() for n, p in zip(a.param_names(), a.params())}  # ранг 8 по умолчанию
+    monkeypatch.setenv("HAGI_SKIP_RANK", "16")  # больший ранг
+    b = HagiOptimalLM(dim=16, hidden=8); assert tuple(b.B_u.shape) == (256, 16), "ранг не применён"  # форма
+    with t.no_grad():  # загрузка вручную (как Unified.load)
+        for n, p_ in zip(b.param_names(), b.params()):  # по параметрам
+            if n in ("B_u", "B_v"):  # скип — с паддингом
+                v = sd[n]; assert v.shape != p_.shape and 8 in v.shape and (v.shape[0] == p_.shape[0] or v.shape[1] == p_.shape[1])  # условие паддинга
+                z = t.zeros_like(p_); z[tuple(slice(0, x) for x in v.shape)] = v; p_.copy_(z)  # паддинг
+            elif n in sd: p_.copy_(sd[n])  # прочие
+    x = t.zeros((1, 8), dtype=t.long)  # нулевой контекст
+    assert t.allclose(a.logits(x), b.logits(x), atol=1e-5), "паддинг изменил логиты"  # тождественность
