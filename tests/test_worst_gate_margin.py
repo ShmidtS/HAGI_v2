@@ -94,3 +94,15 @@ def test_catastrophic_tail_trips_gate():  # катастрофа: 5 % окон �
         lay = lambda v: (v, np.array([0, 2000]), ["txt"])  # раскладка
         u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, 2000]); u._vec_names = ["txt"]  # замер «после»
         assert u._worst_exceeds(lay(pre), "new") is expect, (cat, u._worst_decision)  # вердикт
+
+
+def test_anchor_clipped_blocks_drift_hidden_by_bernstein():  # clipped-EB в гейте по опоре: дрейф 2 nat на всех окнах с тяжёлым хвостом Бернстайн (b = max|d|) пропускал
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.ANCHOR_RADIUS = True; u.ANCHOR_CLIPPED = True; u.WORST_TOL_ROLLBACK = 0.25; u.WORST_GATE_BONF = 0; u.ANCHOR_MIN_WINDOWS = 16; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02; u.ANCHOR_SE_MULT = 3.0; u.WORST_SKIP_ENTROPIC = False  # гейт
+    u.domains = {"a": {"gate_anchor": 2.0, "bytes": 65536}}; u._h1 = lambda nm, e: (4.0, False); u.model = type("M", (), {"k": 8})(); u._domain_bytes = lambda nm, e: b"x" * 65536; u._gate_window_positions = lambda n, m, k: (np.arange(m), m)  # заглушки: позиции и длина сетки
+    rng = np.random.default_rng(3); pre = rng.normal(2.0, 1.0, 2000); post = pre + 2.0 + rng.normal(0.0, 1.0, 2000); post[rng.choice(2000, 50, replace=False)] += 60.0  # дрейф 2 + хвост
+    u._vec_names = ["a"]; u._vec_bounds = np.array([0, 2000]); u.domains["a"]["gate_anchor_vec"] = pre  # опора на полной сетке
+    hit, drift, nm = u._anchor_exceeds(post); assert hit and nm == "a", (hit, drift, nm)  # откат
+    u.domains["a"]["gate_anchor_vec"] = post - 0.1 * np.ones_like(post); post2 = post  # опора почти равна текущей
+    hit2, _, _ = u._anchor_exceeds(post2); assert not hit2, "ложный откат по опоре"  # нет дрейфа

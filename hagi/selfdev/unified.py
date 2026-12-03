@@ -872,6 +872,7 @@ class Unified:
     # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
     ANCHOR_RESET = os.environ.get("HAGI_ANCHOR_RESET", "1") == "1"  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
     COVER_EPOCHS = os.environ.get("HAGI_COVER_EPOCHS", "1") == "1"  # меньше эпох при высоком словарном покрытии домена (>= 0.5 — вдвое, >= 0.8 — одна): словарь уже отвечает, длинное обучение лишь дрейфует  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
+    ANCHOR_CLIPPED = os.environ.get("HAGI_ANCHOR_CLIPPED", "1") == "1"  # clipped-EB в гейте по опоре (тяжёлый хвост: Бернстайн слеп к дрейфу 2.1 nat)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
     PAIRED_MIGRATE_PER_CALL = int(os.environ.get("HAGI_PAIRED_MIGRATE", "32"))  # сколько доменов за вызов перевести на парную опору (вектор на полной сетке)
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
@@ -1831,6 +1832,11 @@ class Unified:
                 drift = float(_pd.mean()); se = float(_pd.std() / len(_pd) ** 0.5)  # прирост — среднее парных разностей
                 _paired.append((nm, len(seg), drift, float(paired_margin_eb(_pd, n_states=_n_st, delta=self.ANCHOR_ALPHA)), float(_pd.std())))  # диагностика парного радиуса
                 scored = drift - _paired[-1][3]  # парный радиус: шум разности, а не разброс окон домена
+                if self.ANCHOR_CLIPPED:  # clipped-EB на парной разности (как в worst-гейте): при тяжёлом хвосте EB-радиус с b = max|d| слеп (замер: дрейф 2.1 при радиусе 1.12)
+                    from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
+                    _r_c, _t_c = _pmc(_pd, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(-_pd, -1.0, 1.0).mean()); _cat_c = float(np.mean(-_pd > self.WORST_CAT_D))  # радиус по вреду, клипнутый вред, доля катастроф
+                    scored = max(scored, _h_c - _r_c)  # строгое из двух
+                    if _cat_c > self.WORST_CAT_FRAC: scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6)  # катастрофа — откат
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
             else:  # прежний запас
