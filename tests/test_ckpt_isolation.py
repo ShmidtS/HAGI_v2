@@ -87,3 +87,14 @@ def test_feed_skips_ml_cache_dirs(tmp_path):  # сканер диска проп
     (tmp_path / "src").mkdir(); (tmp_path / "src" / "main.py").write_text("print(1)\n" * 100, encoding="utf-8")  # обычный файл
     names = [str(p) for p in iter_files(str(tmp_path))]  # обход
     assert any(p.endswith("main.py") for p in names) and not any(".cache" in p for p in names), names  # только не-кэш
+
+
+def test_rope_dyadic_angles_close_to_exact():  # TO-CODE 42а: диадические углы q=12 — ошибка 2D-блока <= 2π/2^(q+1) от нормы; q=0 — точные cos/sin
+    import math  # числа
+    import torch as t  # тензоры
+    from hagi.models import lm as M  # модель
+    m = M.RopeAttentionByteLM(dim=16, hidden=8); e = t.randn(1, 5, 16)  # модель и вложения
+    M.ROPE_DYADIC_Q = 0; r0 = m._rope(e.clone(), 5, e.device)  # точные углы
+    M.ROPE_DYADIC_Q = 12; r1 = m._rope(e.clone(), 5, e.device); M.ROPE_DYADIC_Q = 0  # диадические q=12 и возврат
+    err = float((r1 - r0).norm() / r0.norm()); assert err <= 2 * math.pi / 2 ** 13 + 1e-5, err  # граница rot2_sub_le (по норме всего тензора)
+    assert float((m._rope(e.clone(), 5, e.device) - r0).abs().max()) == 0.0, "q=0 не вернул точные углы"  # возврат

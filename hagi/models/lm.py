@@ -36,6 +36,7 @@ import argparse  # разбор аргументов командной стро
 import time  # замер длительности шагов обучения и контрольных замеров
 import math  # математические функции
 import os  # переменные окружения
+ROPE_DYADIC_Q = int(os.environ.get("HAGI_ROPE_DYADIC_Q", "0"))  # диадические углы RoPE: q (>= 12 — ошибка 7.7e-4 < BF16); 0 — точные cos/sin (без замера не переключать)
 import json  # чтение и запись JSON
 from pathlib import Path  # пути к файлам
 from typing import Any  # тип Any для аннотаций
@@ -713,7 +714,16 @@ class RopeAttentionByteLM:  # байтовая модель с RoPE-вниман
                                                dtype=t.float32) / half)  # показатель: (−2·j)/half
         pos = t.arange(L, device=device, dtype=t.float32)  # номера позиций 0..L − 1
         th = pos[:, None] * freq[None, :]          # th_{pos,j} = pos·freq_j, форма (L, half)
-        cs, sn = t.cos(th), t.sin(th)              # cs = cos(th), sn = sin(th), форма (L, half)
+        if ROPE_DYADIC_Q > 0:  # диадические углы (TO-CODE 42а: exists_dyadic_angle, rot2_sub_le): θ -> k·π/2^q, |Δθ| <= π/2^(q+1); q >= 12 — ниже BF16-округления
+            _q = ROPE_DYADIC_Q; _per = 1 << (_q + 2)  # период таблицы: 2π = 4·2^q шагов
+            _tab = getattr(self, "_dyad_tab", None)  # кэш таблицы
+            if _tab is None or _tab.shape[0] != _per:  # нет или другой q
+                _k = t.arange(_per, device=device, dtype=t.float32) * (3.141592653589793 / (1 << _q))  # углы k·π/2^q
+                _tab = t.stack([t.cos(_k), t.sin(_k)], dim=-1); self._dyad_tab = _tab  # точные повороты (один раз)
+            _idx = t.round(th * ((1 << _q) / 3.141592653589793)).long() % _per  # ближайший диадический индекс
+            cs, sn = _tab[_idx, 0], _tab[_idx, 1]  # cos/sin из таблицы (DyadTree.rot: перестановка + знак, без тригонометрии на шаге)
+        else:  # точные тригонометрические углы
+            cs, sn = t.cos(th), t.sin(th)              # cs = cos(th), sn = sin(th), форма (L, half)
         a, b = e[..., 0::2], e[..., 1::2]  # a — чётные координаты, b — нечётные
         r = t.empty_like(e)  # результат той же формы
         r[..., 0::2] = a * cs - b * sn  # новая чётная координата: a·cos(th) − b·sin(th)
