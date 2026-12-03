@@ -78,3 +78,12 @@ def test_skip_rank_derived_from_audit(tmp_path, monkeypatch):  # TO-CODE 40: HAG
     monkeypatch.setenv("HAGI_SKIP_RANK", "auto")  # выведенный ранг
     monkeypatch.setattr(M, "_derived_skip_rank", lambda: 8); m = M.HagiOptimalLM(dim=16, hidden=8); assert tuple(m.B_u.shape) == (256, 8)  # медиана 8
     monkeypatch.setattr(M, "_derived_skip_rank", lambda: 32); m = M.HagiOptimalLM(dim=16, hidden=8); assert tuple(m.B_u.shape) == (256, 32) and tuple(m.B_v.shape) == (32, 256)  # медиана 32
+
+
+def test_feed_skips_ml_cache_dirs(tmp_path):  # сканер диска пропускает .cache (ML-кэши: JSON токенизаторов — токсичные куски), остальные каталоги обходятся
+    from scripts.feed_all_c import SKIP_DIRS, iter_files  # сканер
+    assert ".cache" in SKIP_DIRS  # кэш в списке пропуска
+    (tmp_path / ".cache" / "huggingface").mkdir(parents=True); (tmp_path / ".cache" / "huggingface" / "tokenizer.json").write_text("{\"a\": 1}" * 100, encoding="utf-8")  # файл в кэше
+    (tmp_path / "src").mkdir(); (tmp_path / "src" / "main.py").write_text("print(1)\n" * 100, encoding="utf-8")  # обычный файл
+    names = [str(p) for p in iter_files(str(tmp_path))]  # обход
+    assert any(p.endswith("main.py") for p in names) and not any(".cache" in p for p in names), names  # только не-кэш
