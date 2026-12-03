@@ -2089,6 +2089,8 @@ class Unified:
 
     def save(self) -> None:  # сохранить модель и книгу доменов
         import torch as _t  # локальный импорт torch
+        _guard_prod_write()  # запрет записи в рабочую книгу из теста — ДО любых записей (бинарные словари писались раньше проверки и затёрли bypass_t5/t3.bin)
+        if os.environ.get("HAGI_SANDBOX") == "1": raise RuntimeError("save() запрещён в песочнице (HAGI_SANDBOX=1)")  # песочница модели: живую книгу не трогать
 
         # Тензоры именуются самой моделью (Rope хранит прежние имена
         # emb,q,W1,b1,W2,b2 + blk{i}.*; у HNet свой набор)
