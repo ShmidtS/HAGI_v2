@@ -118,3 +118,16 @@ def test_ledger_nan_becomes_null_and_nonfinite_holdout_rolls_back():  # NaN/inf 
     # правило: не число в контроле — regression=True (проверяется напрямую той же формулой, что в ingest)
     nonfinite = any((not r.get("val_ok", True)) or not math.isfinite(float(r.get("best_holdout_ce") or 0.0)) for r in reps); assert nonfinite  # откат
     reps_ok = [{"best_holdout_ce": 1.5, "val_ok": True}]; assert not any((not r.get("val_ok", True)) or not math.isfinite(float(r.get("best_holdout_ce") or 0.0)) for r in reps_ok)  # обычный приём
+
+
+def test_anchor_cat_sign_improvement_is_not_catastrophe():  # регрессия f773743: в ветке опоры _pd = «после − до», вред = +_pd (в worst-гейте _d = «до − после», вред = −_d);
+    import numpy as np  # массивы                                                       # знак был перевёрнут: улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.ANCHOR_RADIUS = True; u.ANCHOR_CLIPPED = True; u.WORST_TOL_ROLLBACK = 0.25; u.WORST_GATE_BONF = 0; u.ANCHOR_MIN_WINDOWS = 16; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02; u.ANCHOR_SE_MULT = 3.0; u.WORST_SKIP_ENTROPIC = False; u.ANCHOR_GATE = True; u.ANCHOR_ALPHA = 0.05  # настройки
+    u.domains = {"a": {"gate_anchor": 2.0, "bytes": 65536}}; u._h1 = lambda nm, e: (4.0, False); u.model = type("M", (), {"k": 8})(); u._domain_bytes = lambda nm, e: b"x" * 65536; u._gate_window_positions = lambda n, m, k: (np.arange(m), m)  # заглушки
+    rng = np.random.default_rng(5); pre = rng.normal(2.0, 1.0, 2000) + 3.0; idx = rng.choice(2000, 60, replace=False); pre[idx] += 17.0  # опора с тяжёлым хвостом (20 nat)
+    u._vec_names = ["a"]; u._vec_bounds = np.array([0, 2000]); u.domains["a"]["gate_anchor_vec"] = pre; u._old_domains_ce_vec = lambda exclude=None: (["a"], pre - 0.4 + rng.normal(0.0, 0.3, 2000))  # после: в среднем лучше
+    v = u._old_domains_ce_vec()[1]; v[idx] = pre[idx] - 19.0  # хвост улучшен на 19 nat (2.5 % окон — больше WORST_CAT_FRAC)
+    hit, _, _ = u._anchor_exceeds(v.copy()); assert not hit, "улучшение опоры принято за катастрофу (знак вреда)"  # не откат
+    v2 = u._old_domains_ce_vec()[1]; v2[idx] = pre[idx] + 19.0; v2[:] += 0.5  # хвост УХУДШЕН на 19 nat
+    hit2, _, _ = u._anchor_exceeds(v2); assert hit2, "катастрофа (вред >10 nat на 3 % окон) пропущена"  # откат

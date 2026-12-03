@@ -1838,7 +1838,7 @@ class Unified:
                 scored = drift - _paired[-1][3]  # парный радиус: шум разности, а не разброс окон домена
                 if self.ANCHOR_CLIPPED:  # clipped-EB на парной разности (как в worst-гейте): при тяжёлом хвосте EB-радиус с b = max|d| слеп (замер: дрейф 2.1 при радиусе 1.12)
                     from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
-                    _r_c, _t_c = _pmc(_pd, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(-_pd, -1.0, 1.0).mean()); _cat_c = float(np.mean(-_pd > self.WORST_CAT_D))  # радиус по вреду, клипнутый вред, доля катастроф
+                    _r_c, _t_c = _pmc(-_pd, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd > self.WORST_CAT_D))  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
                     scored = max(scored, _h_c - _r_c)  # строгое из двух
                     if _cat_c > self.WORST_CAT_FRAC: scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6)  # катастрофа — откат
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
