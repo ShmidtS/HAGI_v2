@@ -65,7 +65,7 @@ def _derived_skip_rank() -> int:  # DERIVED ранг скипа (TO-CODE 40: ran
 
 
 def _bypass_boost_default() -> float:
-    """Прибавка к логиту точного словаря по умолчанию: HAGI_BYPASS_BOOST (по умолчанию 8); «0» — выключено."""
+    """Прибавка к логиту точного словаря: HAGI_BYPASS_BOOST — заданная константа (режим совместимости, «0» — выключено); по умолчанию −1 = формула β* по позиции (BypassBoost, TO-CODE 16)."""
     if os.environ.get("HAGI_BYPASS_BOOST", "").strip(): return float(os.environ["HAGI_BYPASS_BOOST"])  # задано явно — прежняя константа (режим совместимости)
     return -1.0  # -1 = ФОРМУЛА β* по позиции (BypassBoost, TO-CODE 16): P(S) = e^β ZS/(e^β ZS + Z¬S) => β* = ln((1−ε) Z¬S/(ε ZS)); HAGI_BYPASS_EPS — целевая уверенность словаря (1e-3) — 0
 
