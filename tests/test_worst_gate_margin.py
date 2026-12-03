@@ -58,3 +58,26 @@ def test_real_damage_trips():  # настоящее разрушение лов�
     base = rng.normal(2.0, 1.6, N_WINDOWS); post = base + 1.0 + rng.normal(0.0, 0.64, N_WINDOWS)  # истинный рост +1.0 ната
     hit, grow, radius = _gate(base, post, n_bonf=U.Unified.WORST_GATE_BONF)  # вердикт
     assert hit, f"разрушение +1.0 ната не поймано: прирост {grow:.3f}, радиус {radius:.3f}"  # поймано
+
+
+def test_worst_gate_skips_degenerate_domains():  # вырожденные (бинарные) домены не судят worst-гейт: PNG ns_0223 оставался наихудшим после массовой пометки
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False  # минимальный объект
+    u.domains = {"png": {"degenerate": True, "bytes": 4096}, "txt": {"bytes": 4096}}  # вырожденный и текст
+    u._h1 = lambda nm, e: (4.0, bool(e.get("degenerate")))  # заглушка энтропии
+    pre = (np.zeros(4), np.array([0, 2, 4]), ["png", "txt"]); post = (np.array([5.0, 5.0, 0.3, 0.3]), np.array([0, 2, 4]), ["png", "txt"])  # png вырос на 5, txt на 0.3
+    grow, nm = u._worst_domain_growth(pre, post); assert nm == "txt" and abs(grow - 0.3) < 1e-9, (grow, nm)  # судит только текст
+
+
+def test_clipped_gate_rollback_only_on_certified_growth():  # знак границы: откат лишь при доказанном вреде (прирост − radius > tol), не при любом росте
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    for growth, expect in ((0.3, False), (3.0, True)):  # малый рост — нет отката; большой — откат
+        u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False  # гейт включён, без опоры
+        u.WORST_GATE_BONF = 0; u.WORST_STRATIFY_BYPASS = False; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False  # без стратификации
+        u.domains = {"txt": {"bytes": 4096}}; u._h1 = lambda nm, e: (4.0, False)  # один текстовый домен
+        rng = np.random.default_rng(1); pre = rng.normal(2.0, 1.0, 2000); post = pre + growth + rng.normal(0.0, 0.5, 2000)  # одинаковый шум, сдвиг = growth
+        lay = lambda v: (v, np.array([0, 2000]), ["txt"])  # раскладка одного домена
+        u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, 2000]); u._vec_names = ["txt"]  # замер «после» — заглушка
+        assert u._worst_exceeds(lay(pre), "new") is expect, (growth, u._worst_decision)  # вердикт по знаку границы

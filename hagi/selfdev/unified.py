@@ -1702,7 +1702,7 @@ class Unified:
         worst, worst_name = float("-inf"), None  # наихудший прирост и его домен
         for i, nm in enumerate(n_pre):  # по доменам
             a, b = int(b_pre[i]), int(b_pre[i + 1])  # границы окон домена
-            if (getattr(self, "WORST_SKIP_ENTROPIC", False) and (self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("entropic"))[1]) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
+            if (getattr(self, "WORST_SKIP_ENTROPIC", False) and (self._h1(nm, self.domains.get(nm) or {}), (self.domains.get(nm) or {}).get("entropic"))[1]) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or bool((self.domains.get(nm) or {}).get("degenerate")) or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
                 continue  # пропустить (в среднем CE остаётся)
             grow = float(np.asarray(v_post[a:b], dtype=float).mean() - np.asarray(v_pre[a:b], dtype=float).mean())  # прирост CE домена
             if grow > worst:  # хуже
@@ -1965,7 +1965,11 @@ class Unified:
         # односторонний хвост <= симметричного, граница никогда не слабее прежней EB с b = max|d|). При тяжёлом хвосте
         # (|d| до 6–14 nat) EB-радиус 0.9–2.1 пропускал прирост наихудшего домена 1.8 nat (mean_gate_blind);
         # Clipped c = 1.0 (априорная константа) даёт b = 2c и измеренный отрицательный хвост.
-        beyond = bool(-_cl_scored - self.WORST_TOL_ROLLBACK > 0.0)  # прирост за вычетом сертифицированного шума (Clipped-EB)
+        _cm = float(np.clip(_d_s, None, 1.0).mean())  # среднее клипнутого выигрыша (d = до − после)
+        # Откат — если НИЖНЯЯ граница прироста mean(D) − radius > tol (PairedGain.worst_gate_false_rollback_le, D = −d).
+        # Прежнее −lcb давало ВЕРХНЮЮ границу (growth + radius + tail > tol — истинно при любом growth ≥ 0:
+        # три дня нулевых приёмов текста с 561bc8a). Отсутствие доказательства улучшения — не доказательство вреда.
+        beyond = bool((_cl_scored - 2.0 * _cm) - self.WORST_TOL_ROLLBACK > 0.0)  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
         self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
