@@ -1263,6 +1263,15 @@ def drop_block(model: "HagiOptimalLM", i: int) -> int:  # исключить Swi
     return 1  # удалён
 
 
+def _merge_keep_old(Uo: np.ndarray, U_add: np.ndarray, max_k: int) -> np.ndarray:  # объединить базисы GPM, сохраняя span старого (GPM: защита прежних доменов не ослабляется)
+    Q = np.linalg.qr(U_add)[0]  # ортонормировать новые
+    Q = Q - Uo @ (Uo.T @ Q)  # проекция новых на дополнение старого (только не защищённые направления)
+    n_new = max(0, min(max_k - Uo.shape[1], Q.shape[1]))  # сколько новых влезает сверх старых
+    if n_new == 0: return Uo  # лимит: старый базис без изменений
+    Q = np.linalg.qr(Q[:, :n_new] if Q.shape[1] > n_new else Q)[0]  # ортонормировать остаток
+    return np.concatenate([Uo, Q[:, :n_new]], axis=1)  # старые + новые
+
+
 def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.Tensor],  # базисы защищённого подпространства (ИМЯ веса -> базис; по id после перезапуска не совпадали)
                      right_names: tuple[str, ...] | None = None,  # имена весов с правым базисом (softmax-голова: h_out @ emb.T); по умолчанию — из HAGI_GPM_RIGHT (замер: ранг 15 из 24 на emb душит новый домен — средний CE ствола 2.76 -> 3.34; включать осознанно)
                      energy_thresh: float = 0.90, max_rank_frac: float = 0.65) -> None:  # порог энергии и доля ранга
@@ -1306,7 +1315,7 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
         if k_new <= 0:  # нечего добавлять
             continue  # дальше
         U_add = Vt[:k_new].T  # новые направления
-        U_new = U_add if Uo is None else np.linalg.qr(np.concatenate([Uo, U_add], axis=1))[0][:, :max_k]  # объединить
+        U_new = U_add if Uo is None else _merge_keep_old(Uo, U_add, max_k)  # объединить: старый базис целиком, новые — только ортогональные к нему и в пределах лимита (QR-обрезка теряла span старых — якоря становились хрупкими)
         gpm_left[k] = t.as_tensor(U_new, dtype=t.float32, device=getattr(model, "device", "cpu"))  # сохранить сразу на устройстве модели
     for k, A in acts_out.items():  # правые подпространства (выходные активации)
         nm = names.get(k)  # имя веса
@@ -1325,7 +1334,7 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
         if k_new <= 0:  # нечего добавлять
             continue  # дальше
         U_add = Vt[:k_new].T  # новые направления
-        U_new = U_add if Uo is None else np.linalg.qr(np.concatenate([Uo, U_add], axis=1))[0][:, :max_k]  # объединить
+        U_new = U_add if Uo is None else _merge_keep_old(Uo, U_add, max_k)  # объединить: старый базис целиком, новые — только ортогональные к нему и в пределах лимита (QR-обрезка теряла span старых — якоря становились хрупкими)
         gpm_right[nm] = t.as_tensor(U_new, dtype=t.float32, device=getattr(model, "device", "cpu"))  # сохранить на устройстве модели (по имени: emb — и вход, и голова)
 
 
@@ -1805,6 +1814,8 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
     return ok  # посылка выполнена?
 
 
+_BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "0"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
+_BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
     """Один шаг по антиградиенту с АНАЛИТИЧЕСКОЙ длиной из квадратичного мажоризатора.
 
@@ -1860,6 +1871,21 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         if eta_cert < eta:  # нелинейный остаток требует более короткого шага
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert - eta)  # переставить на η_cert
             eta = eta_cert  # фактический шаг
+        if _BENNETT_MIX and _okC and A_pos > 0:  # минимум мажорант Беннетта и якобиана (формула ce_bennett_jacobian_le): квадратичная ветка η²R²/8 заменяется на min(R²/8, Var_q(JD)/M²·(e^{ηM}−1−ηM)/η²) по образцам — при большом η экспонента строже
+            _eqJD = (pr * JD).sum(dim=-1, keepdim=True)  # E_q[J d] по образцам, (B, 1)
+            _var = (pr * (JD - _eqJD) ** 2).sum(dim=-1)  # дисперсия сдвига логитов под q, по образцам
+            _M = (JD.max(dim=-1).values - _eqJD.squeeze(-1)).clamp_min(1e-6)  # one-sided диапазон: sup_v Jd − E_q[Jd] > 0, (B,)
+            _a_pos_b = (-a_b)  # A по образцам = −⟨r, JD⟩ (сумма = A_pos), (B,)
+            _grid = t.linspace(0.0, float(eta_cert), 48, device=X.device, dtype=JD.dtype)[1:]  # сетка шагов (0, η_cert]
+            _eM = t.exp(t.outer(_grid, _M))  # экспонента от η·M по сетке и образцам
+            _ben = t.outer(_grid, _a_pos_b) + ((_var / _M ** 2) * (_eM - 1.0 - t.log(_eM)))  # Bennett-ветка: η·a_b + Var/M²·(e^{ηM}−1−ηM), (G, B)
+            _jac = t.outer(_grid, _a_pos_b) + (t.outer(_grid ** 2, t.full_like(_a_pos_b, R2_sum / 8.0 / B)))  # Jacobian-ветка на образец: η·a_b + η²R²/8/B, (G, B)
+            _maj = t.minimum(_ben, _jac).sum(dim=-1) + _grid ** 2 * 2.0 * rho * D_sq  # мажоранта: минимум веток плюс остаток якобиана, по сетке
+            _eta_b = float(_grid[int(_maj.argmin())])  # argmin по сетке (KISS: без бисекции)
+            _eta_new = (1.0 - _BENNETT_DELTA) * min(float(eta_cert), _eta_b)  # шаг min(η_cert, η_b) с запасом δ (clippedStep)
+            if _eta_new < eta:  # Bennett строже — укоротить шаг
+                for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_new - eta)  # переставить
+                eta = _eta_new; eta_cert = _eta_b; C = C  # фактический шаг; отчётный η_cert — из min-мажоранты
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
         step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if _okC and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): в (0, 1]
         if _okC and A_pos > 0: cert_check(0.0 < step_eff <= 1.0 + 1e-9, "certified_step.step_eff_le_1", f"step_eff={step_eff:.4f} eta={eta:.4g} eta_cert={eta_cert:.4g}")  # certified_drop_decomposition: доля сертифицированного убывания в (0, 1]  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)

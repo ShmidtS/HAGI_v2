@@ -48,3 +48,14 @@ def test_unprotected_book_loads_with_empty_gpm(tmp_path, monkeypatch):
     u2 = U.Unified.load()  # загрузить старую книгу с включённой защитой
     assert not (getattr(u2.model, "gpm_left", None) or {}), "у книги без базисов защита должна быть пустой"  # защита пуста
     assert "old_dom" in u2.domains, "домен книги потерян при загрузке"  # книга цела
+
+
+def test_gpm_merge_keeps_old_span():  # объединение базисов GPM должно сохранять span старого (QR-обрезка до max_k роняла защиту прежних доменов)
+    import numpy as np  # массивы
+    from hagi.models.optimal_lm import _merge_keep_old  # объединение
+    rng = np.random.default_rng(0); Uo = np.linalg.qr(rng.standard_normal((16, 6)))[0]; U_add = rng.standard_normal((16, 10))  # старый 6 рангов, новые 10
+    U = _merge_keep_old(Uo, U_add, max_k=9)  # лимит 9: старые 6 + 3 новых
+    assert U.shape == (16, 9), U.shape  # форма
+    assert float(np.abs(Uo.T @ U @ U.T - Uo.T).max()) < 1e-10, "span старого базиса потерян"  # старые направления полностью в новом базисе
+    assert float(np.abs(U.T @ U - np.eye(9)).max()) < 1e-10, "не ортонормирован"  # ортонормирован
+    U2 = _merge_keep_old(Uo, U_add, max_k=6); assert U2.shape[1] == 6 and float(np.abs(U2 - Uo).max()) == 0.0  # лимит равен старому: без изменений
