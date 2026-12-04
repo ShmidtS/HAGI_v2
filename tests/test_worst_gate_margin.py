@@ -157,3 +157,19 @@ def test_tail_harm_beyond_D_trips_gate_below_cat_frac():  # регрессия n
         rng = np.random.default_rng(4); pre = rng.normal(2.0, 1.0, 2000); post = pre + rng.normal(0.0, 0.3, 2000); post[rng.choice(2000, n_tail, replace=False)] += 68.0  # хвост
         lay = lambda v: (v, np.array([0, 2000]), ["txt"]); u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, 2000]); u._vec_names = ["txt"]  # раскладка и замер
         got = u._worst_exceeds(lay(pre), "new"); assert got is expect, (n_tail, got, u._worst_decision)  # вердикт
+
+
+def test_stratified_gate_also_judges_non_dictionary_windows():  # регрессия ns_1019/ns_1020: стратификация по словарным окнам (33–49 из 282) занижала вред в 5–15 раз (рост 2.07 nat прошёл с harm 0.14)
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02; u.WORST_GATE_BONF = 0; u.WORST_STRATIFY_BYPASS = True; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False; u.model = type("M", (), {"k": 8, "bypass_t5": {}, "bypass_l": {b"abcdefgh": (1, 5, False)}})()  # словарь отвечает на окнах, кончающихся ключом
+    u.domains = {"txt": {"bytes": 4096}}; u._h1 = lambda nm, e: (4.0, False); u._domain_bytes = lambda nm, e: bytes(range(256)) * 16  # домен
+    n = 400; starts = np.arange(0, n * 64, 64, dtype=np.int64); u._gate_window_starts = lambda L, m, k: starts[:m]  # раскладка
+    u._gate_window_positions = lambda L, m, k: (starts[:m], m)  # позиции окон гейта (та же сетка)
+    rng = np.random.default_rng(9); pre = rng.normal(2.0, 0.5, n); post = pre.copy(); dict_win = np.zeros(n, dtype=bool); dict_win[rng.choice(n, 40, replace=False)] = True  # 40 словарных окон
+    post[~dict_win] += 1.5; post[dict_win] += 0.05  # вред на неселоварных окнах +1.5, на словарных +0.05
+    u._domain_bytes = lambda nm, e, dw=dict_win: b''.join((b"abcdefgh" if dw[q] else bytes([(q + 1) % 250]) * 8) + bytes([(q + 7) % 256]) * 56 for q in range(n))  # окно q: первые 8 байт — ключ 'abcdefgh', если dw[q]
+    lay = lambda v: (v, np.array([0, n]), ["txt"]); u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.array([0, n]); u._vec_names = ["txt"]  # замер
+    assert u._worst_exceeds(lay(pre), "new") is True, u._worst_decision  # откат: вред на всех окнах сертифицирован
+    post2 = pre + 0.05; u._old_domains_ce_vec = lambda exclude=None: (1, post2)  # вред мал везде
+    assert u._worst_exceeds(lay(pre), "new") is False, u._worst_decision  # не откат
