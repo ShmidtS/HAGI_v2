@@ -1223,6 +1223,26 @@ class Unified:
         for q in m.params(): q.grad = None  # градиенты пробы не нужны обучению
         return (None if tot <= 0 else free / tot), (worst[0] if worst else None)  # доля вне защиты и самый насыщенный вес
 
+    def _snapshot_wide(self) -> dict:  # снимок структур ширины ствола (банк адаптеров, волокна доменов, базисы GPM, dim) до grow_width_optimal
+        import copy as _copy, torch as _t  # локальные импорты
+        bank = getattr(self, "adapter_bank", None)  # банк доменных адаптеров
+        ads = {} if bank is None else {k: (_t.nn.Parameter(ad.A.detach().clone()) if hasattr(ad.A, "detach") else _copy.deepcopy(ad.A), _t.nn.Parameter(ad.B.detach().clone()) if hasattr(ad.B, "detach") else _copy.deepcopy(ad.B)) for k, ad in bank._adapters.items()}  # A, B по доменам
+        fibs = {nm: {f: _t.nn.Parameter(q.detach().clone()) for f, q in (("A_h", fb.A_h), ("U_o", fb.U_o), ("B_h", fb.B_h)) if hasattr(fb, f)} for nm, fb in getattr(self, "fibers", {}).items()}  # волокна
+        gpm = {k: {n: U.detach().clone() for n, U in d.items()} for k, d in (("gpm_left", getattr(self.model, "gpm_left", None) or {}), ("gpm_right", getattr(self.model, "gpm_right", None) or {}))}  # базисы
+        return {"bank_d": None if bank is None else bank.d, "ads": ads, "fibs": fibs, "gpm": gpm, "dim": getattr(self, "dim", None)}  # снимок
+    def _restore_wide(self, snap: dict) -> None:  # восстановить структуры ширины после отката расширения (модель уже сужена копией)
+        import torch as _t  # локальный импорт
+        bank = getattr(self, "adapter_bank", None)  # банк
+        if bank is not None and snap["bank_d"] is not None:  # был банк
+            bank.d = snap["bank_d"]  # прежняя ширина
+            for k, (A, B) in snap["ads"].items():  # по доменам
+                if k in bank._adapters: bank._adapters[k].A, bank._adapters[k].B = A, B  # прежние веса
+        for nm, fb in getattr(self, "fibers", {}).items():  # по волокнам
+            for f, q in snap["fibs"].get(nm, {}).items(): setattr(fb, f, q)  # прежние тензоры
+        for k in ("gpm_left", "gpm_right"):  # базисы GPM: словари заменяются целиком (новые координаты отбрасываются)
+            setattr(self.model, k, snap["gpm"][k])  # прежний базис (без новых координат)
+        if snap["dim"] is not None: self.dim = snap["dim"]  # прежняя ширина (если атрибут был)
+
     @staticmethod  # без доступа к self: снимок по модели
     def _snapshot_model(m):  # снимок модели для отката расширения: копия объекта с клонами всех параметров (deepcopy падает на атрибутах-модулях)
         """Копируются параметры по именам, блоки роста и активный адаптер; словари обхода и GPM-базисы остаются общими ссылками (расширение их не меняет)."""
@@ -1273,11 +1293,12 @@ class Unified:
         if rho >= self.WIDEN_RHO:  # свободных направлений хватает
             return rep  # без роста
         _backup = self._snapshot_model(m)  # снимок модели ДО расширения (откат по dV̂: узкую модель из широкой копированием не восстановить)
+        _wide = self._snapshot_wide()  # снимок банка/волокон/GPM/dim ДО роста: откат модели не сужает их обратно (RuntimeError 8192x64 @ 72x1)
         info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
         rho1, _ = self._rho_free(data); self._last_rho_free = rho1  # потенциал ПОСЛЕ роста (TO-CODE 55: шаг с drop = 0 и ценой > 0 принимается только при dV̂ < 0 — здесь rho_free должен вырасти)
         rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
         if rho1 is not None and rho1 <= rho + 1e-9:  # свободная доля не выросла: шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const)
-            self.model = _backup; self.model.sync_device(); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
+            self.model = _backup; self.model.sync_device(); self._restore_wide(_wide); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
             rep.update(status="ROLLBACK", reason="dV_hat_not_negative", d=[int(_backup.dim), int(_backup.dim)]); self.domains.setdefault(source, {})["widen_tried"] = [int(_backup.dim), int(_backup.dim + delta), round(rho, 4)]; return rep  # попытка запомнена: на этой ширине по этому домену больше не расширять
 
         # Замер (живая книга, ns_0223): после расширения на 8 rho_free 0.173 -> 0.214 -> 0.184 — порог не достигнут, и без

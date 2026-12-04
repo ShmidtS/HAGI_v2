@@ -248,3 +248,25 @@ def test_widen_rolls_back_when_potential_does_not_grow():  # TO-CODE 55: шаг 
     assert rep["status"] == "ROLLBACK" and rep["reason"] == "dV_hat_not_negative", rep  # откат по потенциалу
     with t.no_grad(): lg1 = u.model.logits(X).float()  # логиты после восстановления
     assert float((lg1 - lg0).abs().max()) == 0.0 and u.model.dim == m.dim, "модель не восстановлена после отката"  # побитно та же
+
+
+def test_widen_rollback_restores_bank_and_fibers():  # откат расширения должен сузить банк адаптеров и волокна вместе с моделью (иначе RuntimeError 8192x64 @ 72x1)
+    import numpy as np, torch as t  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    from hagi.base.trunk_ops import LowRankAdapter, AdapterBank  # адаптер и банк
+    import hagi.models.optimal_lm as M  # модель
+    m = M.HagiOptimalLM(); d0 = m.dim  # модель и её ширина
+    u = Unified.__new__(Unified); u.model = m; u.WIDEN = True; u.WIDEN_MAX_DIM = d0 + 16; u.WIDEN_RHO = 0.25; u.domains = {"src": {}}; u.dim = d0  # минимальный контур
+    bank = AdapterBank(d0); bank._adapters["dom"] = LowRankAdapter(d0, 2); u.adapter_bank = bank  # банк с одним адаптером
+    fib = M.CortexFiber(m, 8, 0); u.fibers = {"dom": fib}  # волокно домена
+    X = t.as_tensor(np.random.default_rng(0).integers(0, 256, (4, m.k)), dtype=t.long)  # окна
+    with t.no_grad(): lg0 = m.logits(X).float().clone()  # логиты до
+    m.gpm_left = {"W_loc": t.eye(d0)[:, :1]}  # фиктивный базис защиты
+    rhos = iter([(0.1, None), (0.1, None)])  # потенциал не растёт → ROLLBACK
+    u._rho_free = lambda data, it=rhos: next(it)  # заглушка потенциала
+    rep = u._maybe_widen("src", bytes(range(256)) * 40)  # реальный рост и откат
+    assert rep["status"] == "ROLLBACK" and u.model.dim == d0 and bank.d == d0 and u.dim == d0, (rep, u.model.dim, bank.d)  # всё сужено
+    with t.no_grad(): lg1 = u.model.logits(X).float()  # логиты после
+    assert float((lg1 - lg0).abs().max()) == 0.0, "модель не восстановлена побитно"  # побитно
+    A = bank._adapters["dom"].A; assert A.shape == (2, d0), "адаптер банка не сужен"  # форма адаптера
+    assert tuple(fib.A_h.shape) == (d0, 8) and tuple(fib.B_h.shape) == (8, d0) and u.model.gpm_left["W_loc"].shape[0] == d0, "волокно/базис не сужены"  # формы
