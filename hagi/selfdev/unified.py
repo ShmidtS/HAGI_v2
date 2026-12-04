@@ -371,6 +371,7 @@ class Unified:
         stalled = len(_tds) >= 3 and all(x >= 0.0 for x in _tds[-3:]); self.model.trunk_mask_k = (0 if stalled else int(os.environ.get("HAGI_TRUNK_MASK_K", "4")))  # trunk_stalled (TO-CODE 55): ствол не снижает свою дивергенцию W = 3 приёма подряд — маскировку отключить (совместный прогресс на этих шагах не считать успехом ствола)
         widen = self._maybe_widen(source, data)  # авто-рост ширины по насыщению GPM (до снимка: расширение логиты не меняет)
         incumbent_state = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # имя -> копия веса
+        self._incumbent_numel = sum(q.numel() for q in self.model.params())  # число параметров до приёма (для MDL-цены worst-гейта)
         incumbent_nblocks = len(getattr(self.model, "blocks", []))  # число блоков роста до приёма (откат снимает и блоки, добавленные за приём)
         incumbent_frozen = set(getattr(self.model, "frozen_blocks", set()))  # номера замороженных блоков до приёма
         growth = self._maybe_grow(source, data)  # итог роста: словарь со статусом
@@ -882,6 +883,7 @@ class Unified:
     # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
     ANCHOR_RESET = os.environ.get("HAGI_ANCHOR_RESET", "1") == "1"  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
     COVER_EPOCHS = os.environ.get("HAGI_COVER_EPOCHS", "1") == "1"  # меньше эпох при высоком словарном покрытии домена (>= 0.5 — вдвое, >= 0.8 — одна): словарь уже отвечает, длинное обучение лишь дрейфует  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
+    MDL_PRICE = os.environ.get("HAGI_MDL_PRICE", "0") == "1"  # MDL-цена прироста параметров в worst-гейте (UnifiedThreshold.thr); A/B
     ANCHOR_CLIPPED = os.environ.get("HAGI_ANCHOR_CLIPPED", "1") == "1"  # clipped-EB в гейте по опоре (тяжёлый хвост: Бернстайн слеп к дрейфу 2.1 nat)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
     PAIRED_MIGRATE_PER_CALL = int(os.environ.get("HAGI_PAIRED_MIGRATE", "32"))  # сколько доменов за вызов перевести на парную опору (вектор на полной сетке)
@@ -2046,6 +2048,10 @@ class Unified:
         _r1, _ = paired_margin_eb_clipped(-_d_s, c=1.0, n_states=_n_st, delta=0.05)  # радиус по вреду (тот же клип)
         _harm = float(np.clip(-_d_s, -1.0, 1.0).mean())  # средний клипнутый вред окна
         beyond = bool((_harm - _r1) - self.WORST_TOL_ROLLBACK > 0.0)  # сертифицированный вред: нижняя граница прироста > tol
+        if self.MDL_PRICE:  # MDL-цена прироста модели (UnifiedThreshold: допуск = radius + λ·ΔB, λ = 8 ln 2 / N; ΔB — только параметры, словарь обхода не учтён — HONEST-GAP)
+            _mdl = getattr(self, "model", None); _npar1 = sum(q.numel() for q in _mdl.params()) if hasattr(_mdl, "params") else 0; _npar0 = getattr(self, "_incumbent_numel", _npar1)  # параметры после и до приёма
+            _dB = 4.0 * max(0, _npar1 - _npar0); _N = max(1, len(_d) * int(getattr(_mdl, "k", 1)))  # прирост байт (fp32) и объём оценки (окна × k байт)
+            beyond = bool((_harm - _r1) - (self.WORST_TOL_ROLLBACK + (8.0 * float(np.log(2.0)) / _N) * _dB) > 0.0)  # единый допуск: радиус уже вычтен, цена байта добавлена
         if _n_strat < len(_d):  # стратификация отбросила окна без словарного ответа — судить и по ВСЕМ окнам (строгое из двух): ns_1019 принят с ростом 2.07 nat на ns_0889 (33/282 словарных окон, harm 0.14), ns_1020 — 0.68 при harm 0.08
             _r_all, _ = paired_margin_eb_clipped(-_d, c=1.0, n_states=_n_st, delta=0.05); _harm_all = float(np.clip(-_d, -1.0, 1.0).mean()); _harm = max(_harm, _harm_all); _r1 = min(_r1, _r_all) if _harm_all > _harm else _r1  # вред — максимум, радиус — свой к нему
             beyond = bool(beyond or (_harm_all - _r_all) - self.WORST_TOL_ROLLBACK > 0.0)  # откат, если вред сертифицирован хотя бы на одной выборке
