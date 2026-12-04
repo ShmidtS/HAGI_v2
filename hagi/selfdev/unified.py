@@ -572,6 +572,7 @@ class Unified:
         entry["tail_ce"] = self._tail_ce(data)  # CE на хвосте нового домена после обучения
         entry["old_ce"] = old_ce  # записать CE на старых доменах
         entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
+        entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): волокно домена — знания вне ствола
             from hagi.models.optimal_lm import fit_domain_fiber  # обучение волокна на замороженных активациях
             if getattr(self, "fibers", None) is None:  # банка ещё нет
@@ -1193,6 +1194,32 @@ class Unified:
         _ok = drop_block(m, i)  # удалить блок
         return {"status": "DROP", "block": i, "gain": round(best[0], 4), "params": [n_before, sum(q.numel() for q in m.params())], "tried": tried}  # итог
 
+    def _rho_free(self, data: bytes):  # (доля, насыщенный вес): доля градиента свежего домена вне защиты GPM (GPMFreeRatio): rho_free = ||P_perp g||² / ||g||²; компонент потенциала V̂ (TO-CODE 54)
+        """Замер по пробному батчу 128 окон (зерно 13) на свежем домене; None — защиты или данных нет. Вынесен из _maybe_widen, чтобы логироваться всегда (порог потолка не должен скрывать потенциал)."""
+        import torch as _t; import numpy as _np  # локальные импорты
+        m = self.model; gpm = getattr(m, "gpm_left", None) or {}; keys = [nm for nm, U in gpm.items() if U is not None and U.shape[1] > 0]  # базисы защиты
+        if not keys or len(data) < m.k + 4096:  # защиты нет или данных мало
+            return None, None  # нечего измерять
+        idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64); n = len(idx) - m.k - 1; pos = _np.random.default_rng(13).integers(m.k, n, 128)  # 128 начал
+        raw = _t.as_tensor(idx, dtype=_t.long, device=m.device); pt = _t.as_tensor(pos, dtype=_t.long, device=m.device)  # тензорами
+        X = raw[pt[:, None] + _t.arange(m.k, device=m.device)[None, :]]; y = raw[pt + m.k]  # окна и следующие байты
+        for q in m.params(): q.grad = None  # очистить градиенты
+        _t.nn.functional.cross_entropy(m.logits(X), y).backward()  # градиент свежего домена
+        free = tot = 0.0; worst = None  # суммы квадратов и самый насыщенный вес
+        with _t.no_grad():  # только чтение
+            for nm, q in zip(m.param_names(), m.params()):  # по параметрам
+                if nm not in gpm or q.ndim != 2 or q.grad is None: continue  # не матрица под защитой
+                U = gpm[nm].to(q.device, _t.float64); G = q.grad.detach().to(_t.float64)  # базис и градиент
+                if U.shape[0] != G.shape[1]: continue  # базис другой ширины
+                Gp = G - (G @ U) @ U.T; f, s = float((Gp * Gp).sum()), float((G * G).sum())  # проекция и энергии
+                if s <= 1e-30: continue  # нулевой градиент — без информации
+                free += f; tot += s  # агрегат по энергии
+                r = f / s  # доля свободного у веса
+                if worst is None or r < worst[1]:  # минимум
+                    worst = (nm, r)  # самый насыщенный
+        for q in m.params(): q.grad = None  # градиенты пробы не нужны обучению
+        return (None if tot <= 0 else free / tot), (worst[0] if worst else None)  # доля вне защиты и самый насыщенный вес
+
     def _maybe_widen(self, source: str, data: bytes) -> dict:
         """Авто-рост ШИРИНЫ ствола по насыщению защиты GPM ( обзор HAGI-Opt, пункт «GPM-триггер»).
 
@@ -1211,46 +1238,20 @@ class Unified:
         keys = [nm for nm, U in gpm.items() if U is not None and U.shape[1] > 0]  # имена с непустым базисом
         if not keys or len(data) < m.k + 4096:  # защиты ещё нет или данных мало
             return {"status": "SKIP", "reason": "no_gpm" if not keys else "small"}  # расти не из-за чего
+        rho0, _worst0 = self._rho_free(data)  # доля градиента свежего домена вне защиты (TO-CODE 54: компонент потенциала V̂ — логируется всегда, до порогов)
+        self._last_rho_free = rho0  # для dV_hat в записи приёма
         if m.dim >= self.WIDEN_MAX_DIM:  # ширина у потолка
-            return {"status": "SKIP", "reason": "cap", "dim": m.dim}  # дальше не растём
+            return {"status": "SKIP", "reason": "cap", "dim": m.dim, "rho": (None if rho0 is None else round(rho0, 4))}  # дальше не растём (rho — диагностика потенциала)
         _ent = self.domains.get(source) or {}  # запись домена в книге
         _tried = _ent.get("widen_tried")  # (ширина ДО прошлого расширения по этому домену, rho после него)
         if _tried is not None:  # по этому домену уже расширяли
             return {"status": "SKIP", "reason": "tried", "dim": m.dim, "rho_after": _tried[2]}  # рост не поднял rho_free выше порога: повторять до потолка нельзя
         delta = m.n_heads * 4  # шаг роста: 4 на голову (24 -> 32 при 2 головах), ширина головы целая
         if m.dim + delta > self.WIDEN_MAX_DIM:  # шаг не влезает в потолок
-            return {"status": "SKIP", "reason": "cap", "dim": m.dim}  # не расти частично
-        idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64)  # байты в индексы
-        n = len(idx) - m.k - 1  # число начал окон
-        pos = _np.random.default_rng(13).integers(m.k, n, 128)  # 128 начал, зерно 13
-        raw = _t.as_tensor(idx, dtype=_t.long, device=m.device)  # байты тензором
-        pt = _t.as_tensor(pos, dtype=_t.long, device=m.device)  # начала тензором
-        X = raw[pt[:, None] + _t.arange(m.k, device=m.device)[None, :]]  # окна пробного батча
-        y = raw[pt + m.k]  # следующие байты
-        for q in m.params(): q.grad = None  # очистить градиенты (у модели нет zero_grad)
-        _t.nn.functional.cross_entropy(m.logits(X), y).backward()  # градиент свежего домена
-        free = tot = 0.0  # суммы квадратов: вне защиты и весь градиент
-        worst = None  # самый насыщенный вес
-        with _t.no_grad():  # только чтение
-            for nm, q in zip(m.param_names(), m.params()):  # по параметрам
-                if nm not in gpm or q.ndim != 2 or q.grad is None:  # не матрица под защитой
-                    continue  # дальше
-                U = gpm[nm].to(q.device, _t.float64)  # базис (d_in, r)
-                G = q.grad.detach().to(_t.float64)  # градиент (d_out, d_in)
-                if U.shape[0] != G.shape[1]:  # базис другой ширины (например, emb по выходу 256)
-                    continue  # не трогать
-                Gp = G - (G @ U) @ U.T  # проекция на свободное дополнение
-                f, s = float((Gp * Gp).sum()), float((G * G).sum())  # энергии
-                if s <= 1e-30:  # нулевой градиент
-                    continue  # без информации
-                free += f; tot += s  # агрегат по энергии
-                r = f / s  # доля свободного у веса
-                if worst is None or r < worst[1]:  # минимум
-                    worst = (nm, r)  # самый насыщенный
-        for q in m.params(): q.grad = None  # градиенты пробы не нужны обучению
-        if tot <= 1e-30:  # градиента нет вообще
-            return {"status": "SKIP", "reason": "no_grad"}  # расти не из-за чего
-        rho = free / tot  # доля градиента свежего домена вне защиты
+            return {"status": "SKIP", "reason": "cap", "dim": m.dim, "rho": (None if rho0 is None else round(rho0, 4))}  # не расти частично
+        if rho0 is None:  # защиты нет — расти не из-за чего
+            return {"status": "SKIP", "reason": "no_gpm"}  # без роста
+        rho = rho0; worst = (_worst0, 0.0) if _worst0 else None  # измерено выше (_rho_free)
         rep = {"status": "SKIP", "reason": "rho", "rho": round(rho, 4), "dim": m.dim, "worst": worst[0] if worst else None}  # отчёт
         if rho >= self.WIDEN_RHO:  # свободных направлений хватает
             return rep  # без роста

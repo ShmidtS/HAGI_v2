@@ -19,6 +19,7 @@ def test_wrapped_stream_rows_resume_from_zero_state():  # обёрнутая с�
     t.manual_seed(0)  # зерно
     m = M.HagiOptimalLM()  # модель
     m.spike_k = None  # без спайкинга
+    _tmk = M.TRUNK_MASK_K; M.TRUNK_MASK_K = 0  # маскированный проход ствола выключен: тест — о переносе состояния между ПОСЛЕДОВАТЕЛЬНЫМИ чанками (при K = 4 каждый 4-й шаг без переноса не попадает в spy)
     seq_len, batch = 16, 4  # параметры как в train_optimal ниже
     # Данные: байт в позиции i равен i mod 251 — по первому байту строки чанка восстанавливается её старт.
     data = bytes((i % 251 for i in range(2400)))  # 2400 байт (потоки обернутся)
@@ -36,7 +37,7 @@ def test_wrapped_stream_rows_resume_from_zero_state():  # обёрнутая с�
     try:  # с возвратом
         m.train_optimal(data, epochs=4, batch=batch, seq_len=seq_len)  # несколько эпох: потоки обернутся
     finally:  # всегда
-        m.forward_seq = orig  # вернуть
+        m.forward_seq = orig; M.TRUNK_MASK_K = _tmk  # вернуть
     assert len(starts) >= 3, "перенос состояния не наблюдался"  # перенос вообще был
     # Старт i-го чанка: pos_i = pos_{i-1} + seq_len; перенос на новый старт — если старт не равен ожидаемому
     wrapped_rows = {int(b) for b in range(batch)}  #строки (заполняется ниже)
