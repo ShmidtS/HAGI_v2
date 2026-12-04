@@ -382,6 +382,7 @@ class Unified:
         _ph["grow"] = round(time.perf_counter() - _tp, 1)  # длительность фазы роста, с
         _tp = time.perf_counter()  # начало замеров CE до обучения
         old_ce_pre_early = self._old_domains_ce(exclude=source)  # CE на старых доменах до обучения (точка подмены в тестах — контракт; ОДИН проход по книге)
+        old_trunk_pre = self._trunk_only_ce(exclude=source)  # CE ствола БЕЗ словаря (bypass off) до обучения: KL(p‖q_trunk) отдельно от совместной модели (TO-CODE 50: trunk_vs_cache_not_implied — совместный гейт не видит недоученный ствол)
         _lv = getattr(self, "_last_vec", None); self._last_vec = None  # одноразовый кэш вектора того же замера (предложение модели: reuse_vector)
         _pre_names, _pre_vec = ((list(getattr(self, "_vec_names", [])), _lv[2]) if (_lv is not None and _lv[0] == source) else (None, None))  # вектор CE старых доменов до обучения (тот же проход; при подмене в тестах — None, как прежде)
         tail_mean_pre = self._tail_mean()  # средняя CE на хвостах всех доменов до обучения
@@ -480,6 +481,7 @@ class Unified:
         _ph["adapters"] = round(time.perf_counter() - _tp, 1)  # длительность фазы адаптеров, с
         _tp = time.perf_counter()  # начало ремонта забывания
         old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)  # обучение (режим реплея снимается в finally)
+        old_trunk_post = self._trunk_only_ce(exclude=source)  # CE ствола после обучения (та же сетка окон): ΔCE_trunk = post − pre — структурное поле ствола (TO-CODE 50/51)
         _post_vec = None  # worst-гейт сам измерит вектор (подмена _old_domains_ce в тестах не должна теряться)
         _nonfinite = any((not r.get("val_ok", True)) or not math.isfinite(float(r.get("best_holdout_ce") if r.get("best_holdout_ce") is not None else 0.0)) for r in reps) if reps else False  # контроль нового домена вернул не число: веса после train непроверяемы — откат (ns_0941 принят с ce = NaN)
         regression = _nonfinite or bool(entry.get("reused_negative")) or bool(  # доказанный отрицательный сертификат: откат без повторного обучения; иначе — регрессия есть, если ...
@@ -569,6 +571,7 @@ class Unified:
         # не измеряет перенос: в рабочей книге ce 0.78..1.63 при tail_ce 3.2..4.9.
         entry["tail_ce"] = self._tail_ce(data)  # CE на хвосте нового домена после обучения
         entry["old_ce"] = old_ce  # записать CE на старых доменах
+        entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): волокно домена — знания вне ствола
             from hagi.models.optimal_lm import fit_domain_fiber  # обучение волокна на замороженных активациях
             if getattr(self, "fibers", None) is None:  # банка ещё нет
@@ -1999,6 +2002,17 @@ class Unified:
         beyond = bool(beyond or _cat_frac > self.WORST_CAT_FRAC or _tail > self.WORST_TOL_ROLLBACK)  # эвристика (FREE): катастрофа на достаточной доле окон ИЛИ хвост сверх D больше tol — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
         self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
+
+    def _trunk_only_ce(self, exclude: str, max_domains: int | None = None) -> float | None:  # CE ствола без словаря на тех же окнах, что и _old_domains_ce
+        """TO-CODE 50/51: KL(p‖q_trunk) сертифицируется отдельно — малость дивергенции совместной модели (словарь + ствол) не влечёт малости поля ствола. Словарь выключается обнулением bypass_boost на время замера (обучения здесь нет)."""
+        m = self.model; bb = getattr(m, "bypass_boost", None)  # текущий буст
+        if bb is None or bb == 0 or not hasattr(m, "logits"):  # словаря нет или нет причинной модели
+            return self._old_domains_ce(exclude, max_domains)  # словаря нет — обычный замер
+        try:  # словарь выключить и обязательно вернуть
+            m.bypass_boost = 0.0  # словарь выключен на время замера
+            return self._old_domains_ce(exclude, max_domains)  # CE только ствола
+        finally:  # всегда вернуть буст
+            m.bypass_boost = bb  # вернуть буст
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения

@@ -105,7 +105,8 @@ EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк 
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA_MAX = float(os.environ.get("HAGI_GDN_BETA_MAX", "2.0"))  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
-LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
+LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE
+TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
 # Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
 # ИЗМЕРЕНО (живая книга, копия, ingest свежего домена с повтором, 501 старый): момент генома 0.865 против 0 —
@@ -741,7 +742,7 @@ class HagiOptimalLM:
     def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
         """Прибавить к логитам уверенные ответы словарей: позиция t отвечает по байтам t−4..t
         (5-байтовый словарь), иначе по t−2..t (3-байтовый). Строго причинно; вне словаря — 0."""
-        if self.bypass_boost == 0 or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # выключен или пуст
+        if self.bypass_boost == 0 or getattr(self, "_trunk_mask", False) or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # выключен, маскированный проход ствола (TO-CODE 51) или пуст
             return lg  # без изменений
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
@@ -1045,7 +1046,9 @@ class HagiOptimalLM:
                 bx = t.as_tensor(np.stack([tr_arr[s: s + seq_len] for s in starts]), dtype=t.long, device=self.device)  # входы
                 by = t.as_tensor(np.stack([tr_arr[s + 1: s + 1 + seq_len] for s in starts]), dtype=t.long, device=self.device)  # цели
                 opt.zero_grad()  # сброс
+                _tmK = TRUNK_MASK_K; self._trunk_mask = bool(_tmK > 0 and (step + 1) % _tmK == 0)  # маскированный проход ствола (TO-CODE 51 / AlternatingJoint): каждые K совместных шагов один шаг без словаря — структурное поле ствола сертифицируется отдельно (KL(p‖q_trunk) не влечётся совместной моделью); 0 — выключено
                 loss = mixed_loss(self.forward_seq(bx, state=state), by, starts)  # потеря по всем T позициям (смесь с символьной частью при HAGI_MIX_W < 1)
+                self._trunk_mask = False  # совместный режим восстановлен
                 if QAT_CODED_LAM > 0 and step >= total_steps - QAT_CODED_COOL: loss = loss + QAT_CODED_LAM * coded_size_term(self)  # доводка: веса, которые дешевле кодируются
                 carry = {"S1": state["S1"], "S2": state.get("S2")}  # новое состояние (detached)
                 stream_pos = stream_pos + seq_len  # сдвинуть потоки

@@ -208,3 +208,15 @@ def test_repair_share_wf_default_and_raw_sum_is_one_before_normalisation():  # T
     wf = [name for c, name, m in seen if name == "waterfill.rstar"]; assert wf, seen  # сертификат вызван
     assert all(c for c, name, m in seen if name == "waterfill.rstar"), seen  # Σ raw = 1 и r* в префиксе — ДО нормировки
     assert quotas[0] > quotas[1], quotas  # более забытый получает больше
+
+
+def test_trunk_mask_pass_disables_bypass_every_k_steps():  # TO-CODE 51: маскированный проход ствола — bypass_apply возвращает вход без изменений при _trunk_mask; default K=4
+    import torch as t  # тензоры
+    import hagi.models.optimal_lm as M  # модуль модели
+    assert M.TRUNK_MASK_K == 4  # default по A/B (замороженная книга, 3 домена: trunk_div +0.03..+0.13 -> −0.015..−0.14)
+    m = M.HagiOptimalLM.__new__(M.HagiOptimalLM); m.bypass_boost = -1.0; m.bypass_t5 = {b"abcd": (65, 5, False)}; m.bypass_t3 = {}; m.bypass_l = {}  # минимальная модель с непустым словарём
+    lg = t.zeros(1, 5, 256); x = t.tensor([[[97, 98, 99, 100, 65]]])  # логиты и окно
+    m._trunk_mask = True; out = m.bypass_apply(x, lg)  # маскированный проход
+    assert out is lg, "при _trunk_mask словарь обязан быть выключен (возвращён тот же тензор)"  # тождественный объект
+    m._trunk_mask = False; m.bypass_boost = 0.0; out0 = m.bypass_apply(x, lg)  # буст 0 — тоже выключен
+    assert out0 is lg  # тождественный объект
