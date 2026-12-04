@@ -64,7 +64,7 @@ def iter_files(root: str = "C:/", start_after: str | None = None):
     алфавиту пропускало файлы, идущие после курсора в порядке обхода, но меньшие
     по алфавиту. Возобновление отслеживает ПОЗИЦИЮ обхода (каталог, имя файла)."""
     started = start_after is None  # обход начат, если курсора нет
-    if start_after and ( not os.path.exists(start_after) or any( part in SKIP_DIRS for part in pathlib.Path(start_after).parts ) ):  # курсор в удалённом или пропускаемом каталоге — иначе обход никогда не начнётся
+    if start_after and ( not os.path.exists(start_after) or any( part in SKIP_DIRS for part in os.path.normpath(os.path.dirname(start_after)).split(os.sep) ) ):  # курсор в удалённом или пропускаемом каталоге — иначе обход никогда не начнётся
         start_after = None; started = True  # начать сначала: уже прочитанные файлы отсеются по хэшу в seen
     cursor_dir = ( None if started else os.path.normpath( os.path.dirname(start_after) ) )  # каталог курсора в нормализованном виде # ...или None, если курсора нет
     depth = lambda d: os.path.normpath(d).replace(os.sep, "/").count("/") - root.rstrip( "/" ).count( "/" )  # глубина каталога относительно корня
