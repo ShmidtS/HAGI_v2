@@ -367,6 +367,8 @@ class Unified:
         # Снимок весов ДО роста и обучения — по ИМЕНАМ параметров. Позиционный список ломался:
         # рост добавлял блок (params() удлинялся), обучение мог заменить объекты параметров (EMA),
         # и откат копировал чужие тензоры (RuntimeError 48 vs 24) либо не те веса.
+        _tds = [float((self.domains.get(nm) or {}).get("trunk_div", {}).get("delta") or 0.0) for nm in list(self.domains)[-3:] if isinstance(self.domains.get(nm), dict) and (self.domains[nm].get("trunk_div") or {}).get("delta") is not None]  # trunk_div последних доменов книги
+        stalled = len(_tds) >= 3 and all(x >= 0.0 for x in _tds[-3:]); self.model.trunk_mask_k = (0 if stalled else int(os.environ.get("HAGI_TRUNK_MASK_K", "4")))  # trunk_stalled (TO-CODE 55): ствол не снижает свою дивергенцию W = 3 приёма подряд — маскировку отключить (совместный прогресс на этих шагах не считать успехом ствола)
         widen = self._maybe_widen(source, data)  # авто-рост ширины по насыщению GPM (до снимка: расширение логиты не меняет)
         incumbent_state = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # имя -> копия веса
         incumbent_nblocks = len(getattr(self.model, "blocks", []))  # число блоков роста до приёма (откат снимает и блоки, добавленные за приём)
@@ -572,7 +574,7 @@ class Unified:
         entry["tail_ce"] = self._tail_ce(data)  # CE на хвосте нового домена после обучения
         entry["old_ce"] = old_ce  # записать CE на старых доменах
         entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
-        entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному
+        entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному; entry["trunk_stalled"] = bool(stalled); entry["trunk_mask_k"] = int(self.model.trunk_mask_k)  # флаг остановки ствола и применённая K
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): волокно домена — знания вне ствола
             from hagi.models.optimal_lm import fit_domain_fiber  # обучение волокна на замороженных активациях
             if getattr(self, "fibers", None) is None:  # банка ещё нет
@@ -1220,6 +1222,20 @@ class Unified:
         for q in m.params(): q.grad = None  # градиенты пробы не нужны обучению
         return (None if tot <= 0 else free / tot), (worst[0] if worst else None)  # доля вне защиты и самый насыщенный вес
 
+    @staticmethod  # без доступа к self: снимок по модели
+    def _snapshot_model(m):  # снимок модели для отката расширения: копия объекта с клонами всех параметров (deepcopy падает на атрибутах-модулях)
+        """Копируются параметры по именам, блоки роста и активный адаптер; словари обхода и GPM-базисы остаются общими ссылками (расширение их не меняет)."""
+        import copy as _copy, torch as _t  # локальные импорты
+        bak = _copy.copy(m)  # поверхностная копия
+        for n, q in zip(m.param_names(), m.params()):  # по параметрам
+            setattr(bak, n, _t.nn.Parameter(q.detach().clone()))  # клон параметра
+        bak.blocks = [tuple(_t.nn.Parameter(w.detach().clone()) for w in blk) for blk in getattr(m, "blocks", [])]  # блоки роста
+        if getattr(m, "active_adapter", None) is not None: bak.active_adapter = tuple((w.detach().clone() if hasattr(w, "detach") else w) for w in m.active_adapter)  # адаптер
+        bak.frozen_blocks = set(getattr(m, "frozen_blocks", set()))  # замороженные номера
+        if getattr(m, "domain_adapter", None) is not None:  # доменный адаптер (NeuralFiber: A (r, d), B (d, r)) — расширение меняет его, клонировать
+            import copy as _c2; bak.domain_adapter = _c2.deepcopy(m.domain_adapter)  # глубокая копия адаптера (мал)
+        return bak  # снимок
+
     def _maybe_widen(self, source: str, data: bytes) -> dict:
         """Авто-рост ШИРИНЫ ствола по насыщению защиты GPM ( обзор HAGI-Opt, пункт «GPM-триггер»).
 
@@ -1255,8 +1271,14 @@ class Unified:
         rep = {"status": "SKIP", "reason": "rho", "rho": round(rho, 4), "dim": m.dim, "worst": worst[0] if worst else None}  # отчёт
         if rho >= self.WIDEN_RHO:  # свободных направлений хватает
             return rep  # без роста
+        _backup = self._snapshot_model(m)  # снимок модели ДО расширения (откат по dV̂: узкую модель из широкой копированием не восстановить)
         info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
-        rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"])  # итог роста
+        rho1, _ = self._rho_free(data); self._last_rho_free = rho1  # потенциал ПОСЛЕ роста (TO-CODE 55: шаг с drop = 0 и ценой > 0 принимается только при dV̂ < 0 — здесь rho_free должен вырасти)
+        rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
+        if rho1 is not None and rho1 <= rho + 1e-9:  # свободная доля не выросла: шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const)
+            self.model = _backup; self.model.sync_device(); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
+            rep.update(status="ROLLBACK", reason="dV_hat_not_negative", d=[int(_backup.dim), int(_backup.dim)]); self.domains.setdefault(source, {})["widen_tried"] = [int(_backup.dim), int(_backup.dim + delta), round(rho, 4)]; return rep  # попытка запомнена: на этой ширине по этому домену больше не расширять
+
         # Замер (живая книга, ns_0223): после расширения на 8 rho_free 0.173 -> 0.214 -> 0.184 — порог не достигнут, и без
         # этой записи триггер расширял до потолка на ОДНОМ и том же домене. rhoFree_eq_one_of_orth даёт rho = 1 только
         # для градиента, ЦЕЛИКОМ ортогонального защите (horth); защищённая доля градиента остаётся защищённой и после роста.

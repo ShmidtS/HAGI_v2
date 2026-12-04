@@ -231,3 +231,20 @@ def test_repair_yield_reports_c_hat_from_marginal_byte_yield():  # TO-CODE 52 (R
     u._repair_yield([A, B], post, new, pre, [1000, 1000])  # отдача: A 2/1000, B 0.5/1000
     ch, cu = u._wf_c_hat  # оценка c и использованный c
     assert cu == 1.0 and ch is not None and 0.0 < ch < 1.0, (ch, cu)  # ĉ_A = sqrt(2·0.002·1.5)/2 ≈ 0.055, ĉ_B = sqrt(2·0.0005·0.5)/1 = 0.022 → медиана в (0, 1)
+
+
+def test_widen_rolls_back_when_potential_does_not_grow():  # TO-CODE 55: шаг с drop = 0 и ценой > 0 (расширение ширины) принимается только при dV̂ < 0 (rho_free вырос)
+    import numpy as np, torch as t  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    import hagi.models.optimal_lm as M  # модель
+    m = M.HagiOptimalLM()  # модель (рабочей ширины)
+    u = Unified.__new__(Unified); u.model = m; u.WIDEN = True; u.WIDEN_MAX_DIM = m.dim + 16; u.WIDEN_RHO = 0.25; u.domains = {"src": {}}  # настройки роста
+    X = t.as_tensor(np.random.default_rng(0).integers(0, 256, (4, m.k)), dtype=t.long)  # окна
+    with t.no_grad(): lg0 = m.logits(X).float().clone()  # логиты до
+    m.gpm_left = {"W_loc": t.eye(m.dim)[:, :1]}  # фиктивный базис защиты (одно направление)
+    rhos = iter([(0.1, None), (0.1, None)])  # rho до и после — НЕ вырос
+    u._rho_free = lambda data, it=rhos: next(it); u.grow_width_optimal = lambda delta: {"d": (m.dim, m.dim + delta), "params": 0}  # заглушки: реальный рост
+    rep = u._maybe_widen("src", bytes(range(256)) * 40)  # попытка роста
+    assert rep["status"] == "ROLLBACK" and rep["reason"] == "dV_hat_not_negative", rep  # откат по потенциалу
+    with t.no_grad(): lg1 = u.model.logits(X).float()  # логиты после восстановления
+    assert float((lg1 - lg0).abs().max()) == 0.0 and u.model.dim == m.dim, "модель не восстановлена после отката"  # побитно та же
