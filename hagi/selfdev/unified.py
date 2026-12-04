@@ -574,7 +574,8 @@ class Unified:
         entry["tail_ce"] = self._tail_ce(data)  # CE на хвосте нового домена после обучения
         entry["old_ce"] = old_ce  # записать CE на старых доменах
         entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
-        entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному; entry["trunk_stalled"] = bool(stalled); entry["trunk_mask_k"] = int(self.model.trunk_mask_k)  # флаг остановки ствола и применённая K
+        entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному
+        entry["trunk_stalled"] = bool(stalled); entry["trunk_mask_k"] = int(self.model.trunk_mask_k)  # флаг остановки ствола и применённая K
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): волокно домена — знания вне ствола
             from hagi.models.optimal_lm import fit_domain_fiber  # обучение волокна на замороженных активациях
             if getattr(self, "fibers", None) is None:  # банка ещё нет
