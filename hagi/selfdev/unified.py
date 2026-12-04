@@ -843,7 +843,7 @@ class Unified:
     WORST_STRATIFY_BYPASS = os.environ.get("HAGI_WORST_STRATIFY", "1") == "1"  # Clipped-EB по окнам, где словарь отвечает (сравнимые до/после); окна без словарного ответа имеют случайную CE и ложно низкое «до» (b ≈ 8 => систематический отказ любого приёма)
     REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
     REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): default 0 по MarginalValueKKT (TO-CODE 48): при 0.4 top-1 давал 1.2e-5 nat/байт при 2–3e-3 у доменов с квотой ~600 байт (в 200 раз больше) — перенос бюджета строго улучшает цель; замер ns_1045: с 0.4 откат, с 0 отдача выровнена (0.0015–0.0017) и приём принят (worst 0.20)
-    REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
+    REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "wf")  # доля байтов ремонта: "wf" — водонапорение, minimax-оптимум по max остатка (RepairShareOpt.share_is_minimax, TO-CODE 49; default), x_i ∝ (1 − r/Δ_i)₊², r* — точный уровень префикса; | "sqrt" (n_i ∝ √Δ_i, робаст при неизвестном Δ, cc1bdd1, но формально не minimax — sqrt_share_not_minimax)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_CAT_D = float(os.environ.get("HAGI_WORST_CAT_D", "10.0"))  # вред окна (nat), считаемый катастрофическим (FREE; обычный приём: b до 8.7 nat, cat 7 % при пороге 3 — не катастрофа)
@@ -1550,9 +1550,10 @@ class Unified:
                     if _rk <= _D[_k - 1] + 1e-12: _r, _m = float(_rk), _k; break  # префикс найден
                 _sh = _np.maximum(0.0, 1.0 - _r / _D) ** 2 if _m > 0 else _np.ones(_n)  # доли (1 − r*/Δ)₊²
                 share = _np.empty(_n); share[_ord] = _sh  # в исходном порядке доменов
-                _sum = float(share.sum()); share = share / _sum if _sum > 0 else _np.sqrt(costs)  # нормировка Σ x = 1
+                _sum = float(share.sum())  # сумма ДО нормировки: теория (RepairShareOpt.share_is_minimax) гарантирует Σ share_raw = 1 для r* из уравнения префикса
                 from hagi.models.optimal_lm import cert_check  # проверка посылок сертификата (13h)
-                cert_check(_r >= 0.0 and abs(float(share.sum()) - 1.0) < 1e-9 and (_m == 0 or _r <= float(_D[_m - 1]) + 1e-9), "waterfill.rstar", f"r*={_r:.5f} m={_m}/{_n} sum={float(share.sum()):.9f}")  # r* >= 0, Σ share = 1, r* <= min активного Δ
+                cert_check(_r >= 0.0 and abs(_sum - 1.0) < 1e-6 and (_m == 0 or _r <= float(_D[_m - 1]) + 1e-9), "waterfill.rstar", f"r*={_r:.5f} m={_m}/{_n} sum_raw={_sum:.9f}")  # r* >= 0, Σ raw = 1 ДО нормировки (прежде проверялось после деления — тавтология, TO-CODE 49), r* <= min активного Δ
+                share = share / _sum if _sum > 0 else _np.sqrt(costs)  # нормировка Σ x = 1 (после проверки: отклонение — численный дрейф r*, cert_check его ловит)
             else:  # по умолчанию
                 share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
         share = _np.asarray(share, dtype=float)  # вектор весов

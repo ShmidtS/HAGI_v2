@@ -185,3 +185,26 @@ def test_repair_yield_aligned_by_name_and_reports_marginal_value():  # регр�
     rows = {r[0]: r for r in out}; assert rows[C][1] == 0.5 and rows[C][3] == 0.1 and abs(rows[C][4] - 0.4 / 500) < 1e-9, out  # C: прирост 0.5 → 0.1, отдача 0.4/500 nat/байт
     assert abs(rows[A][4] - 1.0 / 1000) < 1e-9, out  # A: прирост 1.0 → 0.0, отдача 1/1000 nat/байт
     assert Unified.REPAIR_TOP_SHARE == 0.0  # default по MarginalValueKKT (KKT-перенос бюджета)
+
+
+def test_repair_share_wf_default_and_raw_sum_is_one_before_normalisation():  # TO-CODE 49: wf — minimax-оптимум (default), Σ share_raw = 1 ДО нормировки
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    assert Unified.REPAIR_SHARE == "wf" and Unified.REPAIR_TOP_SHARE == 0.0  # дефолты по MarginalValueKKT + RepairShareOpt
+    u = Unified.__new__(Unified); u.REPAIR_BYTES = 3000; u.REPAIR_TOP_SHARE = 0.0; u.REPAIR_FLOOR = 0; u.REPAIR_SKIP_RANDOM = False; u.REPAIR_COST = "delta"; u.WORST_TOL_ROLLBACK = 0.25  # настройки
+    u.model = type("M", (), {"k": 8})(); A, B = "domA", "domB"; u.domains = {A: {}, B: {}}  # домены
+    u._domain_bytes = lambda nm, e: bytes(range(256)) * 16; u._vec_bounds = [0, 200, 400]; u._vec_names = [A, B]  # байты и раскладка
+    pre = np.ones(400); post = pre.copy(); post[0:200] = 2.0; post[200:400] = 1.25  # приросты: A +1.0, B +0.25
+    quotas = []  # квоты (заполнит _repair_bytes)
+    import hagi.models.optimal_lm as OM  # модуль с cert_check
+    real_cc = OM.cert_check; seen = []  # настоящий cert_check и журнал вызовов
+    def UM_cert(cond, name, msg):  # обёртка: записать условие и вызвать настоящий
+        seen.append((bool(cond), name, msg)); return real_cc(cond, name, msg)  # условие, имя, сообщение
+    OM.cert_check = UM_cert  # подменить на время вызова
+    try:  # вызвать с подменой
+        u._repair_bytes([A, B], post, pre, {A: 4096, B: 4096}, quotas)  # квоты
+    finally:  # всегда
+        OM.cert_check = real_cc  # вернуть
+    wf = [name for c, name, m in seen if name == "waterfill.rstar"]; assert wf, seen  # сертификат вызван
+    assert all(c for c, name, m in seen if name == "waterfill.rstar"), seen  # Σ raw = 1 и r* в префиксе — ДО нормировки
+    assert quotas[0] > quotas[1], quotas  # более забытый получает больше
