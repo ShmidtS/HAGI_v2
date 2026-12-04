@@ -173,3 +173,15 @@ def test_stratified_gate_also_judges_non_dictionary_windows():  # регресс
     assert u._worst_exceeds(lay(pre), "new") is True, u._worst_decision  # откат: вред на всех окнах сертифицирован
     post2 = pre + 0.05; u._old_domains_ce_vec = lambda exclude=None: (1, post2)  # вред мал везде
     assert u._worst_exceeds(lay(pre), "new") is False, u._worst_decision  # не откат
+
+
+def test_repair_yield_aligned_by_name_and_reports_marginal_value():  # регрессия: _repair_yield требовал len(bounds)==len(sample)+1 (всегда ложно при отфильтрованных доменах) — отдача никогда не считалась; TO-CODE 48: nat/байт по доменам
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); A, B, C = "domA", "domB", "domC"  # домены: B отфильтрован из sample
+    u._vec_bounds = [0, 100, 200, 300]; u._vec_names = [A, B, C]  # вектор по A, B, C
+    pre = np.ones(300); post = pre.copy(); post[0:100] = 2.0; post[200:300] = 1.5; new = pre.copy(); new[200:300] = 1.1  # A забыт и не чинен, C забыт и починен наполовину
+    out = u._repair_yield([A, C], post, new, pre, [1000, 500])  # отдача по доменам sample
+    rows = {r[0]: r for r in out}; assert rows[C][1] == 0.5 and rows[C][3] == 0.1 and abs(rows[C][4] - 0.4 / 500) < 1e-9, out  # C: прирост 0.5 → 0.1, отдача 0.4/500 nat/байт
+    assert abs(rows[A][4] - 1.0 / 1000) < 1e-9, out  # A: прирост 1.0 → 0.0, отдача 1/1000 nat/байт
+    assert Unified.REPAIR_TOP_SHARE == 0.0  # default по MarginalValueKKT (KKT-перенос бюджета)

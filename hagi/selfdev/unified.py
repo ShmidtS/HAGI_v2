@@ -842,7 +842,7 @@ class Unified:
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
     WORST_STRATIFY_BYPASS = os.environ.get("HAGI_WORST_STRATIFY", "1") == "1"  # Clipped-EB по окнам, где словарь отвечает (сравнимые до/после); окна без словарного ответа имеют случайную CE и ложно низкое «до» (b ≈ 8 => систематический отказ любого приёма)
     REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
-    REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0.4"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): worst-домен не чинится средним ремонтом
+    REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): default 0 по MarginalValueKKT (TO-CODE 48): при 0.4 top-1 давал 1.2e-5 nat/байт при 2–3e-3 у доменов с квотой ~600 байт (в 200 раз больше) — перенос бюджета строго улучшает цель; замер ns_1045: с 0.4 откат, с 0 отдача выровнена (0.0015–0.0017) и приём принят (worst 0.20)
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "sqrt")  # доля байтов ремонта: "sqrt" (n_i ∝ √Δ_i, робаст при неизвестных Δ — по умолчанию, cc1bdd1) | "wf" (water-filling #18: x_i ∝ (1 − r/Δ_i)₊², минимакс остатка Δ_i(1 − c√x_i) при ИЗМЕРЕННЫХ Δ_i; r = m/2, m = min Δ_i — между поровну и чистым минимаксом)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
@@ -1491,19 +1491,19 @@ class Unified:
         одинаковой отдаче по доменам — а её никто не измерял). Только запись, поведения не меняет.
         Возвращаются восемь худших по приросту доменов: [имя, прирост до, квота байтов, прирост после]."""
         import numpy as _np  # массивы
-        b = getattr(self, "_vec_bounds", None)  # границы доменов в векторе
-        if post_vec is None or new_vec is None or pre_vec is None or b is None or len(b) != len(sample) + 1:  # раскладки нет
+        b = getattr(self, "_vec_bounds", None); bn = list(getattr(self, "_vec_names", []) or [])  # границы и ИМЕНА последнего замера вектора
+        if post_vec is None or new_vec is None or pre_vec is None or b is None or len(b) != len(bn) + 1 or not all(n in bn for n in sample):  # раскладки нет (sample — подмножество имён: прежнее len(b) == len(sample)+1 при отфильтрованных доменах всегда ложно — отдача никогда не считалась, per_domain = [])
             return []  # пусто
         if len(post_vec) != len(new_vec) or len(post_vec) != len(pre_vec) or int(b[-1]) != len(post_vec):  # длины векторов не согласованы с границами
             return []  # отказаться, а не считать по чужой раскладке
         out = []  # строки по доменам
         for i, n in enumerate(sample):  # по доменам
-            a, e = int(b[i]), int(b[i + 1])  # срез окон
+            a, e = int(b[bn.index(n)]), int(b[bn.index(n) + 1])  # срез окон домена (по имени)
             if e <= a:  # окон нет
                 continue  # пропустить
             before = float(post_vec[a:e].mean() - pre_vec[a:e].mean()); after = float(new_vec[a:e].mean() - pre_vec[a:e].mean())  # прирост от опоры до и после раунда
             q = int(quotas[i]) if i < len(quotas) else 0  # квота байтов
-            out.append([n, round(before, 4), q, round(after, 4)])  # имя, прирост до, квота, прирост после
+            out.append([n, round(before, 4), q, round(after, 4), round((before - after) / q, 6) if q > 0 else None])  # имя, прирост до, квота, прирост после, отдача nat/байт (предельная ценность на единицу цены — KKT: у активных должна быть равной)
         out.sort(key=lambda row: -row[1])  # сначала сильнее забытые
         return out[:8]  # восемь худших по приросту: полная запись (~290 строк на раунд) утроила бы гроссбух
 
