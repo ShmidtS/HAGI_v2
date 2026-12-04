@@ -720,11 +720,14 @@ class HagiOptimalLM:
         import struct  # упаковка записей
         d = self.bypass_l if d is None else d; L = int(L or (len(next(iter(d))) if d else BYPASS_L))  # словарь и длина его ключа (для пустого — аргумент или BYPASS_L)
         _drop_dead = os.environ.get("HAGI_BYPASS_DROP_DEAD", "1") == "1"  # мёртвые записи (отказов >= успехов) не писать: не отвечают и не обновляются (_trie_put: elif not e[2]) — хранение строго доминируется (IdealModel.export_smaller_bytes_dominates); замер: 1.9 М записей = 17 МБ, 0 ответов на holdout
-        _n = sum(1 for v in d.values() if not (_drop_dead and v[2]))  # число записываемых записей
+        _drop0 = os.environ.get("HAGI_BYPASS_DROP_N0", "1") == "1" and d is self.bypass_l  # одиночные контексты (счёт 0: первый голос, порог не пройден) не писать и выгружать из памяти: не отвечают (n < BYPASS_L_MIN), при повторе второй голос даёт n = 1 — как прежде; замер 04.12: 20.5 млн из 23.1 млн записей (89 % файла, 646 МБ) — счёт 0, потолка BYPASS_L_MAX чистка не достигает
+        if _drop0:  # выгрузить балласт из памяти (на логиты не влияет: записи n = 0 не голосуют)
+            self.bypass_l = d = {k: v for k, v in d.items() if v[1] > 0}  # словарь без одиночных контекстов (bypass_fail не трогаем: отказы ключей читаются независимо — замер показал Δlogit 0.16 при их удалении)
+        _n = sum(1 for v in d.values() if not (_drop_dead and v[2]) and not (_drop0 and v[1] == 0))  # число записываемых записей
         out = bytearray(struct.pack("<BH", L, _n & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
         out += struct.pack("<I", _n)  # полное число записей
         for k, v in d.items():  # по записям
-            if _drop_dead and v[2]: continue  # мёртвую — пропустить
+            if (_drop_dead and v[2]) or (_drop0 and v[1] == 0): continue  # мёртвую или одиночную (счёт 0) — пропустить
             out += k + struct.pack("<BH", v[0], min(v[1], 65535) & 0xFFFF) + bytes([1 if v[2] else 0])  # запись: ключ, предсказание, счёт, сбой
         pathlib.Path(path).write_bytes(bytes(out))  # записать файл
 

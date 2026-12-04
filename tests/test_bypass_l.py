@@ -195,3 +195,14 @@ def test_bypass_formula_stable_for_huge_logits():  # β* в лог-област�
     x = t.zeros((1, 8), dtype=t.long); x[0, 0:5] = t.tensor(list(b"abcde"))  # контекст
     with t.no_grad(): out = m.bypass_apply(x, lg)  # применить обход
     assert not t.isnan(out).any() and t.isfinite(out).all(), "NaN в обходе при больших логитах"  # конечные логиты
+
+
+def test_bypass_save_drops_single_shot_entries_and_keeps_logits():  # раздувание bypass_l.bin: 20.5 млн из 23.1 млн записей — счёт 0 (первый голос), не голосуют, но писались (646 МБ)
+    import numpy as np, torch as t  # массивы
+    import hagi.models.optimal_lm as M  # модуль модели
+    m = M.HagiOptimalLM.__new__(M.HagiOptimalLM); m.bypass_l = {b"a" * 24: [65, 0, False], b"b" * 24: [66, 1, False], b"c" * 24: [67, 0, True], b"d" * 24: [68, 3, False]}; m.bypass_fail = {b"a" * 24: 1}  # одиночная, повторённая, мёртвая, уверенная
+    m.bypass_boost = -1.0; m.bypass_t5 = {}; m.bypass_t3 = {}  # остальное пусто
+    import tempfile, pathlib  # временный файл
+    pth = pathlib.Path(tempfile.mkdtemp()) / "l.bin"; m.bypass_save(pth)  # сохранить
+    d2 = m.bypass_load(pth, 24)  # прочитать
+    assert set(d2) == {b"b" * 24, b"d" * 24} and len(m.bypass_l) == 2 and b"a" * 24 in m.bypass_fail, (set(d2), len(m.bypass_l))  # файл: без счёт-0 и мёртвой; память: без всех счёт-0 (мёртвая с n = 0 — тоже балласт); отказы не тронуты
