@@ -220,3 +220,14 @@ def test_trunk_mask_pass_disables_bypass_every_k_steps():  # TO-CODE 51: мас�
     assert out is lg, "при _trunk_mask словарь обязан быть выключен (возвращён тот же тензор)"  # тождественный объект
     m._trunk_mask = False; m.bypass_boost = 0.0; out0 = m.bypass_apply(x, lg)  # буст 0 — тоже выключен
     assert out0 is lg  # тождественный объект
+
+
+def test_repair_yield_reports_c_hat_from_marginal_byte_yield():  # TO-CODE 52 (RepairMarginal): c_hat = медиана sqrt(2 m_i (Δ_i − r*))/Δ_i по активным доменам
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.REPAIR_SHARE = "wf"; u.REPAIR_C_USED = 1.0; A, B = "domA", "domB"  # два активных домена
+    u._vec_bounds = [0, 100, 200]; u._vec_names = [A, B]; u._wf_r = (0.5, [2.0, 1.0])  # уровень r* = 0.5, приросты Δ: A = 2, B = 1
+    pre = np.ones(200); post = pre.copy(); post[0:100] = 3.0; post[100:200] = 2.0; new = pre.copy(); new[0:100] = 1.0; new[100:200] = 1.5  # после ремонта: A 2 → 0, B 1 → 0.5
+    u._repair_yield([A, B], post, new, pre, [1000, 1000])  # отдача: A 2/1000, B 0.5/1000
+    ch, cu = u._wf_c_hat  # оценка c и использованный c
+    assert cu == 1.0 and ch is not None and 0.0 < ch < 1.0, (ch, cu)  # ĉ_A = sqrt(2·0.002·1.5)/2 ≈ 0.055, ĉ_B = sqrt(2·0.0005·0.5)/1 = 0.022 → медиана в (0, 1)

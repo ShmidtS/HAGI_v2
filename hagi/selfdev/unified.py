@@ -846,6 +846,7 @@ class Unified:
     WORST_STRATIFY_BYPASS = os.environ.get("HAGI_WORST_STRATIFY", "1") == "1"  # Clipped-EB по окнам, где словарь отвечает (сравнимые до/после); окна без словарного ответа имеют случайную CE и ложно низкое «до» (b ≈ 8 => систематический отказ любого приёма)
     REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
     REPAIR_TOP_SHARE = float(os.environ.get("HAGI_REPAIR_TOP_SHARE", "0"))  # доля байтов ремонта худшему домену не меньше этой (0 — выключено): default 0 по MarginalValueKKT (TO-CODE 48): при 0.4 top-1 давал 1.2e-5 nat/байт при 2–3e-3 у доменов с квотой ~600 байт (в 200 раз больше) — перенос бюджета строго улучшает цель; замер ns_1045: с 0.4 откат, с 0 отдача выровнена (0.0015–0.0017) и приём принят (worst 0.20)
+    REPAIR_C_USED = 1.0  # c модели остатка Δ(1 − c√x): доли x_i = ((1 − r/Δ_i)/c)² от c не зависят (пропорции), Σ share = 1 задаёт r*; c_hat измеряется по отдаче (TO-CODE 52) — пока диагностика
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "wf")  # доля байтов ремонта: "wf" — водонапорение, minimax-оптимум по max остатка (RepairShareOpt.share_is_minimax, TO-CODE 49; default), x_i ∝ (1 − r/Δ_i)₊², r* — точный уровень префикса; | "sqrt" (n_i ∝ √Δ_i, робаст при неизвестном Δ, cc1bdd1, но формально не minimax — sqrt_share_not_minimax)
     REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
@@ -989,6 +990,7 @@ class Unified:
                 rounds.append({"ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
                                "margin": round(margin, 4), "status": "RETRAIN"})  # ... граница с 4 знаками, статус RETRAIN
                 rounds[-1]["per_domain"] = self._repair_yield(sample, post_vec, new_vec, pre_vec, quotas)  # отдача по доменам: прирост до/после раунда и квота (для решения по водонапорнению, RepairShare)
+                if getattr(self, "_wf_c_hat", None) is not None: rounds[-1]["c_hat"], rounds[-1]["c_used"] = self._wf_c_hat  # калибровка c водонапорения по измеренной отдаче (TO-CODE 52); c_used = 1 (доли не зависят от c, Σ share = 1 задаёт r*)
                 post, post_vec = new, new_vec  # новое состояние становится текущим: post = new
             return {"rounds": rounds, "mode": "replay", "why": "ran" if rounds else "none",  # итог: раунды, режим replay, "ran", если был хоть один раунд ...
                     "forgot": None if post is None else round(post - pre, 4),  # ... забывание post − pre с 4 знаками
@@ -1507,6 +1509,10 @@ class Unified:
             before = float(post_vec[a:e].mean() - pre_vec[a:e].mean()); after = float(new_vec[a:e].mean() - pre_vec[a:e].mean())  # прирост от опоры до и после раунда
             q = int(quotas[i]) if i < len(quotas) else 0  # квота байтов
             out.append([n, round(before, 4), q, round(after, 4), round((before - after) / q, 6) if q > 0 else None])  # имя, прирост до, квота, прирост после, отдача nat/байт (предельная ценность на единицу цены — KKT: у активных должна быть равной)
+        wf = getattr(self, "_wf_r", None)  # (r*, Δ активных) профиля водонапорения — калибровка c (TO-CODE 52, RepairMarginal): m_i ≈ c²Δ_i²/(2(Δ_i − r*)) ⇒ ĉ_i = √(2 m_i (Δ_i − r*))/Δ_i
+        if wf is not None and self.REPAIR_SHARE == "wf":  # профиль водонапорения есть
+            r_s = wf[0]; cs = [float(_np.sqrt(2.0 * (row[1] - row[3]) / row[2] * max(row[1] - r_s, 0.0))) / row[1] for row in out if row[2] > 0 and row[1] > 0 and row[1] - row[3] > 0]  # ĉ_i по активным доменам с положительной отдачей
+            self._wf_c_hat = (float(_np.median(cs)) if cs else None, float(self.REPAIR_C_USED))  # медиана ĉ по активным доменам с положительной отдачей и c, которым пользовались (лог: c_hat, c_used)
         out.sort(key=lambda row: -row[1])  # сначала сильнее забытые
         return out[:8]  # восемь худших по приросту: полная запись (~290 строк на раунд) утроила бы гроссбух
 
@@ -1557,6 +1563,7 @@ class Unified:
                 from hagi.models.optimal_lm import cert_check  # проверка посылок сертификата (13h)
                 cert_check(_r >= 0.0 and abs(_sum - 1.0) < 1e-6 and (_m == 0 or _r <= float(_D[_m - 1]) + 1e-9), "waterfill.rstar", f"r*={_r:.5f} m={_m}/{_n} sum_raw={_sum:.9f}")  # r* >= 0, Σ raw = 1 ДО нормировки (прежде проверялось после деления — тавтология, TO-CODE 49), r* <= min активного Δ
                 share = share / _sum if _sum > 0 else _np.sqrt(costs)  # нормировка Σ x = 1 (после проверки: отклонение — численный дрейф r*, cert_check его ловит)
+                self._wf_r = (float(_r), [float(costs[_ord[k]]) for k in range(_m)])  # уровень r* и Δ активного префикса (для калибровки c по измеренной отдаче, TO-CODE 52)
             else:  # по умолчанию
                 share = _np.sqrt(costs)  # веса ∝ sqrt(c_i)
         share = _np.asarray(share, dtype=float)  # вектор весов
