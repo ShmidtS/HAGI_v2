@@ -50,7 +50,7 @@ MIN_FILE = 16  # файлы короче 16 байтов пропускаютс�
 CHUNK_TARGET = 200_000  # кусок обучается при 200000 байтов выборки
 EPOCHS_PER_CHUNK = 8  # много маленьких кусков лучше нескольких больших проходов
 
-SKIP_DIRS: set[str] = ( {".cache", "target", "plugins", "projects", "extensions", "node_modules", ".git", "__pycache__"} | set(__import__("os").environ.get("HAGI_FEED_SKIP", "").split(",")) - {""} )  # пропускаемые каталоги (по имени на любом уровне): .cache — ML-кэши (huggingface/pip/torch: JSON токенизаторов и конфигов — токсичные куски ns_0878/0879, CE 8.3); HAGI_FEED_SKIP — дополнительные через запятую
+SKIP_DIRS: set[str] = ( {".cache", "target", "plugins", "projects", "extensions", ".dotnet", ".store", "AppData", ".cursor", ".vscode", "Temp", "tmp", "Cache", "Caches", "node_modules", ".git", "__pycache__"} | set(__import__("os").environ.get("HAGI_FEED_SKIP", "").split(",")) - {""} )  # пропускаемые каталоги (по имени на любом уровне): .cache — ML-кэши (huggingface/pip/torch: JSON токенизаторов и конфигов — токсичные куски ns_0878/0879, CE 8.3); HAGI_FEED_SKIP — дополнительные через запятую
 MAX_DEPTH = 64  # предел глубины обхода: соединения NTFS (Documents and Settings -> Users) зацикливают os.walk; вместо списка пропусков — глубина
 
 _lock = None  # переменная не используется в этом файле
