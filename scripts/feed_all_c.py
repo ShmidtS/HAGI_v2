@@ -50,7 +50,7 @@ MIN_FILE = 16  # файлы короче 16 байтов пропускаютс�
 CHUNK_TARGET = 200_000  # кусок обучается при 200000 байтов выборки
 EPOCHS_PER_CHUNK = 8  # много маленьких кусков лучше нескольких больших проходов
 
-SKIP_DIRS: set[str] = ( {".cache", "target", "plugins", "projects", "extensions", ".dotnet", ".store", "AppData", ".cursor", ".vscode", "Temp", "tmp", "Cache", "Caches", "node_modules", ".git", "__pycache__"} | set(__import__("os").environ.get("HAGI_FEED_SKIP", "").split(",")) - {""} )  # пропускаемые каталоги (по имени на любом уровне): .cache — ML-кэши (huggingface/pip/torch: JSON токенизаторов и конфигов — токсичные куски ns_0878/0879, CE 8.3); HAGI_FEED_SKIP — дополнительные через запятую
+SKIP_DIRS: set[str] = ( {".cache", "target", "plugins", "projects", "extensions", ".dotnet", ".store", "AppData", ".cursor", ".vscode", "Temp", "tmp", "Cache", "Caches", "Application Data", "Local Settings", "Recent", "Start Menu", "Templates", "Windows", "Program Files", "Program Files (x86)", "ProgramData", "node_modules", ".git", "__pycache__"} | set(__import__("os").environ.get("HAGI_FEED_SKIP", "").split(",")) - {""} )  # пропускаемые каталоги (по имени на любом уровне): .cache — ML-кэши (huggingface/pip/torch: JSON токенизаторов и конфигов — токсичные куски ns_0878/0879, CE 8.3); HAGI_FEED_SKIP — дополнительные через запятую
 MAX_DEPTH = 64  # предел глубины обхода: соединения NTFS (Documents and Settings -> Users) зацикливают os.walk; вместо списка пропусков — глубина
 
 _lock = None  # переменная не используется в этом файле
@@ -64,14 +64,14 @@ def iter_files(root: str = "C:/", start_after: str | None = None):
     алфавиту пропускало файлы, идущие после курсора в порядке обхода, но меньшие
     по алфавиту. Возобновление отслеживает ПОЗИЦИЮ обхода (каталог, имя файла)."""
     started = start_after is None  # обход начат, если курсора нет
-    if start_after and ( not os.path.exists(start_after) or any( part in SKIP_DIRS for part in os.path.normpath(os.path.dirname(start_after)).split(os.sep) ) ):  # курсор в удалённом или пропускаемом каталоге — иначе обход никогда не начнётся
+    if start_after and ( not os.path.exists(start_after) or any( part in SKIP_DIRS or ( part.startswith( "." ) and len( part ) > 1 ) for part in os.path.normpath(os.path.dirname(start_after)).split(os.sep) ) ):  # курсор в удалённом или пропускаемом каталоге — иначе обход никогда не начнётся
         start_after = None; started = True  # начать сначала: уже прочитанные файлы отсеются по хэшу в seen
     cursor_dir = ( None if started else os.path.normpath( os.path.dirname(start_after) ) )  # каталог курсора в нормализованном виде # ...или None, если курсора нет
     depth = lambda d: os.path.normpath(d).replace(os.sep, "/").count("/") - root.rstrip( "/" ).count( "/" )  # глубина каталога относительно корня
     for dirpath, dirnames, filenames in os.walk( root, onerror=lambda e: None ):  # обход дерева; ошибки чтения каталога игнорируются
         if ( depth(dirpath) >= MAX_DEPTH ):  # глубже предела (соединения NTFS дают бесконечную рекурсию)
             dirnames[:] = []  # не спускаться
-        dirnames[:] = sorted( [d for d in dirnames if d not in SKIP_DIRS] )  # подкаталоги: только не пропускаемые, по алфавиту
+        dirnames[:] = sorted( [d for d in dirnames if d not in SKIP_DIRS and not ( d.startswith( "." ) and len( d ) > 1 )] )  # подкаталоги: только не пропускаемые, по алфавиту
         dnorm = os.path.normpath(dirpath)  # текущий каталог в нормализованном виде
         if not started:  # пока не дошли до позиции курсора
             if dnorm == cursor_dir:  # текущий каталог — каталог курсора
