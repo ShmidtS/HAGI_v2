@@ -1716,6 +1716,7 @@ class Unified:
         self._vec_names = []  # имена доменов, реально вошедших в вектор
         t = self.model.t  # torch: ссылка на библиотеку
         dev = getattr(self.model, "device", "cpu")  # устройство модели
+        vec_tr: list = []  # вектор CE ствола без словаря (те же окна, тот же проход)
         Xs: list = []; ys: list = []  # окна и ответы всех доменов (ОДИН батч — модель+агент: 8 вызовов logits -> 1; замер 631 окно: 0.15 с -> 0.01 с, побитно равные CE)
         bounds = [0]; names_in: list = []  # границы доменов и имена вошедших (та же раскладка, что прежде)
         for name in sample:  # по выбранным доменам — только сбор окон
@@ -1734,20 +1735,22 @@ class Unified:
         with t.no_grad():  # без градиентов
             for c0 in range(0, len(Xs), 64):  # чанки по 64 домена (память)
                 Xc = np.concatenate(Xs[c0:c0 + 64]); yc = np.concatenate(ys[c0:c0 + 64])  # склейка чанка
-                ce = t.nn.functional.cross_entropy(  # CE по окнам: ...
-                    self.model.logits(t.as_tensor(Xc, dtype=t.long, device=dev)),  # ... логиты окон X ...
-                    t.as_tensor(yc, dtype=t.long, device=dev), reduction="none")  # ... против y, без усреднения: CE_i = ...
-                vec.append(ce.double().cpu().numpy())  # добавить вектор float64
+                _X = t.as_tensor(Xc, dtype=t.long, device=dev); _y = t.as_tensor(yc, dtype=t.long, device=dev)  # окна и ответы чанка
+                lg_tr, lg = ((_m.logits_pair(_X)) if (hasattr(_m := self.model, "logits_pair") and _m.bypass_boost != 0) else ((_l := _m.logits(_X)), _l))  # оба набора логитов за один проход
+                ce = t.nn.functional.cross_entropy(lg, _y, reduction="none")  # CE ствол + словарь по окнам
+                ce_tr = t.nn.functional.cross_entropy(lg_tr, _y, reduction="none") if lg_tr is not lg else ce  # CE только ствола (тот же проход)
+                vec.append(ce.double().cpu().numpy()); vec_tr.append(ce_tr.double().cpu().numpy())  # векторы float64
         self._vec_bounds, self._vec_names = bounds, names_in  # границы доменов и имена (как прежде)
         if not vec:  # ни одного домена не замерено
             return None, None  # пустой результат
-        _all = np.concatenate(vec)  # склейка векторов чанков
+        _all = np.concatenate(vec); _all_tr = (np.concatenate(vec_tr) if len(vec_tr) == len(vec) else None)  # склейка векторов чанков (ствол — если считался)
         _bank = getattr(self, "adapter_bank", None)  # банк волокон: домен, принятый через волокно (accept_via = adapter), замеряется С его волокном (ствол ⊕ волокно — иначе ложный якорь)
         for _i, _nm in enumerate(names_in):  # по доменам батча
             if _bank is not None and (self.domains.get(_nm) or {}).get("accept_via") == "adapter" and _nm in _bank._adapters:  # принят через волокно
                 _a, _b = bounds[_i], bounds[_i + 1]; _dev = getattr(self.model, "device", "cpu")  # срез домена и устройство
                 _all[_a:_b] = self._adapter_val_ce(_bank._adapters[_nm], t.as_tensor(Xs[_i], dtype=t.long, device=_dev), t.as_tensor(ys[_i][:_b - _a], dtype=t.long, device=_dev)).astype(np.float64)  # CE с волокном (той же длины, что срез)
-        return list(self._vec_names), np.concatenate(vec)  # имена доменов (реально вошедших) и склейка векторов
+        self._last_vec_trunk = _all_tr  # вектор ствола (тот же проход) — для _trunk_only_ce
+        return list(self._vec_names), _all  # имена доменов (реально вошедших) и вектор с волокнами (баг: прежде возвращалась склейка vec — правка волокон терялась)
 
     def _tail_ce(self, data: bytes, n: int = 8192) -> float | None:  # CE на хвосте байтов (последние n)
         """Кросс-энтропия модели на окнах из последних n байтов потока (без обучения; через
@@ -2103,17 +2106,6 @@ class Unified:
         self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
-    def _trunk_only_ce(self, exclude: str, max_domains: int | None = None) -> float | None:  # CE ствола без словаря на тех же окнах, что и _old_domains_ce
-        """TO-CODE 50/51: KL(p‖q_trunk) сертифицируется отдельно — малость дивергенции совместной модели (словарь + ствол) не влечёт малости поля ствола. Словарь выключается обнулением bypass_boost на время замера (обучения здесь нет)."""
-        m = self.model; bb = getattr(m, "bypass_boost", None)  # текущий буст
-        if bb is None or bb == 0 or not hasattr(m, "logits"):  # словаря нет или нет причинной модели
-            return self._old_domains_ce(exclude, max_domains)  # словаря нет — обычный замер
-        try:  # словарь выключить и обязательно вернуть
-            m.bypass_boost = 0.0  # словарь выключен на время замера
-            return self._old_domains_ce(exclude, max_domains)  # CE только ствола
-        finally:  # всегда вернуть буст
-            m.bypass_boost = bb  # вернуть буст
-
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения
         претендент/действующий). None, если старых доменов нет.
@@ -2123,6 +2115,16 @@ class Unified:
         _, v = self._old_domains_ce_vec(exclude, max_domains)  # вектор CE по окнам старых доменов
         self._last_vec = (exclude, max_domains, v)  # одноразовый кэш: worst-гейт сразу после этого не идёт по книге второй раз
         return None if v is None else float(v.mean())  # None либо mean_i CE_i
+
+    def _trunk_only_ce(self, exclude: str, max_domains: int | None = None) -> float | None:  # CE ствола без словаря на тех же окнах, что и _old_domains_ce
+        """TO-CODE 50/51: KL(p‖q_trunk) сертифицируется отдельно. Словарь — аддитивная прибавка, поэтому
+        ствол мерится в ТОМ ЖЕ проходе, что и совместная модель (logits_pair): прежде второй полный проход
+        по книге (модель: `_old_domains_ce` 5 вызовов = 21 % ingest — reuse_vector)."""
+        if not hasattr(self.model, "logits_pair"):  # прочая архитектура
+            return self._old_domains_ce(exclude, max_domains)  # как прежде
+        self._old_domains_ce(exclude, max_domains)  # один проход: вектор и кэш (включая вектор ствола)
+        vt = getattr(self, "_last_vec_trunk", None)  # вектор ствола из того же прохода
+        return None if vt is None else float(vt.mean())  # None либо средний CE ствола
 
     def ingest_file(self, path: Path, epochs: int = 200, repeat: int = 2) -> dict:  # проглотить файл: имя = path.stem
         data = path.read_bytes()  # прочитать байты файла

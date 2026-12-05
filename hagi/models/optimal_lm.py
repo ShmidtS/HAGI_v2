@@ -551,6 +551,18 @@ class HagiOptimalLM:
         At = t.as_tensor(ad.A, device=h_out.device, dtype=h_out.dtype); Bt = t.as_tensor(ad.B, device=h_out.device, dtype=h_out.dtype)  # A, B как тензоры
         return h_out + (h_out @ At.T) @ Bt.T  # добавка того же вида, что у HNet
 
+    def logits_pair(self, ctx: t.Tensor) -> tuple[t.Tensor, t.Tensor]:  # (логиты ствола, логиты ствола + словарь) за ОДИН проход
+        """Для гейтов, которым нужны оба CE (с словарём и без, TO-CODE 50/51): раньше два полных прохода
+        по книге. Словарь — аддитивная прибавка в конце, поэтому второй проход не нужен."""
+        bb = self.bypass_boost; self.bypass_boost = 0.0; self._trunk_mask = True  # temporarily: словарь выключен
+        try:  # вернуть состояние
+            lg_trunk = self.logits(ctx)  # ствол (и адаптер, биграмм, волокно)
+        finally:  # всегда
+            self.bypass_boost = bb; self._trunk_mask = False  # вернуть
+        if bb == 0 or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # словаря нет
+            return lg_trunk, lg_trunk  # одно и то же
+        return lg_trunk, lg_trunk + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device))[:, -1]  # ствол и ствол + прибавка словаря
+
     def logits(self, ctx: t.Tensor) -> t.Tensor:  # логиты следующего байта (B, 256) с адаптером, если задан
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
         h_out = self._rms(self.forward_hidden(ctx), self.g_out)  # скрытое последней позиции
