@@ -104,7 +104,7 @@ VAL_WINDOWS = int(os.environ.get("HAGI_VAL_WINDOWS", "2048"))  # предел ч
 EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк словаря со второй стадией квантования при выгрузке: число, "auto" (по предельному вкладу) или 0 (выключено)
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
-GDN_BETA_MAX = float(os.environ.get("HAGI_GDN_BETA_MAX", "2.0"))  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
+GDN_BETA_MAX = float(os.environ.get("HAGI_GDN_BETA_MAX", "1.9"))  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
 LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE
 GROW_EPS = float(os.environ.get("HAGI_GROW_EPS", "1e-3"))  # ε-старт W_down нового блока: d = ε ≠ 0 (Lu–Shin–Su 2020; GaugeBalance.asym_step_output_quad: градиент W_up = −ε·x·y ненулевой, вывод меняется на O(ε²); при d = 0 градиент W_up тождественно нуль — dead_loss_const); 1e-3 ≈ 1 % типичной нормы
 _cp_table: dict = {}  # кэш Clopper–Pearson по (k, n, δ)
@@ -141,6 +141,8 @@ def free_orth(v: "t.Tensor", U: "t.Tensor | None") -> "t.Tensor | None":  # по
     return ((Qf @ O) if left else (O @ Qf.T)).to(v.dtype)  # обратно — на ту же сторону, точно в дополнении
 
 
+POLAR_ADAPTIVE = int(os.environ.get("HAGI_POLAR_ADAPTIVE", "0"))  # адаптивный бюджет итераций NS по измеренному остатку (TO-CODE 66); A/B
+POLAR_ADAPTIVE_EPS = float(os.environ.get("HAGI_POLAR_ADAPTIVE_EPS", "0.05"))  # допуск остатка ортогональности e_s
 MUON_FREE = int(os.environ.get("HAGI_MUON_FREE", "0"))  # ортогонализация Muon в свободном подпространстве GPM (free_orth); A/B
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
@@ -252,10 +254,17 @@ def muon_orth(G: t.Tensor, iters: int = 5) -> t.Tensor:
     transposed = X.shape[0] > X.shape[1]  # «высокая» матрица
     if transposed:  # нужно транспонировать
         X = X.T  # транспонирование
-    for a, b, c in (POLAR_EXPRESS_10 if POLAR_STEPS == 10 else POLAR_EXPRESS):  # по тройкам коэффициентов: 3 шага или 10 (сертификат Table3Cert на [1e-5, 1])
+    _steps = list(POLAR_EXPRESS_10 if POLAR_STEPS == 10 else POLAR_EXPRESS)  # тройки коэффициентов: 3 шага или 10 (сертификат Table3Cert на [1e-5, 1])
+    if POLAR_ADAPTIVE and POLAR_STEPS != 10:  # адаптивный бюджет итераций (AdaptiveNS.ns_residual_decay): e(s) ≤ q^s·e₀ — шаги добавляются до e ≤ ε_NS, максимум 10
+        _steps = list(POLAR_EXPRESS_10)  # полный набор; выход по остатку
+    for _k, (a, b, c) in enumerate(_steps):  # по тройкам коэффициентов
         X2 = X @ X.T  # произведение на транспонированную
         X3 = X2 @ X  # факторизация: X2@(X2@X) = (X2@X2)@X — 3 умножения вместо 4 (−25 % FLOPs, расхождение float64 ≤ 4e-16)
         X = a * X + b * X3 + c * (X2 @ X3)  # квинтический шаг
+        if POLAR_ADAPTIVE and _k >= 2 and _k < 9:  # после третьего шага — измерить остаток ортогональности
+            _e = float((X @ X.T - t.eye(X.shape[0], dtype=X.dtype, device=X.device)).norm()) / math.sqrt(X.shape[0])  # остаток ортогональности: норма отклонения от единичной, на корень из размерности
+            if _e <= POLAR_ADAPTIVE_EPS:  # сжатие достигнуто — дальше не тратить
+                break  # выход: s* = k + 1 шагов
     if transposed:  # вернуть форму
         X = X.T  # обратно
     return X.to(G.dtype)  # в тип градиента
@@ -1917,12 +1926,15 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             _var = (pr * (JD - _eqJD) ** 2).sum(dim=-1)  # дисперсия сдвига логитов под q, по образцам
             _M = (JD.max(dim=-1).values - _eqJD.squeeze(-1)).clamp_min(1e-6)  # one-sided диапазон: sup_v Jd − E_q[Jd] > 0, (B,)
             _a_pos_b = (-a_b)  # A по образцам = −⟨r, JD⟩ (сумма = A_pos), (B,)
-            _grid = t.linspace(0.0, float(eta_cert), 48, device=X.device, dtype=JD.dtype)[1:]  # сетка шагов (0, η_cert]
+            _grid = t.sort(t.cat([t.linspace(0.0, float(eta_cert), 48, device=X.device, dtype=JD.dtype)[1:], t.tensor([float(eta_cert), A_pos / (2.0 * C)], device=X.device, dtype=JD.dtype).clamp(1e-12, float(eta_cert))])).values  # сетка шагов (0, η_cert] + η_R = A/(2C): минимум параболы −Aη + Cη² гарантированно в зоне G < 0 (BennettNonlinear.g_deriv_zero_neg; линейная сетка могла не доставать до η < A/C)
             _eM = t.exp(t.outer(_grid, _M))  # экспонента от η·M по сетке и образцам
             _ben = t.outer(_grid, _a_pos_b) + ((_var / _M ** 2) * (_eM - 1.0 - t.log(_eM)))  # Bennett-ветка: η·a_b + Var/M²·(e^{ηM}−1−ηM), (G, B)
             _jac = t.outer(_grid, _a_pos_b) + (t.outer(_grid ** 2, t.full_like(_a_pos_b, R2_sum / 8.0 / B)))  # Jacobian-ветка на образец: η·a_b + η²R²/8/B, (G, B)
             _maj = t.minimum(_ben, _jac).sum(dim=-1) + _grid ** 2 * 2.0 * rho * D_sq  # мажоранта: минимум веток плюс остаток якобиана, по сетке
             _eta_b = float(_grid[int(_maj.argmin())])  # argmin по сетке (KISS: без бисекции)
+            if float(_maj.min()) >= 0.0:  # мажоранта неотрицательна во всех точках сетки — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
+                for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
+                return dict(none, hold="majorant_nonneg")  # HOLD без шага
             _eta_new = (1.0 - _BENNETT_DELTA) * min(float(eta_cert), _eta_b)  # шаг min(η_cert, η_b) с запасом δ (clippedStep)
             if _eta_new < eta:  # Bennett строже — укоротить шаг
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_new - eta)  # переставить

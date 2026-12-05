@@ -561,6 +561,10 @@ class Unified:
         accept_ad = self._accept_via_adapter(source, data, entry, rolled_back)  # приём через доменное волокно (ствол откатан, волокно сертифицировало выигрыш)
         if accept_ad is not None: rolled_back = False; entry["rolled_back"] = False; entry["ce"] = accept_ad["ce"]  # COMMIT через волокно: CE домена = ствол ⊕ волокно
         entry["accept_via"] = ("adapter" if accept_ad is not None else ("trunk" if not rolled_back else None))  # путь приёма: ствол, волокно или откат
+        # δ-бюджет как реальный ledger (DeltaChannel/UnifiedThreshold.unified_gate_bonf): каждый принятый шаг тратит α/n_dom; остаток — в записи
+        _n_dom = max(1, sum(1 for e_ in self.domains.values() if isinstance(e_, dict) and e_.get("ce") is not None)); _alpha_step = self.DELTA_TOTAL / _n_dom  # цена шага
+        _spent = sum((_alpha_step) for e_ in self.domains.values() if isinstance(e_, dict) and not e_.get("rolled_back") and e_.get("alpha_rem") is not None)  # потрачено принятыми шагами
+        entry["alpha_rem"] = round(max(0.0, self.DELTA_TOTAL - _spent - (_alpha_step if not rolled_back else 0.0)), 6)  # остаток δ-бюджета после этого шага
         if accept_ad is not None: entry["accept_adapter"] = accept_ad  # диагностика приёма через волокно
         entry["weights"] = " ".join(str(r.get("weights")) for r in reps)  # веса по повторам обучения (snapshot | ema): какие в модели
         entry["ce"] = (self._tail_ce(data) if rolled_back else ce) if accept_ad is None else entry["ce"]  # (через волокно — CE уже задан)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
@@ -891,6 +895,7 @@ class Unified:
     ADAPTER_RANKS = tuple(int(x) for x in os.environ.get("HAGI_ADAPTER_RANKS", "1,2,4").split(","))  # ранги кандидатов волокна (ortho-fiber)
     ADAPTER_WARM_START = os.environ.get("HAGI_ADAPTER_WARM", "0") == "1"  # тёплый старт свежего адаптера весами лучшего домена (FREE-эвристика; по теории WarmUp — identity-старт, поэтому выключен)
     ADAPTER_STEPS = int(os.environ.get("HAGI_ADAPTER_STEPS", "60"))  # число шагов warm-up доменного адаптера (ortho-fiber, тело заморожено); A/B
+    DELTA_TOTAL = float(os.environ.get("HAGI_DELTA_TOTAL", "0.05"))  # общий бюджет ложного приёма (DeltaChannel.deltaLevel; unified_gate_bonf: α/n_dom на домен)
     MDL_PRICE = os.environ.get("HAGI_MDL_PRICE", "0") == "1"  # MDL-цена прироста параметров в worst-гейте (UnifiedThreshold.thr); A/B
     ANCHOR_CLIPPED = os.environ.get("HAGI_ANCHOR_CLIPPED", "1") == "1"  # clipped-EB в гейте по опоре (тяжёлый хвост: Бернстайн слеп к дрейфу 2.1 nat)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
@@ -1659,10 +1664,14 @@ class Unified:
         if not (rolled_back and (entry.get("adapter") or {}).get("status") == "GROW" and getattr(self, "adapter_bank", None) is not None and source in self.adapter_bank._adapters):  # ствол не откатан или волокно не сертифицировало выигрыш
             return None  # волокно не участвует
         _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi[np.linspace(0, len(_vi) - 1, min(len(_vi), ADAPTER_VAL_WINDOWS), dtype=int)])  # окна домена
-        _ce_ad = float(self._adapter_val_ce(self.adapter_bank._adapters[source], *_val).mean()); _ce_tr = float(self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val).mean())  # CE с волокном и ствола
-        if not (_ce_ad < _ce_tr - ADAPTER_MIN_GAIN):  # волокно не улучшает домен значимо
+        from hagi.base.trunk_ops import paired_margin_eb  # парная EB-граница (как в trunk-гейте)
+        _v_ad = self._adapter_val_ce(self.adapter_bank._adapters[source], *_val); _v_tr = self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val)  # CE по окнам: с волокном и ствола
+        _d = _v_tr - _v_ad; _ce_ad, _ce_tr = float(_v_ad.mean()), float(_v_tr.mean())  # парная разность (> 0 — волокно лучше) и средние
+        _alpha = 0.05 / max(1, len(self.ADAPTER_RANKS))  # Bonferroni по числу испробованных рангов (unified_gate_bonf)
+        _r = paired_margin_eb(_d, n_states=1, delta=_alpha)  # радиус на парных окнах
+        if not (float(_d.mean()) - _r > ADAPTER_MIN_GAIN):  # нижняя граница выигрыша не превысила порог
             return None  # откат остаётся откатом
-        return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r)}  # COMMIT через волокно
+        return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r), "gain": round(float(_d.mean()), 5), "lower": round(float(_d.mean()) - _r, 5), "alpha": _alpha}  # COMMIT через волокно (сертифицированная нижняя граница)
 
 
     def _old_domains_ce_vec(self, exclude: str, max_domains: int | None = None):
