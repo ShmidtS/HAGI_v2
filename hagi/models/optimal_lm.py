@@ -144,6 +144,8 @@ def free_orth(v: "t.Tensor", U: "t.Tensor | None") -> "t.Tensor | None":  # по
 POLAR_ADAPTIVE = int(os.environ.get("HAGI_POLAR_ADAPTIVE", "0"))  # адаптивный бюджет итераций NS по измеренному остатку (TO-CODE 66); A/B
 POLAR_ADAPTIVE_EPS = float(os.environ.get("HAGI_POLAR_ADAPTIVE_EPS", "0.05"))  # допуск остатка ортогональности e_s
 MUON_FREE = int(os.environ.get("HAGI_MUON_FREE", "0"))  # ортогонализация Muon в свободном подпространстве GPM (free_orth); A/B
+HEDGE_CLIP = float(os.environ.get("HAGI_HEDGE_CLIP", "10.0"))  # клип потерь экспертов Хеджа (нат); η = 1/(2·клип) — связаны формулой (MirrorHedgeMWU.mwu_sqrt_bound). Замер ns_0800: clip 4 ⇒ clip_rate 42 % (смещение вне теоремы) и архив 1170 Б; clip 10 ⇒ 3,2 % и 1158 Б — оставлен 10
+HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.environ.get("HAGI_HEDGE_CLIP", "10.0")))))  # шаг Хеджа: по умолчанию 1/(2·HEDGE_CLIP)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
@@ -1024,9 +1026,9 @@ class HagiOptimalLM:
                 n_ctl = int(vyf_cpu.size); _ar = np.arange(n_ctl)  # число контрольных позиций и их индексы
                 pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)
                 pq = np.stack([sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # PPM и LZP: вероятность верного байта
-                c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(10.0, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
-                cert_check(0.05 * 10.0 <= 0.5 + 1e-12, "hedge.eta_clip_le_half", "eta=0.05 clip=10")  # 13a/13h: η·клип потерь <= 1/2 (mwu_sqrt_bound)
-                wq = np.exp(-0.05 * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта, η = 0.05 — внутри теоремы (η·ℓ <= 1/2 при клипе ℓ 10; прежнее 0.25 давало 2.5 — вне теоремы, смесь контроля хуже на 3/4 доменов)
+                c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(HEDGE_CLIP, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
+                cert_check(HEDGE_ETA * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={HEDGE_ETA} clip={HEDGE_CLIP}")  # 13a/13h: η·клип потерь <= 1/2 (mwu_sqrt_bound)
+                wq = np.exp(-HEDGE_ETA * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта, η = 0.05 — внутри теоремы (η·ℓ <= 1/2 при клипе ℓ 10; прежнее 0.25 давало 2.5 — вне теоремы, смесь контроля хуже на 3/4 доменов)
                 q = (wq * pq).sum(axis=0)  # символьная часть
                 fW = lambda W: float(-np.log(np.maximum(W * pne_np + (1.0 - W) * q, 1e-12)).mean())  # F(W) = Σ −log(W·p + (1 − W)·q): выпукла по W, минимум единственный
                 a_, b_, phi_ = 0.0, 1.0, (5 ** 0.5 - 1) / 2  # золотое сечение на [0, 1]
@@ -1468,8 +1470,9 @@ class MirrorHedgeStreamPredictor:
     совпадении ≥ 3 байт ставит массу min(0.94, 0.30 + 0.08·len) на следующий за ним байт. Ловит
     дальние копии (имена, повторы строк), которые PPM ≤ 4 не различает."""
 
-    def __init__(self, model: "HagiOptimalLM | None" = None, eta: float = 0.05) -> None:  # создать
-        self.model, self.eta = model, float(eta)  # модель и шаг
+    def __init__(self, model: "HagiOptimalLM | None" = None, eta: float = HEDGE_ETA) -> None:  # создать
+        self.model, self.eta = model, float(eta); self.clip_hits = 0; self.clip_n = 0  # модель и шаг; счётчик клипа (доля позиций с −log p > clip)
+        cert_check(self.eta * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={self.eta} clip={HEDGE_CLIP}")  # посылка mwu_sqrt_bound: η·клип ≤ 1/2
         # веса: [модель, PPM, LZP] (без модели — [PPM, LZP])
         self.weights = np.array([0.60, 0.30, 0.10], dtype=np.float64) if model is not None else np.array([0.8, 0.2])  # веса
         self.uni = np.ones(256, dtype=np.float64)  # счётчик порядка 0
@@ -1571,6 +1574,10 @@ class MirrorHedgeStreamPredictor:
             srt = np.sort(p_neu)[-2:]; self._sem_model_top = int(p_neu.argmax()) if float(srt[1] - srt[0]) >= self._sem_gap else -1  # при ничьей — не считается угаданным
         return mix if q is None else (1.0 - self.sem_last) * mix + self.sem_last * q  # смесь с калиброванной долей голоса
 
+    @property  # доля позиций с потерей выше клипа
+    def clip_rate(self) -> float:  # 0, если позиций не было
+        return self.clip_hits / self.clip_n if self.clip_n else 0.0  # доля
+
     def _sem_push(self, h: np.ndarray, s: int) -> None:  # добавить строку памяти: буфер растёт вдвое, при заполнении оставляются последние sem_cap строк (копия раз в sem_cap байтов, порядок сохранён)
         if self.sem_M is None or self.sem_len == self.sem_M.shape[0]:  # матрицы нет или буфер заполнен
             if self.sem_len > self.sem_cap:  # ёмкость превышена — оставить последние sem_cap строк (копия раз в sem_cap байтов, не на каждый байт)
@@ -1587,7 +1594,8 @@ class MirrorHedgeStreamPredictor:
             self._sem_push(self._sem_h, s); self._sem_h = None  # пара «скрытое, фактический байт»; память ограничена последними sem_cap позициями
         if self._last is not None:  # обновление весов экспертов (Mirror-Hedge по потерям)
             exps = self._last  # предсказания экспертов
-            w = np.array([w_ * math.exp(-self.eta * min(10.0, -math.log(max(1e-12, float(e[s]))))) for w_, e in zip(self.weights, exps)])  # взвешенные потери
+            _loss = [-math.log(max(1e-12, float(e[s]))) for e in exps]; self.clip_hits += sum(1 for l_ in _loss if l_ > HEDGE_CLIP); self.clip_n += len(_loss)  # потери экспертов и счётчик клипа (clip_rate > 1 % — клип вносит смещение, не учтённое в mwu_sqrt_bound)
+            w = np.array([w_ * math.exp(-self.eta * min(HEDGE_CLIP, l_)) for w_, l_ in zip(self.weights, _loss)])  # взвешенные потери
             z = float(w.sum()); K = len(w)  # сумма весов и число экспертов (2 без модели, 3 с моделью)
             # Нормировка с полом 0.01 на каждого эксперта; сумма весов ровно 1. Прежнее 0.98·(w/z) + 0.01 давало сумму 1 только при K = 2,
             # а при K = 3 — 1.01: смесь переставала быть распределением, посылка теоремы смеси (sum w = 1) не выполнялась.

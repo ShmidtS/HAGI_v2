@@ -30,7 +30,16 @@ from typing import Any  # типы
 
 ROOT = Path(__file__).resolve().parents[2]  # корень проекта
 CKPT = Path(os.environ.get("HAGI_CKPT_DIR", str(ROOT / "checkpoints")))  # каталог книги
-TARGETS = ("hagi/models/optimal_lm.py", "hagi/selfdev/unified.py", "hagi/base/trunk_ops.py", "hagi/models/archiver.py")  # файлы кода обучения
+def project_files() -> list[str]:  # ВСЕ файлы проекта с кодом (hagi/, scripts/, tests/) — без ограничения списком
+    out: list[str] = []  # относительные пути
+    for base in ("hagi", "scripts", "tests"):  # по каталогам кода
+        for p in sorted((ROOT / base).rglob("*.py")):  # все python-файлы
+            if "__pycache__" not in p.parts:  # без кэша
+                out.append(p.relative_to(ROOT).as_posix())  # относительный путь
+    return out  # список
+
+
+TARGETS = tuple(project_files())  # файлы кода проекта (для AST-горячих циклов)
 RULES_APPLIED: set[str] = set()  # уже применённые правила (в рамках процесса)
 
 
@@ -69,8 +78,9 @@ def profile_ingest(epochs: int = 1, max_bytes: int = 60000, top: int = 25) -> di
     return {"seconds": round(secs, 1), "top": rows}  # итог
 
 
-def ast_hotspots(min_calls: int = 1000) -> list[dict[str, Any]]:  # python-циклы в коде обучения
-    """AST: строки с `for ... in range(`/по элементам в целевых файлах — кандидаты векторизации (после профиля)."""
+def ast_hotspots(min_calls: int = 1000) -> list[dict[str, Any]]:  # python-циклы во всех файлах проекта
+    """AST: строки с циклами во всех файлах hagi/, scripts/, tests/ — кандидаты векторизации (после профиля);
+    min_calls — порог числа вызовов из профиля (без профиля перечисляются все)."""
     out = []  # результат
     for rel in TARGETS:  # по файлам
         p = ROOT / rel; src = p.read_bytes().decode("utf-8"); tree = ast.parse(src)  # разбор

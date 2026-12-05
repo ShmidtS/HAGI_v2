@@ -160,15 +160,15 @@ def model_fingerprint(model) -> bytes:
 
 
 def compress(model, data: bytes, eta: float | None = None) -> bytes:
-    """Сжать data под моделью. eta — шаг Хеджа; None — из HAGI_HEDGE_ETA (по умолчанию 0.05).
-        η = 0.05 — по теореме (MirrorHedgeMWU.mwu_small_of_clip / hedge_step: η·ℓ ≤ 1/2): потери
-        экспертов клипсятся к 10, поэтому η ≤ 1/(2·10) — граница регрета √(2T·ln K) доказана.
-        Прежний η = 0.25 был вне теоремы (посылка нарушена на 37–43 % шагов-экспертов) и стоил
-        −1.1–1.8 % размера; η записывается в заголовок — архивы с разными η совместимы."""
+    """Сжать data под моделью. eta — шаг Хеджа; None — 1/(2·HAGI_HEDGE_CLIP) (клип 10 ⇒ η = 0,05): по MirrorHedgeMWU.mwu_sqrt_bound
+        regret ≤ 2√(η·L̄·ln K) растёт по η, поэтому оптимум — максимальное допустимое η = 1/(2·клип)
+        (посылка η·ℓ ≤ 1/2). Клип и η связаны формулой, не двумя константами; η записывается
+        в заголовок — архивы с разными η совместимы."""
     import os  # окружение: шаг Хеджа
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if eta is None:  # шаг не задан явно
-        eta = float(os.environ.get("HAGI_HEDGE_ETA", "0.05"))  # по умолчанию 1/(2·клип 10)
+        from hagi.models.optimal_lm import HEDGE_ETA  # шаг по умолчанию
+        eta = float(os.environ.get("HAGI_HEDGE_ETA", str(HEDGE_ETA)))  # по умолчанию 1/(2·HEDGE_CLIP)
     eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно значение
     pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор с квантованным η
     # Пакетный прогон нейрони — только на CUDA: там он побитно равен потоковому. На процессоре
