@@ -444,7 +444,7 @@ class Unified:
             # только при малом разрыве старта (большой разрыв => старт с чужих весов
             # хуже); низкая CE источника — измеренный прокси малого разрыва. Копия
             # не трогает источник.
-            if not ad.B.any():  # B = 0: адаптер свежий (тождество живёт в нейтральности B, A при инициализации случайна)
+            if self.ADAPTER_WARM_START and not ad.B.any():  # B = 0: адаптер свежий (тождество живёт в нейтральности B, A при инициализации случайна); по теории WarmUp старт — identity, warm-start с чужих весов отключён (замер: 60 шагов от чужого B дают gain 0.005 против 0.11 от identity)
                 cands = [(s, e.get("ce")) for s, e in self.domains.items()  # кандидаты (домен, CE) по всем доменам ...
                          if s != source and e.get("ce") is not None  # ... кроме нового и с измеренной CE ...
                          and e.get("tail_ce", e.get("ce")) <= 0.5]  # ... где CE на хвосте домена <= 0.5 (tail_ce; в старых записях — ce)
@@ -558,8 +558,12 @@ class Unified:
         rolled_back = bool(regression or tail_gate)  # приём откатан целиком (регрессия старых или рост средней CE хвостов): в модели веса ДО приёма
 
         entry["rolled_back"] = rolled_back  # признак: домен записан в книге, но модель его не обучала
+        accept_ad = self._accept_via_adapter(source, data, entry, rolled_back)  # приём через доменное волокно (ствол откатан, волокно сертифицировало выигрыш)
+        if accept_ad is not None: rolled_back = False; entry["rolled_back"] = False; entry["ce"] = accept_ad["ce"]  # COMMIT через волокно: CE домена = ствол ⊕ волокно
+        entry["accept_via"] = ("adapter" if accept_ad is not None else ("trunk" if not rolled_back else None))  # путь приёма: ствол, волокно или откат
+        if accept_ad is not None: entry["accept_adapter"] = accept_ad  # диагностика приёма через волокно
         entry["weights"] = " ".join(str(r.get("weights")) for r in reps)  # веса по повторам обучения (snapshot | ema): какие в модели
-        entry["ce"] = (self._tail_ce(data) if rolled_back else ce)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
+        entry["ce"] = (self._tail_ce(data) if rolled_back else ce) if accept_ad is None else entry["ce"]  # (через волокно — CE уже задан)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
         entry["tail_gate"] = tail_gate  # признак отката по хвостам
         entry["tail_mean_pre"] = tail_mean_pre  # среднее по хвостам до приёма
         entry["tail_mean_post"] = tail_mean_post  # среднее по хвостам после
@@ -601,7 +605,7 @@ class Unified:
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
         entry["regression"] = bool(regression)  # записать флаг регрессии
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
-        if rolled_back and not entry.get("reused_negative"):  # отрицательный результат: запомнить, чтобы не повторять при тех же данных
+        if (rolled_back or accept_ad is not None) and not entry.get("reused_negative"):  # ствол доказал отрицательное (откат или приём через волокно): запомнить, чтобы не повторять train при тех же данных
             _neg = _neg_load()  # свежий реестр (мог измениться)
             _neg[neg_key] = {"rolled_back": True, "code_rev": _code_rev(), "regression": bool(regression), "ce": entry.get("ce"), "worst_growth": entry.get("worst_growth"), "worst_name": entry.get("worst_name"), "rep": {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in (reps[-1] if reps else {}).items() if isinstance(v, (int, float, str, bool, type(None)))}, "time": time.time()}  # вердикт и его причины
             if len(_neg) > 512:  # предел реестра
@@ -777,7 +781,7 @@ class Unified:
             cands[0].A, cands[0].B = np.array(base.A.detach().cpu().numpy() if hasattr(base.A, "detach") else base.A), np.array(base.B.detach().cpu().numpy() if hasattr(base.B, "detach") else base.B)  # старт с весов A, B текущего адаптера (с GPU — на процессор)
         else:                                    # свежий: пробуем ранги 1 -> 2 -> 4
             cands = []  # список кандидатов
-            for r in (1, 2, 4):  # по рангам 1, 2, 4
+            for r in self.ADAPTER_RANKS:  # по рангам (по умолчанию 1, 2, 4; A/B: ранг — свободная ёмкость волокна, C в orthoFiberAttn)
                 c = LowRankAdapter(bank.d, r, seed=0)  # кандидат ранга r с зерном 0
                 if base.r == r:  # ранг совпадает с текущим
                     c.A, c.B = np.array(base.A), np.array(base.B)  # взять веса текущего адаптера
@@ -796,7 +800,7 @@ class Unified:
                               "attempts": []}  # ... и пустой список попыток
         for c in cands:  # по кандидатам
             self.model.domain_adapter = c  # поставить кандидата на модель
-            for _ in range(3):  # 3 шага обучения
+            for _ in range(self.ADAPTER_STEPS):  # шаги warm-up адаптера (по теории FunctionPreservingGrowth.WarmUp: тело заморожено; 3 → A/B)
                 self.model.adapter_head_step(*self._windows(  # обучить только A, B адаптера на батче окон ...
                     source, rng.integers(0, cut, 128)))  # ... 128 случайных позиций из [0, cut)
             self.model.domain_adapter = None  # снять кандидата с модели
@@ -883,6 +887,9 @@ class Unified:
     # 0.25 у ВСЕХ 397 доменов, гейт по опоре слеп. С вектором: радиус парных разностей (тот же paired_margin_eb). 0 — прежний путь.
     ANCHOR_RESET = os.environ.get("HAGI_ANCHOR_RESET", "1") == "1"  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
     COVER_EPOCHS = os.environ.get("HAGI_COVER_EPOCHS", "1") == "1"  # меньше эпох при высоком словарном покрытии домена (>= 0.5 — вдвое, >= 0.8 — одна): словарь уже отвечает, длинное обучение лишь дрейфует  # сброс опор при смене отпечатка кода (уровня): иначе опора 5-дневной давности откатывает каждый приём (застой: 122 отрицательных сертификата подряд)
+    ADAPTER_RANKS = tuple(int(x) for x in os.environ.get("HAGI_ADAPTER_RANKS", "1,2,4").split(","))  # ранги кандидатов волокна (ortho-fiber)
+    ADAPTER_WARM_START = os.environ.get("HAGI_ADAPTER_WARM", "0") == "1"  # тёплый старт свежего адаптера весами лучшего домена (FREE-эвристика; по теории WarmUp — identity-старт, поэтому выключен)
+    ADAPTER_STEPS = int(os.environ.get("HAGI_ADAPTER_STEPS", "60"))  # число шагов warm-up доменного адаптера (ortho-fiber, тело заморожено); A/B
     MDL_PRICE = os.environ.get("HAGI_MDL_PRICE", "0") == "1"  # MDL-цена прироста параметров в worst-гейте (UnifiedThreshold.thr); A/B
     ANCHOR_CLIPPED = os.environ.get("HAGI_ANCHOR_CLIPPED", "1") == "1"  # clipped-EB в гейте по опоре (тяжёлый хвост: Бернстайн слеп к дрейфу 2.1 nat)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
@@ -1641,6 +1648,19 @@ class Unified:
             out += [d[int(i):int(i) + win] for i in starts]  # куски байтов
         return b"".join(out)[:total]  # склеить и обрезать до бюджета N
 
+    def _accept_via_adapter(self, source: str, data: bytes, entry: dict, rolled_back: bool):  # приём через доменное волокно: COMMIT знаний вне ствола, когда ствол откатан
+        """По теории (FunctionPreservingGrowth.WarmUp, OrthoInjection): тело заморожено, волокно знает домен, старые не тронуты → anchor veto не возникает.
+            Возвращает {"ce", "trunk_ce", "rank"} или None (волокно не приняло домен)."""
+        from hagi.base.trunk_ops import LowRankAdapter as _LRA  # адаптер ранга 1 без обучения — тождество (ствол)
+        if not (rolled_back and (entry.get("adapter") or {}).get("status") == "GROW" and getattr(self, "adapter_bank", None) is not None and source in self.adapter_bank._adapters):  # ствол не откатан или волокно не сертифицировало выигрыш
+            return None  # волокно не участвует
+        _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi[np.linspace(0, len(_vi) - 1, min(len(_vi), ADAPTER_VAL_WINDOWS), dtype=int)])  # окна домена
+        _ce_ad = float(self._adapter_val_ce(self.adapter_bank._adapters[source], *_val).mean()); _ce_tr = float(self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val).mean())  # CE с волокном и ствола
+        if not (_ce_ad < _ce_tr - ADAPTER_MIN_GAIN):  # волокно не улучшает домен значимо
+            return None  # откат остаётся откатом
+        return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r)}  # COMMIT через волокно
+
+
     def _old_domains_ce_vec(self, exclude: str, max_domains: int | None = None):
         """CE по окнам на ФИКСИРОВАННЫХ окнах старых доменов (вектор).
 
@@ -1705,6 +1725,12 @@ class Unified:
         self._vec_bounds, self._vec_names = bounds, names_in  # границы доменов и имена (как прежде)
         if not vec:  # ни одного домена не замерено
             return None, None  # пустой результат
+        _all = np.concatenate(vec)  # склейка векторов чанков
+        _bank = getattr(self, "adapter_bank", None)  # банк волокон: домен, принятый через волокно (accept_via = adapter), замеряется С его волокном (ствол ⊕ волокно — иначе ложный якорь)
+        for _i, _nm in enumerate(names_in):  # по доменам батча
+            if _bank is not None and (self.domains.get(_nm) or {}).get("accept_via") == "adapter" and _nm in _bank._adapters:  # принят через волокно
+                _a, _b = bounds[_i], bounds[_i + 1]; _dev = getattr(self.model, "device", "cpu")  # срез домена и устройство
+                _all[_a:_b] = self._adapter_val_ce(_bank._adapters[_nm], t.as_tensor(Xs[_i], dtype=t.long, device=_dev), t.as_tensor(ys[_i][:_b - _a], dtype=t.long, device=_dev)).astype(np.float64)  # CE с волокном (той же длины, что срез)
         return list(self._vec_names), np.concatenate(vec)  # имена доменов (реально вошедших) и склейка векторов
 
     def _tail_ce(self, data: bytes, n: int = 8192) -> float | None:  # CE на хвосте байтов (последние n)

@@ -6,7 +6,7 @@ import hagi.selfdev.unified as U  # единая модель
 
 
 def test_negative_certificate_skips_retraining(tmp_path, monkeypatch):
-    """Второй приём того же домена при том же коде: train_certified не вызывается, rolled_back=True."""
+    """Второй приём того же домена при том же коде: train_certified не вызывается; ствол доказал отрицательное (rollback или приём через волокно)."""
     monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # изолированный каталог
     monkeypatch.setenv("HAGI_REPLAY_FRAC", "1.0")  # полный повтор
     monkeypatch.setattr(U.Unified, "_repair_forgetting", lambda self, *a, **k: {"rounds": []})  # без ремонта
@@ -27,12 +27,12 @@ def test_negative_certificate_skips_retraining(tmp_path, monkeypatch):
     monkeypatch.setattr(U.Unified, "_old_domains_ce", fake_pre)  # подмена
     new = bytes(range(128, 200)) * 300  # новый домен
     u.ingest("new_dom", new, epochs=1)  # приём с откатом
-    assert u.domains["new_dom"].get("rolled_back") is True  # откат был
+    assert u.domains["new_dom"].get("regression") is True and u.domains["new_dom"].get("accept_via") in ("adapter", None)  # ствол откатан; домен либо принят через волокно (ortho-fiber), либо отклонён целиком
     assert len(calls) >= 1  # обучал
     n1 = len(calls)  # сколько вызовов до
     assert (tmp_path / "unified_negative.json").exists()  # реестр записан
     u.ingest("new_dom", new, epochs=1)  # ВТОРОЙ приём тех же данных
     assert len(calls) == n1  # обучения НЕ было
     assert u.domains["new_dom"].get("reused_negative") is True  # вердикт перенесён
-    assert u.domains["new_dom"].get("rolled_back") is True  # откат по сертификату
+    assert u.domains["new_dom"].get("accept_via") in ("adapter", None)  # повторный приём: тот же путь (волокно или откат), train не повторяется
     assert U._neg_load()  # реестр непуст

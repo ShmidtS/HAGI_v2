@@ -270,3 +270,34 @@ def test_widen_rollback_restores_bank_and_fibers():  # откат расшире
     assert float((lg1 - lg0).abs().max()) == 0.0, "модель не восстановлена побитно"  # побитно
     A = bank._adapters["dom"].A; assert A.shape == (2, d0), "адаптер банка не сужен"  # форма адаптера
     assert tuple(fib.A_h.shape) == (d0, 8) and tuple(fib.B_h.shape) == (8, d0) and u.model.gpm_left["W_loc"].shape[0] == d0, "волокно/базис не сужены"  # формы
+
+
+def test_adapter_commit_after_trunk_rollback():  # домен принимается через волокно, когда ствол откатан, а адаптер сертифицировал выигрыш (ortho-fiber warm-up)
+    import numpy as np, torch as t  # массивы
+    from hagi.selfdev import unified as UM  # модуль
+    import hagi.models.optimal_lm as M  # модель
+    from hagi.base.trunk_ops import LowRankAdapter, AdapterBank  # адаптер и банк
+    m = M.HagiOptimalLM(); u = UM.Unified.__new__(UM.Unified); u.model = m; u.domains = {"src": {"bytes": 20000}}  # минимальный контур
+    bank = AdapterBank(m.dim); ad = LowRankAdapter(m.dim, 2); ad.B[:] = 0.1; bank._adapters["src"] = ad; u.adapter_bank = bank  # адаптер с ненулевым выходом
+    X = t.as_tensor(np.random.default_rng(0).integers(0, 256, (64, m.k)), dtype=t.long); y = t.as_tensor(np.random.default_rng(1).integers(0, 256, (64,)), dtype=t.long)  # окна
+    u._windows = lambda src, vi, X=X, y=y: (X, y); real = u._adapter_val_ce(ad, X, y); u._adapter_val_ce = lambda a, X_, y_: (real if a is ad else real + 0.5)  # с адаптером лучше на 0.5 nat
+    data = bytes(range(256)) * 80  # данные домена
+    r1 = u._accept_via_adapter("src", data, {"adapter": {"status": "GROW"}}, True)  # ствол откатан, волокно сертифицировало
+    assert r1 is not None and r1["trunk_ce"] - r1["ce"] > 0.4 and r1["rank"] == 2, r1  # COMMIT через волокно
+    assert u._accept_via_adapter("src", data, {"adapter": {"status": "HOLD"}}, True) is None  # HOLD — откат остаётся откатом
+    assert u._accept_via_adapter("src", data, {"adapter": {"status": "GROW"}}, False) is None  # ствол принят — волокно не нужно
+
+
+def test_old_vec_uses_adapter_for_fiber_domains():  # домен, принятый через волокно, замеряется в векторе старых С его волокном (иначе ложный якорь)
+    import numpy as np, torch as t  # массивы
+    from hagi.selfdev import unified as UM  # модуль
+    import hagi.models.optimal_lm as M  # модель
+    from hagi.base.trunk_ops import LowRankAdapter, AdapterBank  # адаптер и банк
+    m = M.HagiOptimalLM(); u = UM.Unified.__new__(UM.Unified); u.model = m; u.OLD_GATE_WINDOWS = 32; u.adapter_bank = AdapterBank(m.dim)  # контур
+    data = bytes(range(256)) * 8; u.domains = {"a": {"bytes": len(data), "ce": 1.0, "accept_via": "adapter"}, "b": {"bytes": len(data), "ce": 1.0}}; u.adapter_bank._adapters["a"] = LowRankAdapter(m.dim, 2)  # a — через волокно
+    u._domain_bytes = lambda name, e, d=data: d  # байты домена
+    seen = []; real = u._adapter_val_ce  # настоящий замер
+    u._adapter_val_ce = lambda ad, X, y: (seen.append(X.shape[0]), real(ad, X, y))[1]  # учесть вызов
+    names, vec = u._old_domains_ce_vec("zz")  # вектор старых
+    ia, ib = names.index("a"), names.index("b"); bounds = u._vec_bounds  # позиции
+    assert len(seen) == 1 and seen[0] == bounds[ia + 1] - bounds[ia] and len(vec) == bounds[-1], (seen, bounds)  # a замерен с волокном той же длины
