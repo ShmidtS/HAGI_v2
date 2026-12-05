@@ -1273,7 +1273,7 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
         # SemCache: старые ключи дополнены нулями до новой ширины — косинус инвариантен (SemCache.cosSim_zeroPad_invariant),
         # иначе память с ключами dim0 несовместима с новыми состояниями dim1.
         if getattr(model, "sem_mem", None):  # память непуста
-            model.sem_mem = [(np.pad(h.astype(np.float64), (0, d1 - h.shape[0])), b) for h, b in model.sem_mem]  # нулевой паддинг
+            model.sem_M = np.pad(model.sem_M.astype(np.float64), ((0, 0), (0, d1 - model.sem_M.shape[1]))) if model.sem_M is not None else None  # нулевой паддинг строк
         model.adapter_dim = d1  # адаптеры применяются к новой ширине
         model.rms_eps = getattr(model, "rms_eps", 1e-6) * (d0 / d1)  # eps нормировки масштабируется как d0/d1 (точное равенство при малых активациях)
     model.sync_device()  # расширенные параметры — на устройство модели
@@ -1489,7 +1489,7 @@ class MirrorHedgeStreamPredictor:
         self.sem_lam = float(os.environ.get("HAGI_SEM_LAM", "0.3"))  # наибольшая доля голоса соседей
         self.sem_cap = int(os.environ.get("HAGI_SEM_CAP", "262144"))  # ёмкость памяти (позиций): поиск линейный по памяти, потому она ограничена
         self.sem_n = int(os.environ.get("HAGI_SEM_N", "16"))  # окно калибровки: столько последних позиций сверяются
-        self.sem_mem: list[tuple[np.ndarray, int]] = []  # память: нормированное скрытое и байт после него
+        self.sem_M: np.ndarray | None = None; self.sem_B = np.zeros(0, dtype=np.int64); self.sem_len = 0  # память: строки — нормированные скрытые, байты после них; длина (матрица вместо списка пар: сходство — одно умножение M @ hn, было 90 % времени кодека)
         self.sem_hist: list[tuple[bool, bool]] = []  # последние исходы: (соседи угадали, модель угадала)
         self.sem_last = 0.0  # доля голоса соседей на текущей позиции
         self._sem_h = None; self._sem_ok = None; self._sem_model_top = None; self._sem_gap = 0.01  # скрытое позиции, выбор соседей, выбор модели
@@ -1537,13 +1537,13 @@ class MirrorHedgeStreamPredictor:
         h = self.st.h_out.detach().cpu().numpy().astype(np.float64); hn = h / (np.linalg.norm(h) + 1e-9)  # нормированное скрытое позиции
         hn = np.clip(np.rint(hn * 64.0), -127, 127) / 64.0  # ключ в фиксированной точке (шаг 1/64): расхождение устройств ~1e-7 не должно менять выбор соседей
         self._sem_h = hn  # пара с фактическим байтом запишется в update
-        mem = self.sem_mem  # память
-        if len(mem) < self.sem_k:  # соседей мало
+        if self.sem_len < self.sem_k:  # соседей мало
             return None  # молчит
-        sims = np.array([float(hn @ m_) for m_, _ in mem])  # косинус со всеми прошлыми состояниями
+        lo = max(0, self.sem_len - self.sem_cap); M = self.sem_M[lo: self.sem_len]  # последние sem_cap строк (строки сверх cap не участвуют — память ограничена cap, копия редка)
+        sims = M @ hn  # косинус со всеми прошлыми состояниями (одно матричное умножение)
         idx = np.argpartition(-sims, self.sem_k - 1)[:self.sem_k]  # K ближайших
         w = np.exp((sims[idx] - sims[idx].max()) / 0.02); w /= w.sum()  # веса по температуре 0.02
-        q = np.zeros(256); np.add.at(q, [mem[j][1] for j in idx], w)  # голосование байтами соседей
+        q = np.zeros(256); np.add.at(q, self.sem_B[lo + idx], w)  # голосование байтами соседей
         hist = self.sem_hist[-self.sem_n:]  # исходы окна калибровки
         acc = lambda v: float(np.mean(v)) if len(v) else 0.0  # доля верных
         self.sem_last = self.sem_lam * max(acc([a for a, _ in hist]) - acc([b for _, b in hist]), 0.0) * float(sims[idx].max())  # калиброванная доля
@@ -1571,10 +1571,20 @@ class MirrorHedgeStreamPredictor:
             srt = np.sort(p_neu)[-2:]; self._sem_model_top = int(p_neu.argmax()) if float(srt[1] - srt[0]) >= self._sem_gap else -1  # при ничьей — не считается угаданным
         return mix if q is None else (1.0 - self.sem_last) * mix + self.sem_last * q  # смесь с калиброванной долей голоса
 
+    def _sem_push(self, h: np.ndarray, s: int) -> None:  # добавить строку памяти: буфер растёт вдвое, при заполнении оставляются последние sem_cap строк (копия раз в sem_cap байтов, порядок сохранён)
+        if self.sem_M is None or self.sem_len == self.sem_M.shape[0]:  # матрицы нет или буфер заполнен
+            if self.sem_len > self.sem_cap:  # ёмкость превышена — оставить последние sem_cap строк (копия раз в sem_cap байтов, не на каждый байт)
+                self.sem_M = self.sem_M[-self.sem_cap:].copy(); self.sem_B = self.sem_B[-self.sem_cap:].copy(); self.sem_len = self.sem_cap  # обрезка с копией
+            n = self.sem_M.shape[0] if self.sem_M is not None else 0  # текущее число строк
+            if n == 2 * self.sem_cap: n = self.sem_cap  # буфер не больше 2·cap: после обрезки снова растёт до 2·cap
+            self.sem_M = (h[None, :].copy() if n == 0 else np.concatenate([self.sem_M, np.empty((max(n, 1), h.shape[0]), dtype=self.sem_M.dtype)]))  # новая (1 строка) или вдвое большая
+            self.sem_B = (np.zeros(1, dtype=np.int64) if n == 0 else np.concatenate([self.sem_B, np.zeros(max(n, 1), dtype=np.int64)]))  # байты — той же длины
+        self.sem_M[self.sem_len] = h; self.sem_B[self.sem_len] = s; self.sem_len += 1  # запись строки и байта
+
     def update(self, s: int) -> None:  # после фактического байта s
         if self.sem_k > 0 and self.st is not None and self.st.n > 0 and self._sem_h is not None:  # память включена, модель есть и позиция была предсказана
             self.sem_hist.append((self._sem_ok == s, self._sem_model_top == s)); del self.sem_hist[:-64]  # исход: кто угадал (None != s — не угадал)
-            self.sem_mem.append((self._sem_h, s)); self._sem_h = None; del self.sem_mem[:-self.sem_cap]  # пара «скрытое, фактический байт»; память ограничена последними sem_cap позициями
+            self._sem_push(self._sem_h, s); self._sem_h = None  # пара «скрытое, фактический байт»; память ограничена последними sem_cap позициями
         if self._last is not None:  # обновление весов экспертов (Mirror-Hedge по потерям)
             exps = self._last  # предсказания экспертов
             w = np.array([w_ * math.exp(-self.eta * min(10.0, -math.log(max(1e-12, float(e[s]))))) for w_, e in zip(self.weights, exps)])  # взвешенные потери

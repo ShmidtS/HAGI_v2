@@ -30,7 +30,7 @@ from typing import Any  # типы
 
 ROOT = Path(__file__).resolve().parents[2]  # корень проекта
 CKPT = Path(os.environ.get("HAGI_CKPT_DIR", str(ROOT / "checkpoints")))  # каталог книги
-TARGETS = ("hagi/models/optimal_lm.py", "hagi/selfdev/unified.py", "hagi/base/trunk_ops.py")  # файлы кода обучения
+TARGETS = ("hagi/models/optimal_lm.py", "hagi/selfdev/unified.py", "hagi/base/trunk_ops.py", "hagi/models/archiver.py")  # файлы кода обучения
 RULES_APPLIED: set[str] = set()  # уже применённые правила (в рамках процесса)
 
 
@@ -111,6 +111,7 @@ def _autotest(rule: str) -> tuple[bool, str]:  # автотест правки �
         "cache_pure_data": "import numpy as np,time;from hagi.models.optimal_lm import HagiOptimalLM;m=HagiOptimalLM(dim=16,hidden=32,seed=1);tr=np.frombuffer(bytes(range(256))*20,dtype=np.uint8).astype(np.int64);va=np.frombuffer(b'hello world '*30,dtype=np.uint8).astype(np.int64);vs=np.array([0,40,80,120]);a=m._mix_control(tr,va,vs,16);t0=time.perf_counter();b=m._mix_control(tr,va,vs,16);dt=time.perf_counter()-t0;assert all(np.array_equal(x,y) for x,y in zip(a,b)) and dt<0.01;print('OK')",  # кэш: тот же результат, повтор < 10 мс
         "ppm_hash_incremental": "from hagi.models.optimal_lm import _HASH_POW" + chr(10) + "h=[7,11,13,17,19,23,29,31];n=len(h);inc=[];ref=[]" + chr(10) + "for o in range(1,5):" + chr(10) + "    hh=0" + chr(10) + "    for b in h[n-o:n]: hh=(hh*257+b)&0xFFFFFFFFFFFFFFFF" + chr(10) + "    ref.append(hh)" + chr(10) + "    inc.append((h[n-o]*_HASH_POW[o-1]+(inc[-1] if o>1 else 0))&0xFFFFFFFFFFFFFFFF)" + chr(10) + "assert inc==ref;print('OK')",  # инкрементальный хэш PPM == свёртка (степени 257); побитное равенство _ctx_probs проверено на тексте и случайных байтах
         "proj_linear_merge": "import torch as t;from hagi.models.optimal_lm import HybridMuonAdamW as H;U=t.randn(8,3,dtype=t.float64);Ur=None;x=t.randn(5,8,dtype=t.float64);a=1.7;b=-0.3;lhs=H._proj_out(a*x+b*x,U,Ur);rhs=a*H._proj_out(x,U,Ur)+b*H._proj_out(x,U,Ur);assert t.allclose(lhs,rhs,atol=1e-12);assert H._proj_out(x,None,None) is x;print('OK')",  # линейность проекции (объединение шага и затухания) и быстрый путь без базиса
+        "sem_matrix": "import numpy as np,time;from hagi.models.optimal_lm import HagiOptimalLM,MirrorHedgeStreamPredictor as P;m=HagiOptimalLM(dim=16,hidden=32,seed=1);m.spike_k=None;p=P(m);p.sem_k=4;p.sem_cap=300;rng=np.random.default_rng(0)" + chr(10) + "H=rng.standard_normal((500,16));H/=np.linalg.norm(H,axis=1,keepdims=True);B=rng.integers(0,256,500)" + chr(10) + "for i in range(500): p._sem_push(H[i],int(B[i]))" + chr(10) + "assert p.sem_len<=600 and np.allclose(p.sem_M[p.sem_len-300:p.sem_len],H[200:],atol=0,rtol=0) and np.array_equal(p.sem_B[p.sem_len-300:p.sem_len],B[200:]),'order'" + chr(10) + "hn=H[450];lo=p.sem_len-300;sims=p.sem_M[lo:p.sem_len]@hn;ref=np.array([float(hn@r) for r in H[200:]]);assert np.abs(sims-ref).max()<=1e-12,'sims'" + chr(10) + "idx=np.argpartition(-sims,3)[:4];s2=ref.copy();idx2=np.argpartition(-s2,3)[:4];assert np.allclose(np.sort(sims[idx]),np.sort(ref[idx2]),atol=1e-12),'knn'" + chr(10) + "t=time.perf_counter();[p.sem_M@r for r in H[:200]];t1=time.perf_counter()-t0 if False else time.perf_counter()-t;t0=time.perf_counter();[np.array([float(r@m_) for m_ in H[200:]]) for r in H[:200]];t2=time.perf_counter()-t0;assert t1*3<t2,'speed '+str((t1,t2));print('OK',round(t2/t1,1))",  # правило: память — матрица, сходство одним умножением; автотест — порядок строк, равенство голоса ≤1e-12 и ускорение ≥3×
         "polar_factored": "import numpy as np;from hagi.base.trunk_ops import polar_express,POLAR_EXPRESS;G=np.random.default_rng(0).standard_normal((6,24));X=G/np.linalg.norm(G)" + chr(10) + "for a,b,c in POLAR_EXPRESS:" + chr(10) + "    X2=X@X.T;X=a*X+b*(X2@X)+c*(X2@X2@X)" + chr(10) + "A=polar_express(G);assert np.abs(A-X).max()<=1e-12;print('OK')",  # совпадение с несвёрнутой формулой (ассоциативность)
     }[rule]  # по правилу
     r = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=str(ROOT), capture_output=True, text=True, timeout=600)  # изолированно
@@ -400,7 +401,7 @@ def evolve() -> dict[str, Any]:  # активная петля модели: п�
     return rep  # итог
 
 
-def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data", "proj_linear_merge", "ppm_hash_incremental", "domains_batched")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
+def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data", "proj_linear_merge", "ppm_hash_incremental", "domains_batched", "sem_matrix")) -> dict[str, Any]:  # один цикл: трассировка -> проверка правил -> отчёт
     """Профиль + AST + автотесты известных правил. Правки уже применены в коде — здесь только ПОДТВЕРЖДЕНИЕ
     (подпроцесс), поэтому отчёт честен: committed = True только если автотест прошёл сейчас."""
     rep: dict[str, Any] = {"time": time.strftime("%Y-%m-%d %H:%M:%S")}  # отчёт
