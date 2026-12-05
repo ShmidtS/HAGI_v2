@@ -181,6 +181,9 @@ def snap_obj_bound(s_err: float, ds: float) -> float:  # ошибка s_err = s 
 import numpy as _np  # численные массивы под именем _np
 
 
+_ASYM_EPS = float(__import__("os").environ.get("HAGI_ASYM_EPS", "1e-3"))  # ε асимметричного старта B адаптера (d = ε ≠ 0); 0 — прежний старт с нулей
+
+
 class LowRankAdapter:  # адаптер низкого ранга
     """Адаптер роста вида LoRA: pred = w @ (f + B @ (A @ f)). Добавляет 2·r·d
     параметров; при B = 0 — точное тождество (нейтральность одним нулевым
@@ -190,7 +193,7 @@ class LowRankAdapter:  # адаптер низкого ранга
         rng = _np.random.default_rng(seed)  # генератор нормальных чисел с зерном seed
         # # инициализация A в стиле Кайминга; B = 0 => точное стартовое тождество
         self.A = rng.standard_normal((r, d)) / _np.sqrt(d)  # A = N(0, 1)/√d, размер (r, d)
-        self.B = _np.zeros((d, r))  # B = нули (d, r)
+        self.B = (_np.zeros((d, r)) if not _ASYM_EPS else (rng.standard_normal((d, r)) / _np.sqrt(d)) * _ASYM_EPS)  # B: ε·шум — асимметричный старт (Lu–Shin–Su 2020, GaugeBalance: при B = 0 градиент A тождественно нуль; вывод меняется на O(ε²)); 0 — точное тождество
         self.d, self.r = d, r  # запомнить размерности
 
     @property  # свойство только для чтения

@@ -106,7 +106,8 @@ STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк вто�
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA_MAX = float(os.environ.get("HAGI_GDN_BETA_MAX", "2.0"))  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
 LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE
-MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "0.0"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε); A/B по TO-CODE 63 (Jawanpuria et al. 2026)
+GROW_EPS = float(os.environ.get("HAGI_GROW_EPS", "1e-3"))  # ε-старт W_down нового блока: d = ε ≠ 0 (Lu–Shin–Su 2020; GaugeBalance.asym_step_output_quad: градиент W_up = −ε·x·y ненулевой, вывод меняется на O(ε²); при d = 0 градиент W_up тождественно нуль — dead_loss_const); 1e-3 ≈ 1 % типичной нормы
+MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
 # Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
@@ -1233,8 +1234,8 @@ def grow_depth(model: "HagiOptimalLM", seed: int = 0) -> int:
     """Точный рост глубины: SwiGLU-блок с W_down = 0 — функция не меняется (FirstLayerGrad: первый шаг ненулевой)."""
     g = t.Generator().manual_seed(model.seed + 500 + len(model.blocks) + seed)  # зерно
     model.blocks.append((t.nn.Parameter(t.randn((model.dim, model.hidden), generator=g) * 0.06),  # вентиль
-                         t.nn.Parameter(t.randn((model.dim, model.hidden), generator=g) * 0.06),  # подъём
-                         t.nn.Parameter(t.zeros((model.hidden, model.dim)))))  # нулевой выход — тождество
+                         t.nn.Parameter((t.zeros((model.dim, model.hidden)) if GROW_EPS > 0 else t.randn((model.dim, model.hidden), generator=g) * 0.06)),  # подъём: при ε-старте — нули (u = 0: Lu–Shin–Su, GaugeBalance.asym_step_output_quad)
+                         t.nn.Parameter((t.randn((model.hidden, model.dim), generator=g) * 0.06 if GROW_EPS > 0 else t.zeros((model.hidden, model.dim))))))  # выход: при ε-старте — d = ε·шум (вывод = u·d = 0 — точное тождество; градиент W_up = −ε·x·y ненулевой, asym_step_nonzero); иначе прежний старт (u — шум, d = 0)
     model.sync_device()  # новые параметры блока — на устройство модели
     return len(model.blocks)  # число блоков
 

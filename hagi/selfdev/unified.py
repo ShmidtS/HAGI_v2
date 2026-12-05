@@ -822,7 +822,7 @@ class Unified:
             bank._adapters[source] = best[0]  # сохранить его в банке для домена
             report.update(status="GROW", rank=best[0].r, ce=best[1])  # итог: GROW, ранг и CE
         else:  # принятого нет
-            bank._adapters[source] = base  # оставить прежний адаптер (тождество)
+            base.B[:] = 0.0; bank._adapters[source] = base  # HOLD — точное тождество (StepProtocol: hold_opt_unchanged): ε-старт обнуляется
         return report  # итог: статус GROW/HOLD, базовая CE и список попыток
 
     # Ствол был ограничен по ёмкости: CE на новых кусках ползла с 2.4 до 4.9
@@ -843,7 +843,7 @@ class Unified:
     # мерить заново. Нет улучшения -> снять блок (точный откат) и стоп;
     # есть улучшение, но всё ещё > 0 -> ещё один блок.
     MAX_BLOCKS = 4          # всего блоков (включая резерв на починку забывания)
-    GROW_BLOCKS = int(os.environ.get("HAGI_GROW_BLOCKS", "2"))  # максимум блоков роста; рост включён: блок — точное тождество (W_d = 0), принимается только по гейту (выигрыш > Бернштейн + цена памяти), иначе откат. HAGI_GROW_BLOCKS=0 выключает
+    GROW_BLOCKS = int(os.environ.get("HAGI_GROW_BLOCKS", "4"))  # максимум блоков роста; рост включён: блок — точное тождество (W_d = 0), принимается только по гейту (выигрыш > Бернштейн + цена памяти), иначе откат. HAGI_GROW_BLOCKS=0 выключает
     WIDEN = int(os.environ.get("HAGI_WIDEN", "1"))  # авто-рост ширины по насыщению GPM: 1 — включён, 0 — выключен
     WIDEN_RHO = float(os.environ.get("HAGI_WIDEN_RHO", "0.25"))  # порог: доля градиента вне защиты ниже — расширяем
     WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "64"))  # потолок ширины ствола

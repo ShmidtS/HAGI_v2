@@ -51,4 +51,8 @@ def test_optimal_grow_width_and_depth_keep_logits() -> None:  # оптималь
     opt_grow_depth(m3)  # глубина
     with t.no_grad(): d2 = float((m3.forward_seq(x) - lg0).abs().max())  # расхождение
     assert d1 < 1e-3, d1  # ширина сохраняет функцию
-    assert d2 == 0.0, d2  # глубина — точно
+    assert d2 == 0.0, d2  # глубина — точно (ε-старт: W_up = 0, W_down = ε ⇒ вывод = 0 — тождество)
+    from hagi.models.optimal_lm import GROW_EPS as _GE  # ε-старт
+    if _GE > 0:  # асимметричный старт (Lu–Shin–Su 2020; GaugeBalance.asym_step_nonzero): градиент W_up ненулевой при точном тождестве (при W_down = 0 он тождественно нуль — dead_loss_const)
+        out = m3.forward_seq(x); T = out.shape[1]; t.nn.functional.cross_entropy(out.reshape(-1, 256), x[:, -T:].reshape(-1).to(out.device)).backward()  # один обратный проход
+        assert float(m3.blocks[-1][1].grad.norm()) > 0.0, "градиент W_up мёртв при ε-старте"  # живой первый слой
