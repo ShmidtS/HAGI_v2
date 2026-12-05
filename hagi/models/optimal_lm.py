@@ -146,6 +146,7 @@ POLAR_ADAPTIVE_EPS = float(os.environ.get("HAGI_POLAR_ADAPTIVE_EPS", "0.05"))  #
 MUON_FREE = int(os.environ.get("HAGI_MUON_FREE", "0"))  # ортогонализация Muon в свободном подпространстве GPM (free_orth); A/B
 HEDGE_CLIP = float(os.environ.get("HAGI_HEDGE_CLIP", "10.0"))  # клип потерь экспертов Хеджа (нат); η = 1/(2·клип) — связаны формулой (MirrorHedgeMWU.mwu_sqrt_bound). Замер ns_0800: clip 4 ⇒ clip_rate 42 % (смещение вне теоремы) и архив 1170 Б; clip 10 ⇒ 3,2 % и 1158 Б — оставлен 10
 HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.environ.get("HAGI_HEDGE_CLIP", "10.0")))))  # шаг Хеджа: по умолчанию 1/(2·HEDGE_CLIP)
+MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
@@ -285,6 +286,7 @@ class HybridMuonAdamW:
         self.vecs = [p for p in vec_params if p.requires_grad]  # векторы и таблицы (AdamW)
         self.lr_muon, self.lr_adam = float(lr_muon), float(lr_adam)  # шаги
         self.momentum, self.wd, self.ns_iters = float(momentum), float(wd), int(ns_iters)  # прочее
+        self._prev_g: dict[int, tuple[t.Tensor, t.Tensor]] = {}; self._lhat: dict[int, list] = {}; self.lr_clipped = 0  # прошлые градиенты/веса, скользящая гладкость L̂ по матрице, число клипов lr (TO-CODE 80)
         self.m_buf: list[t.Tensor] = [t.zeros_like(p) for p in self.mats]  # момент Muon
         self.v_m: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # первый момент AdamW
         self.v_v: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # второй момент AdamW
@@ -348,6 +350,17 @@ class HybridMuonAdamW:
                 W = p.float()  # веса
                 delta = upd + (self.wd * W if self.wd > 0 else 0.0)  # шаг + затухание: ОДНА проекция линейной комбинации P(lr·upd + lr·wd·W) = lr·(P(upd) + wd·P(W)) (WeightDecay: не трогает защищённое); прежде две проекции — профиль: _proj_out 1.08 млн вызовов = 108 с/ingest
                 if Ul is not None or Ur is not None: delta = self._proj_out(delta, Ul, Ur)  # шаг не заходит в подпространство (иначе — без вызова)
+                # теорема о шаге (MuonEpsGain.muon_direction_descent): θ ← θ − (c/L)·Δ с c = (n+ε)/21 убывает при lr·21·L ≤ ‖G‖+ε;
+                # L̂ — скользящий максимум (50 шагов) ‖g_t − g_{t−1}‖/‖θ_t − θ_{t−1}‖ по матрице; вне теоремы — клип lr (backtracking по precond_descent)
+                _prev = self._prev_g.get(idx)  # прошлый (градиент, веса) матрицы или None
+                if _prev is not None:  # есть прошлый шаг
+                    _dth = float((W - _prev[1]).norm()); _l = float((g - _prev[0]).norm()) / _dth if _dth > 0 else 0.0  # локальная гладкость
+                    _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(_l); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум
+                self._prev_g[idx] = (g.detach().clone(), W.detach().clone())  # запомнить для следующего шага
+                _lh = self._lhat.get(idx, [0.0, []])[0]; _gn = float(_v.norm()) + MUON_EPS  # L̂ и ‖G‖_F + ε (вход NS)
+                _ok = cert_check(lr_m * 21.0 * _lh <= _gn, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} |G|={_gn:.3g}")  # шаг внутри теоремы?
+                if not _ok and MUON_LR_THEOREM:  # вне теоремы — клип шага (θ ← θ − (c/L)·Δ)
+                    self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; lr_m = min(lr_m, _gn / (21.0 * _lh))  # минимальный допустимый шаг
                 p.copy_((W - lr_m * delta).to(p.dtype))  # записать
             b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
             ts = self.step_count  # номер шага
