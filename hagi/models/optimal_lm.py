@@ -20,7 +20,7 @@ import torch as t  # тензоры и автоградиент
 from hagi.base import config  # чтение HAGI_DEVICE (cpu / cuda / auto)
 
 
-SQRT_T = os.environ.get("HAGI_SQRT_T", "0") == "1"  # включить 1/√T-скейлинг шага и weight decay (Universal scaling: λ(T)=λ_ref/√T, η(T)=η_ref/√T)
+SQRT_T = os.environ.get("HAGI_SQRT_T", "1") == "1"  # включить 1/√T-скейлинг шага и weight decay (Universal scaling: λ(T)=λ_ref/√T, η(T)=η_ref/√T)
 SQRT_T_REF = int(os.environ.get("HAGI_SQRT_T_REF", "5000"))  # опорный горизонт: при T = REF масштаб 1 (типичный приём 5–11 тыс. шагов)
 
 
@@ -937,7 +937,7 @@ class HagiOptimalLM:
         from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
         _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, wd, warmup_frac, min_scale, beta2)) else {}  # читать только если что-то не задано явно
         _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
-        _wd = float(wd if wd is not None else _ev["wd"]); _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale if min_scale is not None else _ev["min_scale"]); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
+        _wd = float(wd if wd is not None else _ev["wd"]); _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else float(os.environ.get("HAGI_MIN_SCALE", str(_ev["min_scale"]))); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
         _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
         opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
         gpm = gpm_left if gpm_left is not None else getattr(self, "gpm_left", None)  # базисы: аргумент или атрибут модели (ключи — имена)
@@ -1816,7 +1816,7 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
     return ok  # посылка выполнена?
 
 
-_BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "0"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
+_BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
     """Один шаг по антиградиенту с АНАЛИТИЧЕСКОЙ длиной из квадратичного мажоризатора.
@@ -1887,7 +1887,17 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             _eta_new = (1.0 - _BENNETT_DELTA) * min(float(eta_cert), _eta_b)  # шаг min(η_cert, η_b) с запасом δ (clippedStep)
             if _eta_new < eta:  # Bennett строже — укоротить шаг
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_new - eta)  # переставить
-                eta = _eta_new; eta_cert = _eta_b; C = C  # фактический шаг; отчётный η_cert — из min-мажоранты
+                eta = _eta_new; eta_cert = _eta_b  # фактический шаг; отчётный η_cert — из min-мажоранты
+                # Перепроверка остатка в конечной точке (шаг 4 алгоритма): посылка монотонности ρ вдоль луча эмпирическая —
+                # если ρ(η*) > ρ(η₀), мажоранта недействительна: один пересчёт C и η по ρ(η*) (иначе шаг перепроверить нельзя)
+                with t.no_grad():  # замер без графа
+                    _lg2 = logits_fn(X); _rho2 = float((_lg2 - lg0 - eta * JD).pow(2).sum()) / max(1e-30, eta * eta * D_sq) if eta > 0 else rho  # ρ(η*) по фактическому шагу
+                if _rho2 > rho * (1.0 + 1e-6):  # остаток вырос — пересчитать допуск по фактическому ρ
+                    C = R2_sum / 8.0 + 2.0 * _rho2 * D_sq; rho = _rho2; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
+                    _eta_r = A_pos / (2.0 * C) if _okC else eta  # argmin параболы с новым остатком
+                    if _eta_r < eta:  # строже — укоротить
+                        for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_r - eta)  # укоротить шаг
+                        eta = _eta_r; eta_cert = _eta_r  # фактический шаг
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
         step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if _okC and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): в (0, 1]
         if _okC and A_pos > 0: cert_check(0.0 < step_eff <= 1.0 + 1e-9, "certified_step.step_eff_le_1", f"step_eff={step_eff:.4f} eta={eta:.4g} eta_cert={eta_cert:.4g}")  # certified_drop_decomposition: доля сертифицированного убывания в (0, 1]  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)
