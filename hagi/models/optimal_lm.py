@@ -206,7 +206,7 @@ def muon_orth(G: t.Tensor, iters: int = 5) -> t.Tensor:
         полярная факторизация без SVD; «высокая» матрица
         транспонируется в «широкую»). Считается на устройстве тензора в float64 — без
         копирования GPU → CPU → GPU на каждом шаге."""
-    from hagi.base.trunk_ops import POLAR_EXPRESS  # тройки коэффициентов квинтических шагов
+    from hagi.base.trunk_ops import POLAR_EXPRESS, POLAR_EXPRESS_10, POLAR_STEPS  # тройки коэффициентов квинтических шагов (3 шага — σ ≥ 0.1; 10 — весь спектр, TO-CODE 62)
     X = G.detach().to(t.float64)  # копия в float64 на том же устройстве
     nrm = float(X.norm())  # норма Фробениуса ‖X‖ (один синхронный вызов)
     if nrm < 1e-12:  # норма практически нулевая
@@ -215,7 +215,7 @@ def muon_orth(G: t.Tensor, iters: int = 5) -> t.Tensor:
     transposed = X.shape[0] > X.shape[1]  # «высокая» матрица
     if transposed:  # нужно транспонировать
         X = X.T  # транспонирование
-    for a, b, c in POLAR_EXPRESS:  # по тройкам коэффициентов
+    for a, b, c in (POLAR_EXPRESS_10 if POLAR_STEPS == 10 else POLAR_EXPRESS):  # по тройкам коэффициентов: 3 шага или 10 (сертификат Table3Cert на [1e-5, 1])
         X2 = X @ X.T  # произведение на транспонированную
         X3 = X2 @ X  # факторизация: X2@(X2@X) = (X2@X2)@X — 3 умножения вместо 4 (−25 % FLOPs, расхождение float64 ≤ 4e-16)
         X = a * X + b * X3 + c * (X2 @ X3)  # квинтический шаг
