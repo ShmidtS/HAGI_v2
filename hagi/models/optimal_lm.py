@@ -554,11 +554,11 @@ class HagiOptimalLM:
     def logits_pair(self, ctx: t.Tensor) -> tuple[t.Tensor, t.Tensor]:  # (логиты ствола, логиты ствола + словарь) за ОДИН проход
         """Для гейтов, которым нужны оба CE (с словарём и без, TO-CODE 50/51): раньше два полных прохода
         по книге. Словарь — аддитивная прибавка в конце, поэтому второй проход не нужен."""
-        bb = self.bypass_boost; self.bypass_boost = 0.0; self._trunk_mask = True  # temporarily: словарь выключен
+        bb = self.bypass_boost; tm = getattr(self, "_trunk_mask", False); self.bypass_boost = 0.0; self._trunk_mask = True  # сохранить режимы (буст и маску шага): словарь временно выключен
         try:  # вернуть состояние
             lg_trunk = self.logits(ctx)  # ствол (и адаптер, биграмм, волокно)
         finally:  # всегда
-            self.bypass_boost = bb; self._trunk_mask = False  # вернуть
+            self.bypass_boost = bb; self._trunk_mask = tm  # вернуть ПРЕЖНИЕ значения (маска шага — режим шага, TO-CODE 79)
         if bb == 0 or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # словаря нет
             return lg_trunk, lg_trunk  # одно и то же
         return lg_trunk, lg_trunk + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device))[:, -1]  # ствол и ствол + прибавка словаря
