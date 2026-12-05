@@ -262,7 +262,8 @@ def muon_orth(G: t.Tensor, iters: int = 5) -> t.Tensor:
         X3 = X2 @ X  # факторизация: X2@(X2@X) = (X2@X2)@X — 3 умножения вместо 4 (−25 % FLOPs, расхождение float64 ≤ 4e-16)
         X = a * X + b * X3 + c * (X2 @ X3)  # квинтический шаг
         if POLAR_ADAPTIVE and _k >= 2 and _k < 9:  # после третьего шага — измерить остаток ортогональности
-            _e = float((X @ X.T - t.eye(X.shape[0], dtype=X.dtype, device=X.device)).norm()) / math.sqrt(X.shape[0])  # остаток ортогональности: норма отклонения от единичной, на корень из размерности
+            _G = X @ X.T - t.eye(X.shape[0], dtype=X.dtype, device=X.device)  # отклонение грамма от единичной
+            _e = float(t.linalg.eigvalsh(_G).abs().max())  # ОПЕРАТОРНАЯ норма ‖XXᵀ−I‖₂ (eigvalsh: эрмитова, дешевле шага NS): фробениусова /√m маскирует малые σ в √m раз (FrobeniusResidual)
             if _e <= POLAR_ADAPTIVE_EPS:  # сжатие достигнуто — дальше не тратить
                 break  # выход: s* = k + 1 шагов
     if transposed:  # вернуть форму
@@ -883,7 +884,7 @@ class HagiOptimalLM:
         V1 = qkv(self.W_gv, h_in)  # значения
         a1 = t.sigmoid(h_in @ self.W_alpha + self.b_alpha).permute(0, 2, 1) * 0.96  # удержание < 1
         b1 = t.sigmoid(h_in @ self.W_beta + self.b_beta).permute(0, 2, 1)  # запись
-        if GDN_BETA2: b1 = (2.0 * b1).clamp(max=GDN_BETA_MAX)  # диапазон (0, β_max): сжатие |1 − β| <= 1 − β_max/… гарантировано (β → 2 без сжатия — причина катастрофических логитов, TO-CODE 32)
+        if GDN_BETA2: b1 = (2.0 * b1).clamp(max=GDN_BETA_MAX)  # диапазон (0, β_max): сжатие |1 − β| <= 1 − β_max/… гарантировано (β → 2 без сжатия — причина катастрофических логитов, TO-CODE 32); cert_check(bool((GDN_BETA_MAX * K1.detach().pow(2).sum(-1) <= 2.0 + 1e-5).all()), "gdn_nonexpansive", "GDN_BETA_MAX=%.3f" % GDN_BETA_MAX)  # посылка не-расширения β‖k‖² ≤ 2 (GDNMultikey.rank1_nonexpansive_of_le_two): ключи нормированы ⇒ β‖k‖² = β
 
         y1, S1 = gated_deltanet(Q1, K1, V1, a1, b1, S_init=(state.get("S1") if state else None))  # уровень 1 (с перенесённым состоянием)
         if state is not None: state["S1"] = S1.detach().clone()  # финальное состояние (копия: in-place сброс строк не должен трогать граф)
