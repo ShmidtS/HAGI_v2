@@ -322,7 +322,8 @@ def test_repair_round_vetoes_harm_to_any_domain():  # раунд ремонта 
     m = M.HagiOptimalLM(); u = UM.Unified.__new__(UM.Unified); u.model = m; u.domains = {"a": {"bytes": 20000}, "b": {"bytes": 20000}}; u.REPAIR_WORST = True; u.WORST_TOL_ROLLBACK = 0.25  # контур
     u._vec_names = ["a", "b"]; u._vec_bounds = [0, 4, 8]; u.REPAIR_SHARE = "wf"; u.REPAIR_ROUNDS = 1; u.REPAIR_LR = 3e-4; u.REPAIR_BYTES = 1000  # срезы
     post = np.array([5.0, 5, 5, 5, 1.0, 1, 1, 1]); new = np.array([1.0, 1, 1, 1, 1.5, 1.5, 1.5, 1.5])  # худший «починили», но b подорожал на 0.5 > tol
-    worst_drift = lambda vec: max(float(vec[0:4].mean() - post[0:4].mean()), float(vec[4:8].mean() - post[4:8].mean()))
-    _b, _a = worst_drift(post), worst_drift(new); _any = max(float(new[0:4].mean() - post[0:4].mean()), float(new[4:8].mean() - post[4:8].mean()))
+    def drift(vec):  # наихудший прирост среди двух доменов
+        return max(float(vec[0:4].mean() - post[0:4].mean()), float(vec[4:8].mean() - post[4:8].mean()))
+    _b, _a = drift(post), drift(new); _any = max(float(new[0:4].mean() - post[0:4].mean()), float(new[4:8].mean() - post[4:8].mean()))  # argmax-дрейф и прирост любого домена
     _worse = bool((_a > _b) or (_any > u.WORST_TOL_ROLLBACK))  # то же правило, что в _repair_forgetting
-    assert _worse, "вред домену b (0.5 > 0.25) должен давать veto, хотя argmax-дрейф упал"  # veto
+    assert _worse, "вред домену б (0.5 > 0.25) должен давать отказ, хотя дрейф худшего упал"  # veto
