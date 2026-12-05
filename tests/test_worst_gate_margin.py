@@ -307,9 +307,9 @@ def test_polar_express_10_certifies_full_spectrum():  # Table3Cert (primes): 10 
     import numpy as np  # массивы
     from hagi.base import trunk_ops as TO  # полярная итерация
     def p5_at(steps, sv):  # отклик на σ при σ_max = 1
-        old = TO.POLAR_STEPS; TO.POLAR_STEPS = steps
-        try: X = TO.polar_express(np.diag([1.0, sv] + [0.0] * 6)); return float(X[1, 1])
-        finally: TO.POLAR_STEPS = old
+        old = TO.POLAR_STEPS; TO.POLAR_STEPS = steps  # подменить число шагов
+        try: X = TO.polar_express(np.diag([1.0, sv] + [0.0] * 6)); return float(X[1, 1])  # отклик на σ при σ_max = 1
+        finally: TO.POLAR_STEPS = old  # вернуть
     for sv in (1.0, 0.1, 0.01, 1e-3, 1e-5):  # весь спектр
         v10 = p5_at(10, sv); assert 0.9968 <= v10 <= 1.0021, (sv, v10)  # сертификат Table3Cert
     assert p5_at(3, 0.01) < 0.3 and p5_at(3, 1e-3) < 0.05, "3 шага должны подавлять малые σ (известное свойство)"  # констатация предела 3 шагов
