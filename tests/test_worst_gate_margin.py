@@ -303,7 +303,7 @@ def test_old_vec_uses_adapter_for_fiber_domains():  # домен, приняты
     assert len(seen) == 1 and seen[0] == bounds[ia + 1] - bounds[ia] and len(vec) == bounds[-1], (seen, bounds)  # a замерен с волокном той же длины
 
 
-def test_polar_express_10_certifies_full_spectrum():  # Table3Cert (primes): 10 шагов ортогонализуют σ∈[1e-5,1] в [0.99687, 1.002]; 3 шага — только σ ≥ 0.1 (TO-CODE 62)
+def test_polar_express_10_certifies_full_spectrum():  # Table3Cert: 10 шагов ортогонализуют σ∈[1e-5,1] в [0.99687, 1.002]; 3 шага — только σ ≥ 0.1 (TO-CODE 62)
     import numpy as np  # массивы
     from hagi.base import trunk_ops as TO  # полярная итерация
     def p5_at(steps, sv):  # отклик на σ при σ_max = 1
