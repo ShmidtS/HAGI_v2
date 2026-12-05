@@ -16,11 +16,11 @@ def _tiny():  # маленькая модель ради скорости
 
 def test_stream_v2_roundtrip_on_cpu_and_gpu_gives_same_archive():  # круглый цикл и совпадение устройств
     m = _tiny(); src = open(__file__, "rb").read()[:1500]  # модель и реальные байты
-    c_cpu = A.compress_stream_v2(m, src); assert c_cpu[:5] == A.MAGIC6  # архив на процессоре
-    assert A.decompress_stream_v2(m, c_cpu) == src  # точный обратный ход
+    c_cpu = A.compress(m, src); assert c_cpu[:5] == A.MAGIC  # архив на процессоре
+    assert A.decompress(m, c_cpu) == src  # точный обратный ход
     if not t.cuda.is_available():  # видеокарты нет
         pytest.skip("нет видеокарты")  # пропустить часть про устройство
     g = _tiny(); g.load_state_dict_from(m); g.device = "cuda"; g.sync_device()  # та же модель на видеокарте
-    c_gpu = A.compress_stream_v2(g, src)  # архив на видеокарте (до исправления падал перевод тензора в массив)
+    c_gpu = A.compress(g, src)  # архив на видеокарте (до исправления падал перевод тензора в массив)
     assert c_gpu == c_cpu  # архив побайтно тот же
-    assert A.decompress_stream_v2(g, c_gpu) == src  # обратный ход на видеокарте
+    assert A.decompress(g, c_gpu) == src  # обратный ход на видеокарте

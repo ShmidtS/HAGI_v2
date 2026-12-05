@@ -226,11 +226,35 @@ def _atomic_json(path: Path, value: Any) -> None:  # path — путь, value �
     os.replace(tmp, path)  # атомарно заменить целевой файл временным
 
 
-def _append_jsonl(path: Path, value: dict[str, Any]) -> None:  # path — путь, value — словарь
-    path.parent.mkdir(parents=True, exist_ok=True)  # создать родительский каталог при необходимости
-    with path.open("a", encoding="utf-8") as fh:  # открыть файл на дозапись
-        fh.write(json.dumps(value, ensure_ascii=False, sort_keys=True,  # дописать JSON одной строкой (сортировка ключей,
-                            default=_json_default) + "\n")  # default для нестандартных типов) и перевод строки
+
+def _upsert_best_jsonl(path: Path, value: dict[str, Any]) -> None:  # path — журнал, value — новый отчёт
+    """Журнал переоценок хранит ОДНУ запись на (law_id, domain): при новой оценке того же закона
+    остаётся лучшая по accuracy (при равенстве — новая). Иначе каждая переоценка (~раз в 4 поколения)
+    дописывала строку: 5175 записей на 32 закона."""
+    best: dict[tuple[str, str], dict[str, Any]] = {}  # ключ (law_id, domain) -> лучшая запись
+    key = (str(value.get("law_id")), str(value.get("domain")))  # ключ нового отчёта
+    try:  # чтение прежних записей
+        lines = path.read_text(encoding="utf-8").splitlines()  # строки журнала
+    except OSError:  # файла нет
+        lines = []  # пусто
+    for line in lines:  # по строкам
+        try:  # разбор строки
+            rec = json.loads(line)  # запись
+        except ValueError:  # повреждённая строка
+            continue  # пропустить
+        if not isinstance(rec, dict):  # не запись
+            continue  # пропустить
+        k = (str(rec.get("law_id")), str(rec.get("domain")))  # ключ записи
+        if k not in best or float(rec.get("accuracy") or 0.0) > float(best[k].get("accuracy") or 0.0):  # первая или точнее
+            best[k] = rec  # оставить
+    if key not in best or float(value.get("accuracy") or 0.0) >= float(best[key].get("accuracy") or 0.0):  # новый закон или не хуже
+        best[key] = value  # заменить
+    tmp = path.with_suffix(path.suffix + ".tmp")  # временный файл
+    tmp.parent.mkdir(parents=True, exist_ok=True)  # родительский каталог
+    with tmp.open("w", encoding="utf-8") as fh:  # открыть на запись
+        for rec in best.values():  # по лучшим записям
+            fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True, default=_json_default) + chr(10))  # строка JSON с переводом
+    os.replace(tmp, path)  # атомарно заменить журнал
 
 
 def _default_paths() -> tuple[Path, Path, Path]:  # возврат — пути inbox, файла состояния и журнала
@@ -369,7 +393,7 @@ def run_law_self_critique(  # самокритика законов; парам�
             "error_signature": signature,  # отпечаток ошибок
         }  # закрытие словаря
         reports.append(report)  # добавить отчёт
-        _append_jsonl(ledger_file, report)  # дописать отчёт в журнал
+        _upsert_best_jsonl(ledger_file, report)  # журнал: одна запись на закон — лучшая (не расти дубликатами)
 
         old_signature = previous.get("error_signature")  # прежний отпечаток ошибок
         queued_this_law = False  # для этого закона в очередь ничего не поставлено

@@ -23,7 +23,7 @@ def _run(m, data):  # цена в битах на байт, доля позиц�
 def test_memory_is_on_by_default_and_stream_roundtrip_is_exact():  # умолчание и без потерь
     m = _model(); src = (bytes(range(0, 256, 7)) * 40)[:3000] + open(__file__, "rb").read()[:1500]  # шаблон и текст
     assert MirrorHedgeStreamPredictor(m).sem_k == 8  # память включена по умолчанию
-    c = A.compress_stream_v2(m, src); assert A.decompress_stream_v2(m, c) == src  # точный обратный ход с памятью
+    c = A.compress(m, src); assert A.decompress(m, c) == src  # точный обратный ход с памятью
 
 
 def test_weight_is_zero_on_random_bytes_and_not_on_template():  # калибровка

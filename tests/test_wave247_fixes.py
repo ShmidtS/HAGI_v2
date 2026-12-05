@@ -447,3 +447,21 @@ def test_adaptive_step_curvature_stays_positive_for_tiny_ranges():
     m._adaptive_step(ctx, nxt)  # адаптивный шаг
     after = float(t.nn.functional.cross_entropy(m.logits(ctx), nxt))  # потеря после шага
     assert after <= before + 1e-9  # шаг никогда не поднимает потерю: после ≤ до + 1e-9
+
+
+def test_ladder_stage3_yields_new_tasks_and_commit_skips_repeats(tmp_path, monkeypatch):
+    """Ступень ≥ 3: каждая итерация даёт НОВУЮ нетривиальную таблицу (прежний код навсегда выдавал
+    mux21); commit без новой схемы ничего не пишет (прежде — пустые «reused: {}» на каждую итерацию)."""
+    from hagi.selfdev import cycle as C  # лестница задач и фиксация схем
+    monkeypatch.setattr(C, "CKPT_DIR", tmp_path); monkeypatch.setattr(C, "TAPEOUT", tmp_path / "netlist.json")  # временные пути
+    import hagi.data.fabric as F  # отрисовка схемы
+    monkeypatch.setattr(F, "render", lambda best: "OUT0 = inA")  # отрисовка заменена: в тесте генома нет
+    (tmp_path / "ladder_stage.json").write_text('{"stage": 3}', encoding="utf-8")  # ступень 3
+    a, b = C.derive_tasks(None, 8, seed=13), C.derive_tasks(None, 8, seed=20)  # две итерации с разными зёрнами
+    assert a[0]["truth"] != b[0]["truth"] and a[0]["n_inputs"] == 3  # разные таблицы, 3 входа
+    vals = {v[0] for v in a[0]["truth"].values()}; assert vals == {0, 1}  # выход непостоянный
+    C.commit([{"profile": "p", "_reuse_of": {"truth_hash": "x"}}], "ns_0001", 0.5)  # только повтор
+    assert not (tmp_path / "netlist.json").exists()  # лента не написана
+    C.commit([{"profile": "p", "seed": 0, "certified_gen": 0, "bits": 10, "truth_hash": "h", "best": {"gates": [1, 2]}}], "ns_0002", 0.5)  # новая схема
+    tapes = __import__("json").loads((tmp_path / "netlist.json").read_text(encoding="utf-8"))  # прочитанные ленты
+    assert len(tapes) == 1 and tapes[0]["chunk"] == "ns_0002" and "reused" not in tapes[0]  # одна лента, без ключа повторов

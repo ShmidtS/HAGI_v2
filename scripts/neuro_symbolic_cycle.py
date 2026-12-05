@@ -323,8 +323,9 @@ def main() -> None:
                 print( f"  fabric [{task['name']}]: no certified circuit " f"(honest: no commit)", flush=True, )  # печать: сертифицированной схемы нет # ...без фиксации
   # ---- 4. ФИКСАЦИЯ ----
         if circuits:  # есть что фиксировать
-            commit( circuits, cid, ce )  # дописать схемы к списку схем процессора с именем куска и CE
-            print( f"  TAPE-OUT: {len(circuits) - reused} new circuits, {reused} reused " f"→ processor_netlist.json", flush=True, )  # печать числа зафиксированных схем # ...и файла списка
+            if any( not c.get("_reuse_of") for c in circuits ):  # есть новая схема (повторы не пишутся)
+                commit( circuits, cid, ce )  # дописать схемы к списку схем процессора с именем куска и CE
+                print( f"  TAPE-OUT: {len(circuits) - reused} new circuits, {reused} reused " f"→ processor_netlist.json", flush=True, )  # печать числа зафиксированных схем # ...и файла списка
   # ---- 5. ЭВОЛЮЦИЯ АЛГОРИТМА ОБУЧЕНИЯ ----
   # Модель сама подбирает параметры своего обучения (шаги, пакет, момент, затухание,
   # разогрев, отжиг): популяция с мутацией и скрещиванием, претендент принимается только
