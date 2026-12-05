@@ -386,6 +386,8 @@ class HybridMuonAdamW:
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
                 p.copy_((p.float() - upd_v).to(p.dtype))  # записать
+                if (idx & 7) == 0:  # диагностика (не клип), каждая 8-я таблица: фактическая граница шага Adam по t (adam_step_bound: m_t² ≤ v_t ⇒ |upd| ≤ lr·√(1−β₂ᵗ)/(1−β₁ᵗ), при β₂ > β₁ множитель > 1)
+                    cert_check(float(upd_v.abs().max()) <= lr_a * (1.0 - b2 ** ts) ** 0.5 / (1.0 - b1 ** ts) * (1.0 + 1e-6), "adam.step_bound", f"t={ts} max|upd|={float(upd_v.abs().max()):.3g} bound={lr_a * (1.0 - b2 ** ts) ** 0.5 / (1.0 - b1 ** ts):.3g}")  # шаг внутри границы?
                 d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99
             with t.no_grad():  # без графа
                 for e, p_ in zip(self.ema, self.mats + self.vecs):  # по всем параметрам (и без градиента тоже)
