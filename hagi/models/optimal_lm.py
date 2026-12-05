@@ -1467,7 +1467,7 @@ class MirrorHedgeStreamPredictor:
     совпадении ≥ 3 байт ставит массу min(0.94, 0.30 + 0.08·len) на следующий за ним байт. Ловит
     дальние копии (имена, повторы строк), которые PPM ≤ 4 не различает."""
 
-    def __init__(self, model: "HagiOptimalLM | None" = None, eta: float = 0.25) -> None:  # создать
+    def __init__(self, model: "HagiOptimalLM | None" = None, eta: float = 0.05) -> None:  # создать
         self.model, self.eta = model, float(eta)  # модель и шаг
         # веса: [модель, PPM, LZP] (без модели — [PPM, LZP])
         self.weights = np.array([0.60, 0.30, 0.10], dtype=np.float64) if model is not None else np.array([0.8, 0.2])  # веса
