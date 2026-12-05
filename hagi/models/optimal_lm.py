@@ -107,6 +107,41 @@ F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчны
 GDN_BETA_MAX = float(os.environ.get("HAGI_GDN_BETA_MAX", "2.0"))  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
 LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE
 GROW_EPS = float(os.environ.get("HAGI_GROW_EPS", "1e-3"))  # ε-старт W_down нового блока: d = ε ≠ 0 (Lu–Shin–Su 2020; GaugeBalance.asym_step_output_quad: градиент W_up = −ε·x·y ненулевой, вывод меняется на O(ε²); при d = 0 градиент W_up тождественно нуль — dead_loss_const); 1e-3 ≈ 1 % типичной нормы
+_cp_table: dict = {}  # кэш Clopper–Pearson по (k, n, δ)
+
+
+def _cp_lower_success(k: int, n: int, delta: float) -> float:  # нижняя односторонняя Clopper–Pearson граница вероятности успеха при k успехах из n (BypassBoost при отказах k_fail > 0)
+    key = (k, n, delta)  # ключ кэша
+    if key not in _cp_table:  # не считали — посчитать
+        from scipy.special import betaincinv  # C-уровень
+        _cp_table[key] = 0.0 if k <= 0 else float(betaincinv(k, n - k + 1, delta))  # P(Beta(k, n−k+1) ≤ c) = δ ⇒ c — нижняя граница
+    return _cp_table[key]  # граница
+
+
+_free_cache: dict = {}  # кэш ортонормированного дополнения базиса GPM (по id, форме, устройству)
+
+
+def free_orth(v: "t.Tensor", U: "t.Tensor | None") -> "t.Tensor | None":  # полярный ортогонализатор в свободном подпространстве защиты: G_free = Q_free C ⇒ polar(G_free) = Q_free polar(C)
+    """Нечётный полином коммутирует с ортогональной изометрией: p(Q C) = Q p(C) (FirstLayerGrad/BatchRankOne) —
+    ортогонализация в малом ядре free×n точна и дешевле; обновление лежит точно в дополнении базиса."""
+    if U is None or U.numel() == 0: return None  # защиты нет — полная ортогонализация
+    d = U.shape[0]  # размерность защищённой оси
+    if U.shape[1] >= d: return v * 0.0  # всё защищено — шага нет
+    key = (id(U), tuple(U.shape), str(U.device))  # ключ кэша
+    Qf = _free_cache.get(key)  # базис дополнения из кэша
+    if Qf is None:  # нет в кэше — построить
+        Q, _ = t.linalg.qr(U.double(), mode="reduced")  # ортонормированный базис защиты
+        M = t.eye(d, dtype=t.float64, device=U.device) - Q @ Q.T  # проектор на дополнение
+        ev, V = t.linalg.eigh(M); Qf = V[:, ev > 0.5].to(U.device)  # базис дополнения (столбцы с собственным значением 1)
+        _free_cache[key] = Qf  # запомнить
+    if Qf.shape[1] == 0: return v * 0.0  # свободного места нет
+    left = (U.shape[0] == v.shape[0] and U.shape[0] != v.shape[1]) or (U.shape[0] == v.shape[0] and U.shape[1] == v.shape[1] and U.shape[0] == U.shape[1])  # базис защищает строки (левая сторона) либо столбцы
+    C = (Qf.T @ v.double()) if left else (v.double() @ Qf)  # сжатие: слева (free × n) или справа (m × free)
+    O = muon_orth(C.to(v.dtype), 5).double()  # ортогонализация в свободном ядре
+    return ((Qf @ O) if left else (O @ Qf.T)).to(v.dtype)  # обратно — на ту же сторону, точно в дополнении
+
+
+MUON_FREE = int(os.environ.get("HAGI_MUON_FREE", "0"))  # ортогонализация Muon в свободном подпространстве GPM (free_orth); A/B
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
@@ -293,7 +328,9 @@ class HybridMuonAdamW:
                     self.momentum_resets += 1  # учесть сброс
                 else:  # когерентный момент сохраняется
                     buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
-                upd = muon_orth(g + self.momentum * buf, self.ns_iters)  # Нестеров + ортогонализация
+                _v = g + self.momentum * buf  # Нестеров: g + μ·buf
+                _fo = free_orth(_v, (Ul if (Ul is not None and Ul.numel() > 0) else Ur)) if (MUON_FREE and (Ul is not None or Ur is not None)) else None  # в свободном подпространстве (если включено)
+                upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
                 W = p.float()  # веса
@@ -611,7 +648,9 @@ class HagiOptimalLM:
         """c = n/(n+f) · δ^(1/(n+f)): n — успехи (e[1]), f — отказы (bypass_fail[key]); при f = 0 — Clopper–Pearson δ^(1/n)."""
         f = self.bypass_fail.get(key, 0)  # отказы
         _nf = max(e[1] + f, 1)  # ноль наблюдений — как одно (надёжность δ)
-        return (e[1] / _nf) * (BYPASS_DELTA ** (1.0 / _nf))  # надёжность
+        if f == 0:  # нулевые отказы — точный Clopper–Pearson: P(0 отказов | q ≥ c) = c^n ≤ δ ⇒ c = δ^(1/n) (ZeroFailureCert.zero_failure_count)
+            return BYPASS_DELTA ** (1.0 / _nf)  # надёжность
+        return _cp_lower_success(int(e[1]), int(_nf), BYPASS_DELTA)  # отказы есть: точная нижняя Clopper–Pearson граница успеха (BetaInv); прежде — эвристика n/(n+f)·δ^(1/(n+f))
 
     def _trie_put(self, d: dict, key: bytes, nxt: int) -> None:  # метод: отказы учитываются отдельно
         """Записать в словарь наблюдение «за key идёт nxt»: первый раз — новая запись,
