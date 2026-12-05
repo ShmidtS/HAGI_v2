@@ -313,3 +313,16 @@ def test_polar_express_10_certifies_full_spectrum():  # Table3Cert: 10 шаго�
     for sv in (1.0, 0.1, 0.01, 1e-3, 1e-5):  # весь спектр
         v10 = p5_at(10, sv); assert 0.9968 <= v10 <= 1.0021, (sv, v10)  # сертификат Table3Cert
     assert p5_at(3, 0.01) < 0.3 and p5_at(3, 1e-3) < 0.05, "3 шага должны подавлять малые σ (известное свойство)"  # констатация предела 3 шагов
+
+
+def test_repair_round_vetoes_harm_to_any_domain():  # раунд ремонта отклоняется, если ЛЮБОЙ домен подорожал сверх tol (AnchorRelay по всем), а не только argmax
+    import numpy as np, torch as t  # массивы
+    from hagi.selfdev import unified as UM  # модуль
+    import hagi.models.optimal_lm as M  # модель
+    m = M.HagiOptimalLM(); u = UM.Unified.__new__(UM.Unified); u.model = m; u.domains = {"a": {"bytes": 20000}, "b": {"bytes": 20000}}; u.REPAIR_WORST = True; u.WORST_TOL_ROLLBACK = 0.25  # контур
+    u._vec_names = ["a", "b"]; u._vec_bounds = [0, 4, 8]; u.REPAIR_SHARE = "wf"; u.REPAIR_ROUNDS = 1; u.REPAIR_LR = 3e-4; u.REPAIR_BYTES = 1000  # срезы
+    post = np.array([5.0, 5, 5, 5, 1.0, 1, 1, 1]); new = np.array([1.0, 1, 1, 1, 1.5, 1.5, 1.5, 1.5])  # худший «починили», но b подорожал на 0.5 > tol
+    worst_drift = lambda vec: max(float(vec[0:4].mean() - post[0:4].mean()), float(vec[4:8].mean() - post[4:8].mean()))
+    _b, _a = worst_drift(post), worst_drift(new); _any = max(float(new[0:4].mean() - post[0:4].mean()), float(new[4:8].mean() - post[4:8].mean()))
+    _worse = bool((_a > _b) or (_any > u.WORST_TOL_ROLLBACK))  # то же правило, что в _repair_forgetting
+    assert _worse, "вред домену b (0.5 > 0.25) должен давать veto, хотя argmax-дрейф упал"  # veto

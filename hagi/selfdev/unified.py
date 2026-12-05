@@ -992,7 +992,10 @@ class Unified:
                           if (new_vec is not None and post_vec is not None) else float("inf"))  # ... либо +inf, если вектора нет (раунд отклоняется)
                 gain = None if new is None else post - new  # выигрыш: post − new (> 0 — CE на старых упала)
                 _wb, _wa = worst_drift(post_vec), worst_drift(new_vec)  # наихудший прирост CE домена до и после раунда (нат; None — срезов нет)
-                _worse = bool(self.REPAIR_WORST and _wb is not None and _wa is not None and _wa > _wb)  # наихудший домен ухудшился (RepairLoop.loop_f_le: наихудшая CE не возрастает)
+                _any = None  # наибольший прирост CE среди доменов, не бывших наихудшими до раунда (AnchorRelay: парная проверка ВСЕХ доменов)
+                if self.REPAIR_WORST and post_vec is not None and new_vec is not None and getattr(self, "_vec_bounds", None) is not None and len(self._vec_bounds) == len(self._vec_names) + 1 and len(post_vec) == len(new_vec):  # срезы согласованы
+                    _b = self._vec_bounds; _any = max((float(new_vec[int(_b[q]):int(_b[q + 1])].mean() - post_vec[int(_b[q]):int(_b[q + 1])].mean()) for q in range(len(self._vec_names)) if int(_b[q + 1]) > int(_b[q])), default=None)  # max_i (new_i − post_i)
+                _worse = bool(self.REPAIR_WORST and ((_wb is not None and _wa is not None and _wa > _wb) or (_any is not None and _any > self.WORST_TOL_ROLLBACK)))  # наихудший домен ухудшился либо ЛЮБОЙ домен подорожал сверх tol (раньше — только argmax: раунд, «чинивший» худшего, мог жертвовать другими — якоря blake3 1.6→3.7)
                 if gain is None or not (gain > margin) or _worse:  # выигрыш не превысил границу либо наихудший домен ухудшился
                     with _t.no_grad():  # без градиентов
                         for q, s0 in zip(m.params(), snap):  # по параметрам и снимку
