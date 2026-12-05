@@ -1358,6 +1358,17 @@ def _merge_keep_old(Uo: np.ndarray, U_add: np.ndarray, max_k: int) -> np.ndarray
     return np.concatenate([Uo, Q[:, :n_new]], axis=1)  # старые + новые
 
 
+def _orthonormal_check(U: np.ndarray, name: str) -> np.ndarray:  # посылка ортопроектора: UᵀU = I (TO-CODE 85); возвращает (возможно ре-ортонормализованный) базис
+    """P = I − UUᵀ идемпотентен ⇔ столбцы U ортонормированы (proj_out_idem_of_orth); иначе _proj_out — не проектор и
+    cert_check шагов с проекцией недействителен. Базис хранится в float32: UᵀU = I + O(1e-7); порог 1e-5 (замер живой книги: макс 7e-8)."""
+    if U is None or U.size == 0:  # пустой базис
+        return  # нечего проверять
+    _G = U.T @ U - np.eye(U.shape[1]); _e = float(np.abs(np.linalg.eigvalsh(_G)).max())  # операторная норма отклонения
+    if not cert_check(_e < 1e-5, "gpm.orthonormal", f"{name} ‖UᵀU−I‖={_e:.2e}"):  # не ортонормирован
+        return np.linalg.qr(np.array(U, copy=True))[0][:, : U.shape[1]]  # ре-ортонормализация (span сохраняется)
+    return U  # базис ортонормирован — как есть
+
+
 def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.Tensor],  # базисы защищённого подпространства (ИМЯ веса -> базис; по id после перезапуска не совпадали)
                      right_names: tuple[str, ...] | None = None,  # имена весов с правым базисом (softmax-голова: h_out @ emb.T); по умолчанию — из HAGI_GPM_RIGHT (замер: ранг 15 из 24 на emb душит новый домен — средний CE ствола 2.76 -> 3.34; включать осознанно)
                      energy_thresh: float = 0.90, max_rank_frac: float = 0.65) -> None:  # порог энергии и доля ранга
@@ -1401,7 +1412,7 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
         if k_new <= 0:  # нечего добавлять
             continue  # дальше
         U_add = Vt[:k_new].T  # новые направления
-        U_new = U_add if Uo is None else _merge_keep_old(Uo, U_add, max_k)  # объединить: старый базис целиком, новые — только ортогональные к нему и в пределах лимита (QR-обрезка теряла span старых — якоря становились хрупкими)
+        U_new = U_add if Uo is None else _merge_keep_old(Uo, U_add, max_k); U_new = _orthonormal_check(U_new, k)  # посылка ортопроектора (TO-CODE 85)  # объединить: старый базис целиком, новые — только ортогональные к нему и в пределах лимита (QR-обрезка теряла span старых — якоря становились хрупкими)
         gpm_left[k] = t.as_tensor(U_new, dtype=t.float32, device=getattr(model, "device", "cpu"))  # сохранить сразу на устройстве модели
     for k, A in acts_out.items():  # правые подпространства (выходные активации)
         nm = names.get(k)  # имя веса
@@ -1420,7 +1431,7 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
         if k_new <= 0:  # нечего добавлять
             continue  # дальше
         U_add = Vt[:k_new].T  # новые направления
-        U_new = U_add if Uo is None else _merge_keep_old(Uo, U_add, max_k)  # объединить: старый базис целиком, новые — только ортогональные к нему и в пределах лимита (QR-обрезка теряла span старых — якоря становились хрупкими)
+        U_new = U_add if Uo is None else _merge_keep_old(Uo, U_add, max_k); U_new = _orthonormal_check(U_new, k)  # посылка ортопроектора (TO-CODE 85)  # объединить: старый базис целиком, новые — только ортогональные к нему и в пределах лимита (QR-обрезка теряла span старых — якоря становились хрупкими)
         gpm_right[nm] = t.as_tensor(U_new, dtype=t.float32, device=getattr(model, "device", "cpu"))  # сохранить на устройстве модели (по имени: emb — и вход, и голова)
 
 
