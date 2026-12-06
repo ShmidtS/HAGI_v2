@@ -317,7 +317,7 @@ class HybridMuonAdamW:
     def set_lr_scale(self, scale: float) -> None:  # множитель шага
         self._scale = float(scale)  # запомнить
 
-    @staticmethod  # статический метод (без self)
+
     def _accum_step(self, idx: int, p: t.Tensor, target: t.Tensor) -> None:  # записать target в p dtype без потери малых обновлений
         """Суб-сеточный аккумулятор (Hagi.Runtime.TwoCutoffAccum): acc хранит дробную часть ниже разрешения p.dtype;
         p ← round(p + acc); acc ← (p_new + acc) − p. После n шагов по r накопится ровно n·r (step_invariant)."""
@@ -328,7 +328,7 @@ class HybridMuonAdamW:
         new = want.to(p.dtype)  # округление к сетке p
         self._acc[idx] = want - new.double()  # остаток (float64)
         p.copy_(new)  # записать округлённое
-
+    @staticmethod  # статический метод (без self)
     def _proj_out(x: t.Tensor, Ul: t.Tensor | None, Ur: t.Tensor | None) -> t.Tensor:  # проекция на дополнение
         if Ul is None and Ur is None:  # БЫСТРЫЙ ПУТЬ: нет защиты — без арифметики (профиль: 1.08 млн вызовов = 108 с ingest; большинство весов без базиса)
             return x  # тот же тензор

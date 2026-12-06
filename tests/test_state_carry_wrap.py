@@ -83,5 +83,5 @@ def test_subgrid_accumulator_keeps_tiny_updates():
     r = 1e-11; p = t.full((2, 2), 0.1, dtype=t.float32); o = _O(); q = t.full((2, 2), 0.1, dtype=t.float32)  # шаг ниже ulp
     for _ in range(1000):  # тысяча шагов
         p.copy_((p.float() - t.tensor(r)).to(p.dtype)); o._accum_step(0, q, q.double() - r)  # наивно и через аккумулятор
-    assert abs(float(p[0, 0]) - 0.1) < 1e-9  # наивная запись: шаги потеряны
+    assert abs(float(p[0, 0]) - 0.1) < 3e-9  # наивная запись: шаги потеряны (0.1 в float32 = 0.1000000015)
     assert abs(float(q[0, 0]) - (0.1 - 1000 * r)) < 1e-11  # аккумулятор: ровно n·r
