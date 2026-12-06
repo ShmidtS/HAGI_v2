@@ -481,6 +481,7 @@ class HagiOptimalLM:
         self.spike_off = False  # True — спайкинг временно выключен (первые 80% шагов обучения)
         self.spike_zeros = 0  # счётчик нулевых компонент прокинутое входа (для доли нулей)
         self.spike_total = 0  # счётчик всех компонент
+        self._spike_zeros_t = t.zeros((), dtype=t.long)  # нули на устройстве (лениво переносится в _spike)
         self.spike_width = self.dim  # ширина, на которую делится сумма модулей порога: при росте ширины не меняется — новые нулевые каналы не сдвигают порог, функция сохраняется
         self.bypass_boost = _bypass_boost_default()  # прибавка к логиту точного словаря (0 — выключен)
         self.bypass_t5: dict[bytes, list] = {}  # 5-байтовый словарь: контекст -> [предсказание, счёт, сбой]
@@ -911,8 +912,9 @@ class HagiOptimalLM:
         vth = hn.detach().abs().sum(-1, keepdim=True) / (self.spike_width * k)  # порог по позиции (B, T, 1): сумма модулей / (ширина создания · k)
         q = hn / vth  # в единицах порога
         q = q + (t.round(q) - q).detach()  # округление вперёд, тождество назад
-        with t.no_grad():  # статистика без графа
-            self.spike_zeros += int((q.detach() == 0).sum()); self.spike_total += q.numel()  # нули и всего
+        with t.no_grad():  # статистика без графа; накопитель — тензор на устройстве (int(...) синхронизировал GPU на каждом из ~9.8 тыс. вызовов за приём; чтение — только в отчёте train_optimal)
+            self._spike_zeros_t = (self._spike_zeros_t.to(q.device) if self._spike_zeros_t.device != q.device else self._spike_zeros_t) + (q.detach() == 0).sum()  # нули (на устройстве)
+            self.spike_total += q.numel()  # всего (число, синхронизации не требует)
         return q * vth  # обратно в исходном масштабе
 
     def forward_hidden(self, x_seq: t.Tensor, capture: dict[int, t.Tensor] | None = None, state: dict | None = None) -> t.Tensor:  # скрытое состояние (B, T, d); capture — входы матриц (для GPM)
@@ -1150,7 +1152,7 @@ class HagiOptimalLM:
             psym = t.as_tensor(ps, device=lg.device)  # символьная часть
             return -(mix_w * pne + (1.0 - mix_w) * psym).clamp_min(1e-12).log().mean()  # ошибка смеси
         self.bypass_fit(data[:cut], no_fail=getattr(self, "_bypass_replay_mode", False) or getattr(self, "_bj_on", False))  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (реплей или приём с журналом: без отказов — опровержение записей старого домена новым не есть забывание; честная рекалибровка — при пересборке словаря по всей книге) (контроль остаётся невидимым)
-        self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0  # спайкинг выключен до последних 20% шагов; счётчики нулей
+        self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0; self._spike_zeros_t = t.zeros((), dtype=t.long, device=self.device)  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
             self.spike_off = step < SPIKE_START * total_steps  # последние 20% шагов — со спайкингом (доводка STE)
             opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))))  # разогрев, затем косинусный отжиг
@@ -1270,7 +1272,7 @@ class HagiOptimalLM:
         return {"plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
-                "spike_zero_frac": (self.spike_zeros / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
+                "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
 
 
 def eval_oos_exact(model: HagiOptimalLM, raw: bytes, stride: int = 4) -> float:  # контрольная кросс-энтропия вне выборки
