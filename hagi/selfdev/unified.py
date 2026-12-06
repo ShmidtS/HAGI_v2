@@ -1805,12 +1805,36 @@ class Unified:
             Каждая CE считается на хвосте САМОГО домена, а не склеенного потока. Мера
             «книга — одна модель»: приём полезен, только если среднее по всем доменам
             не ухудшилось. У доменов короче 8256 байтов хвост не меряется — они пропускаются."""
-        vals = []  # CE по доменам
+        if getattr(self.model, "ARCH", "") != "optimal":  # метрика определена для причинной модели optimal
+            return None  # прочие архитектуры — без неё
+        import numpy as _np  # массивы
+        import torch as _t  # тензоры
+        k = self.k; step = max(1, k // 2)  # контекст и шаг окон — как в _tail_ce
+        dev = getattr(self.model, "device", "cpu")  # устройство
+        vals: list[float] = []  # средняя CE по доменам
+        batch: list = []  # домены текущего батча: (X, y)
+        def _flush() -> None:  # один прогон модели на окна многих доменов (прежде — малый батч на каждый из ~1250 доменов: _tail_mean = 23 % ingest, 2 вызова на приём)
+            if not batch:  # пусто
+                return  # ничего
+            with _t.no_grad():  # без графа
+                ce = _t.nn.functional.cross_entropy(self.model.logits(_t.as_tensor(_np.concatenate([b[0] for b in batch]), dtype=_t.long, device=dev)), _t.as_tensor(_np.concatenate([b[1] for b in batch]), dtype=_t.long, device=dev), reduction="none").double().cpu().numpy()  # CE по окнам батча
+            off = 0  # смещение
+            for X_d, _ in batch:  # домены по порядку
+                vals.append(float(ce[off: off + len(X_d)].sum() / len(X_d))); off += len(X_d)  # среднее CE домена
+            batch.clear()  # батч обработан
+        n_cur = 0  # окон в батче
         for name, e in self.domains.items():  # по записям книги
             d = self._domain_bytes(name, e)  # байты домена
-            c = self._tail_ce(d) if len(d) >= 8256 else None  # CE хвоста (None — короткий домен)
-            if c is not None:  # измерено
-                vals.append(c)  # добавить
+            if len(d) < 8256:  # короткий домен — хвост не меряется (как прежде)
+                continue  # пропустить
+            a = _np.frombuffer(d[-8192:], dtype=_np.uint8).astype(_np.int64)  # хвост
+            pos = _np.arange(0, len(a) - k, step)  # начала окон с перекрытием — как в _tail_ce
+            if len(pos) == 0:  # нет окон
+                continue  # пропустить
+            batch.append((_np.stack([a[p: p + k] for p in pos]), a[pos + k])); n_cur += len(pos)  # домен в батч
+            if n_cur >= 4096:  # батч полон
+                _flush(); n_cur = 0  # прогон и сброс
+        _flush()  # остаток
         return float(sum(vals) / len(vals)) if vals else None  # среднее либо None
 
     def _worst_domain_growth(self, pre: tuple, post: tuple) -> tuple[float | None, str | None]:
