@@ -172,6 +172,7 @@ def _momentum_override() -> float | None:  # настройка момента M
     if not (0.0 <= mo < 1.0):  # момент вне диапазона: mu >= 1 — буфер расходится, mu < 0 — не момент
         raise ValueError(f"HAGI_MOMENTUM должен быть в [0, 1), получено {mo}")  # явный отказ
     return mo  # момент поверх генома
+WD_RHO = float(os.environ.get("HAGI_WD_RHO", "2e-3"))  # целевая доля усадки веса за горизонт T (decay_lambda_ge: λ ≥ ρ/(η·T)); 2e-3 воспроизводит прежний wd 1e-4 при lr_adam 4e-3 и T = SQRT_T_REF (измерено: λ ∈ [1e-5, 1e-2] на качество не влияет)
 MOMENTUM_OVERRIDE: float | None = _momentum_override()  # None — из генома; иначе — момент Muon для живого пути
 QAT_CODED_LAM = float(os.environ.get("HAGI_QAT_CODED_LAM", "0"))  # вес слагаемого объёма кода на доводке (PROPOSAL 37): байты не меньше энтропии гистограммы уровней; 1e-2 — включено, 0 — выключено
 QAT_CODED_COOL = int(os.environ.get("HAGI_QAT_CODED_COOL", "20"))  # число последних шагов обучения с этим слагаемым
@@ -1041,9 +1042,11 @@ class HagiOptimalLM:
         steps_ep = steps_data if max_steps_per_epoch is None else min(max_steps_per_epoch, max(8, steps_data))  # без потолка — из данных; с потолком — не больше бюджета
         total_steps = max(1, epochs * steps_ep)  # всего шагов
         from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
-        _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, wd, warmup_frac, min_scale, beta2)) else {}  # читать только если что-то не задано явно
+        _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, warmup_frac, min_scale, beta2)) else {}  # читать только если что-то не задано явно
         _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
-        _wd = float(wd if wd is not None else _ev["wd"]); _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else float(os.environ.get("HAGI_MIN_SCALE", str(_ev["min_scale"]))); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
+        _sq0 = _sqrt_t_scale(total_steps)  # масштаб 1/√T (нужен для затухания — до оптимизатора)
+        _wd = float(wd) if wd is not None else WD_RHO / max(1e-12, _la * _sq0) / max(1, int(total_steps))  # затухание по теореме (WeightDecayLeak.decay_lambda_ge): усадка веса на долю ρ за горизонт T требует λ ≥ ρ/(η·T), η — шаг Adam; при λ = ρ/(η·T) масштаб 1/√T получается сам (η = η_ref/√T ⇒ λ = ρ/(η_ref·√T)); из эволюции больше не читается
+        _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else float(os.environ.get("HAGI_MIN_SCALE", str(_ev["min_scale"]))); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
         _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
         opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
         gpm = gpm_left if gpm_left is not None else getattr(self, "gpm_left", None)  # базисы: аргумент или атрибут модели (ключи — имена)
