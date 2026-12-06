@@ -146,6 +146,8 @@ POLAR_ADAPTIVE_EPS = float(os.environ.get("HAGI_POLAR_ADAPTIVE_EPS", "0.05"))  #
 MUON_FREE = int(os.environ.get("HAGI_MUON_FREE", "0"))  # ортогонализация Muon в свободном подпространстве GPM (free_orth); A/B
 HEDGE_CLIP = float(os.environ.get("HAGI_HEDGE_CLIP", "10.0"))  # клип потерь экспертов Хеджа (нат); η = 1/(2·клип) — связаны формулой (MirrorHedgeMWU.mwu_sqrt_bound). Замер ns_0800: clip 4 ⇒ clip_rate 42 % (смещение вне теоремы) и архив 1170 Б; clip 10 ⇒ 3,2 % и 1158 Б — оставлен 10
 HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.environ.get("HAGI_HEDGE_CLIP", "10.0")))))  # шаг Хеджа: по умолчанию 1/(2·HEDGE_CLIP)
+MUON_L_MIN_STEP = float(os.environ.get("HAGI_MUON_L_MIN_STEP", "1e-4"))  # минимальный ‖Δθ‖ для оценки секущей гладкости (меньше — шум float32)
+MUON_L_CAP = float(os.environ.get("HAGI_MUON_L_CAP", "1000.0"))  # потолок L̂ на секущую (‖g‖/‖Δθ‖ при малом шаге численно неограничен)
 MUON_KAPPA = float(os.environ.get("HAGI_MUON_KAPPA", "0.5"))  # порог сброса момента: μ⟨buf,g⟩ < −(1−κ)‖g‖²; κ=0.5 ⇒ несброшенный момент даёт gain ≥ ‖g‖²/2 (momentum_gain_kappa; прежний κ=1)
 MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас к L̂ (секущие ≤ L — нижняя оценка гладкости; secant_le_smooth)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
@@ -358,8 +360,9 @@ class HybridMuonAdamW:
                 # ‖g_t − g_{t−1}‖/‖θ_t − θ_{t−1}‖; секущие ≤ L ⇒ L̂ нижняя оценка, поэтому запас κ_L = 2 (secant_le_smooth)
                 _prev = self._prev_g.get(idx)  # прошлый (градиент, веса) или None
                 if _prev is not None:  # есть прошлый шаг
-                    _dth = float((W - _prev[1]).norm()); _l = float((g - _prev[0]).norm()) / _dth if _dth > 0 else 0.0  # локальная секущая
-                    _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(_l); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум
+                    _dth = float((W - _prev[1]).norm()); _l = (float((g - _prev[0]).norm()) / _dth) if _dth >= MUON_L_MIN_STEP else None  # локальная секущая; при ‖Δθ‖ < порога не считается (клип → малый шаг → численно огромная секущая → ещё клип: замер self_trace L=7e8, lr→1e-12 — матрицы замораживались)
+                    if _l is not None:  # секущая валидна
+                        _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(min(_l, MUON_L_CAP)); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум с потолком (робастность к выбросам)
                 self._prev_g[idx] = (g.detach().clone(), W.detach().clone())  # запомнить для следующего шага
                 _lh = MUON_KAPPA_L * self._lhat.get(idx, [0.0, []])[0]  # L̂ с запасом
                 _dn2 = float((delta * delta).sum()); _c_eff = float((delta * g).sum()) / _dn2 if _dn2 > 0 else 0.0  # фактический gain направления
@@ -1490,8 +1493,9 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
     return fib  # обученное волокно
 
 
-def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None" = None) -> float:
-    """CE по всей последовательности (T целей за прогон); с волокном — добавка к логитам ствола."""
+def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None" = None, window: int = 0):
+    """CE по всей последовательности (T целей за прогон); с волокном — добавка к логитам ствола.
+        window > 0: вектор CE по НЕПЕРЕСЕКАЮЩИМСЯ окнам длины window (последнее короче) — для парного EB-гейта волокна."""
     arr = np.frombuffer(raw, dtype=np.uint8).astype(np.int64)  # байты
     if len(arr) < model.k + 2:  # коротко
         return float("nan")  # не определено
@@ -1501,7 +1505,10 @@ def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None
         lg = (h @ model.emb.T) * model.out_scale + model.b_out  # логиты ствола
         if model.use_bigram_logit_skip: lg = lg + model.B_u[x] @ model.B_v  # скип
         if fib is not None: lg = lg + fib.logits_delta(h, x)  # волокно
-        return float(t.nn.functional.cross_entropy(lg.reshape(-1, 256), y.reshape(-1)))  # контрольная кросс-энтропия
+        _ce = t.nn.functional.cross_entropy(lg.reshape(-1, 256), y.reshape(-1), reduction="none")  # CE по позициям
+        if window > 0:  # по окнам
+            return np.array([float(_ce[i:i + window].mean()) for i in range(0, _ce.numel(), window)], dtype=np.float64)  # вектор средних по окнам
+        return float(_ce.mean())  # контрольная кросс-энтропия
 
 
 class MirrorHedgeStreamPredictor:

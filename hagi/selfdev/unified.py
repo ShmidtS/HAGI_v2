@@ -599,9 +599,12 @@ class Unified:
                 # Гейт приёма: волокно хранится, только если на ОТЛОЖЕННОЙ части домена оно лучше
                 # ствола без него. Замер: без гейта волокно ухудшало отложенную кросс-энтропию
                 # (код 1.974 -> 2.080, текст 1.637 -> 1.724), т.е. было балластом в 4 928 параметров.
-                ce_wo = eval_with_fiber(self.model, data[cut_f:])  # ствол без волокна
-                ce_w = eval_with_fiber(self.model, data[cut_f:], fib)  # ствол с волокном
-                if ce_w < ce_wo - FIBER_MIN_GAIN:  # волокно полезно на невиденных байтах
+                _v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); _v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части: ствол без волокна и с ним
+                ce_wo, ce_w = float(_v_wo.mean()), float(_v_w.mean())  # средние
+                from hagi.base.trunk_ops import paired_margin_eb  # парная EB-граница (unified_gate_sound): точечная разница заменена нижней границей выигрыша
+                _gain = float((_v_wo - _v_w).mean()); _lower = _gain - paired_margin_eb(_v_wo - _v_w, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница парного выигрыша
+                entry["fiber_gate"] = {"gain": round(_gain, 4), "lower": round(_lower, 4), "n": int(len(_v_wo))}  # диагностика
+                if _lower > FIBER_MIN_GAIN:  # волокно полезно на невиденных байтах — сертифицированно
                     self.fibers[source] = fib  # принять в банк
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): защитить активации домена в GPM
             from hagi.models.optimal_lm import update_gpm_bases  # обновление базисов
