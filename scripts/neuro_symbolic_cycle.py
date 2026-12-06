@@ -206,6 +206,8 @@ def main() -> None:
                     except Exception as chat_err:  # ошибка обработки сообщения
                         reply.append( "error: " + repr(chat_err) )  # строка ответа: текст ошибки
                         print( "    [chat] " + chat_file.stem + " error: " + repr(chat_err), flush=True, )  # печать имени сообщения # ...и ошибки # сразу сбросить вывод
+                        import traceback as _tb  # трассировка: одна строка ошибки скрывала место (все critique-сообщения падали с «cuda tensor to numpy» без указания файла)
+                        _tb.print_exc()  # полный стек в stderr (cycle_err_*.log)
                     reply_path = inbox / ( chat_file.stem + ".reply" )  # путь файла ответа
                     reply_path.write_text( chr(10).join( reply ), encoding="utf-8", )  # записать строки ответа через перевод строки # в кодировке UTF-8
                     chat_file.unlink()  # удалить обработанное сообщение
