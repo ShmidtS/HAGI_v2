@@ -1970,6 +1970,8 @@ class Unified:
             _cat.append((drift, len(seg), float(((_dd - _dd.mean()) ** 2).sum()), max(0.0, drift - scored)))  # дрейф, окна, сумма квадратов, радиус решения = дрейф − запас
             if scored > worst:  # хуже
                 worst, worst_name = scored, nm  # запомнить
+        for _nm_, _n_, _dr_, _rad_, _sd_ in _paired:  # TO-CODE 86 п.3 (eb_radius_le_of_n): радиус больше допуска ⇒ гейт по опоре не видит вред такого размера — домен вне защиты
+            if _rad_ > self.WORST_TOL_ROLLBACK: unprotected.append((_nm_, int(_n_), f"radius_too_wide:{_rad_:.2f}"))  # записать с радиусом (диагностика; решение уже учитывает радиус)
         self._anchor_unprotected = unprotected  # диагностика: домены вне защиты по опоре (попадает в отчёт приёма)
         # ДИАГНОСТИКА (не решение): радиус Катони σ_upper·√(2·ln(K/α)/n) без члена max|d|. На живой книге он в ~1.8 раза меньше
         # радиуса эмпирического Бернстайна и помечает старые домены с дрейфом, которые Бернстайн пропускает. Сама граница у
