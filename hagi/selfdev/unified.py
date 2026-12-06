@@ -2139,7 +2139,9 @@ class Unified:
         по книге (модель: `_old_domains_ce` 5 вызовов = 21 % ingest — reuse_vector)."""
         if not hasattr(self.model, "logits_pair"):  # прочая архитектура
             return self._old_domains_ce(exclude, max_domains)  # как прежде
-        self._old_domains_ce(exclude, max_domains)  # один проход: вектор и кэш (включая вектор ствола)
+        _lv = getattr(self, "_last_vec", None)  # кэш вектора ТОГО ЖЕ замера (exclude, max_domains): ingest меряет _old_domains_ce и сразу ствол (строки 387/388, 486/487) — второй проход по книге не нужен
+        if _lv is None or _lv[0] != exclude or _lv[1] != max_domains:  # другого замера нет
+            self._old_domains_ce(exclude, max_domains)  # один проход: вектор и кэш (включая вектор ствола)
         vt = getattr(self, "_last_vec_trunk", None)  # вектор ствола из того же прохода
         return None if vt is None else float(vt.mean())  # None либо средний CE ствола
 
