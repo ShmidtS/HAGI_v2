@@ -148,7 +148,7 @@ def evolve_step(model, chunks: list[bytes], seed: int | None = None) -> dict[str
     return {"decision": decision, "best": best, "probe": best_f, "gate": gate, "pop": scored[:3]}  # отчёт
 
 
-ARCH_LAMBDA = float(_os.environ.get("HAGI_ARCH_LAMBDA", "0.02"))  # цена параметра: наты выигрыша на каждые 10% новых параметров
+ARCH_LAMBDA = float(_os.environ.get("HAGI_ARCH_LAMBDA", "0.10"))  # цена параметра: наты выигрыша на каждые 10% новых параметров; = 0.1·ADMIT_MEM_COST (unified: 1.0 нат на долю параметров) — ОДНА цена λ_M·m/M (Admission.slot_vs_bytes_price) для приёма блока, эволюции ширины и сокращения; прежде 0.02 делал arch-evolve и shrink в 5 раз слаще приёма (несогласованность двух цен)
 ARCH_PERIOD = int(_os.environ.get("HAGI_ARCH_EVERY", "24"))  # раз в столько чанков — проба архитектуры
 ARCH_MAX_PARAMS = int(_os.environ.get("HAGI_ARCH_MAX", "2000000"))  # предел суммарного объёма ствола
 
