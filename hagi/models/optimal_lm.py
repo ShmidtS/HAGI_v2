@@ -401,8 +401,15 @@ class HybridMuonAdamW:
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
                 self._accum_step(len(self.mats) + idx, p, p.float() - upd_v)  # записать через аккумулятор
-                if (idx & 7) == 0:  # диагностика (не клип), каждая 8-я таблица: фактическая граница шага Adam по t (adam_step_bound: m_t² ≤ v_t ⇒ |upd| ≤ lr·√(1−β₂ᵗ)/(1−β₁ᵗ), при β₂ > β₁ множитель > 1)
-                    cert_check(float(upd_v.abs().max()) <= lr_a * (1.0 - b2 ** ts) ** 0.5 / (1.0 - b1 ** ts) * (1.0 + 1e-6), "adam.step_bound", f"t={ts} max|upd|={float(upd_v.abs().max()):.3g} bound={lr_a * (1.0 - b2 ** ts) ** 0.5 / (1.0 - b1 ** ts):.3g}")  # шаг внутри границы?
+                if (idx & 7) == 0 and Ul is None and Ur is None:  # диагностика (не клип), каждая 8-я таблица: граница шага Adam по t; только без проекции GPM: после _proj_out поэлементный max|·| может вырасти (proj_step_norm_le — о квадрате нормы, не о координатах)
+                    # Посылка adam_step_bound — m_t² ≤ v_t; она следует из weighted_cs_le_one лишь при β₁ = β₂ (общие веса). При β₁ ≠ β₂
+                    # взвешенная Коша–Буняковского (weighted_cauchy_schwarz) с весами v: b_k = (1−β₂)β₂^k даёт
+                    #   итог: m_t² ≤ C_t·v_t, где C_t = (1−β₁)²(1 − rᵗ)/((1−β₂)(1 − r)),  r = β₁²/β₂ < 1,
+                    # значит |upd| ≤ lr·√(C_t·(1−β₂ᵗ))/(1−β₁ᵗ). Прежняя граница (C_t = 1) нарушалась в рантайме (замер 1.08–1.55 в книге, 3–3.7 в синтетике).
+                    _r_b = b1 * b1 / b2  # отношение r = β₁²/β₂ (меньше единицы)
+                    _C_t = (1.0 - b1) ** 2 * (1.0 - _r_b ** ts) / ((1.0 - b2) * (1.0 - _r_b)) if _r_b < 1.0 else float("inf")  # константа Коша–Буняковского для моментов Adam
+                    _bnd = lr_a * (_C_t * (1.0 - b2 ** ts)) ** 0.5 / (1.0 - b1 ** ts)  # граница: lr·√(C_t·(1−β₂ᵗ))/(1−β₁ᵗ)
+                    cert_check(float(upd_v.abs().max()) <= _bnd * (1.0 + 1e-6), "adam.step_bound", f"t={ts} max|upd|={float(upd_v.abs().max()):.3g} bound={_bnd:.3g}")  # шаг внутри границы?
                 d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99
             with t.no_grad():  # без графа
                 for e, p_ in zip(self.ema, self.mats + self.vecs):  # по всем параметрам (и без градиента тоже)
