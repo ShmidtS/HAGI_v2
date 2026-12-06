@@ -327,3 +327,21 @@ def test_repair_round_vetoes_harm_to_any_domain():  # раунд ремонта 
     _b, _a = drift(post), drift(new); _any = max(float(new[0:4].mean() - post[0:4].mean()), float(new[4:8].mean() - post[4:8].mean()))  # argmax-дрейф и прирост любого домена
     _worse = bool((_a > _b) or (_any > u.WORST_TOL_ROLLBACK))  # то же правило, что в _repair_forgetting
     assert _worse, "вред домену б (0.5 > 0.25) должен давать отказ, хотя дрейф худшего упал"  # отказ раунда
+
+
+def test_repair_bytes_extra_quota_follows_round_harm():
+    """Раунд ремонта с выигрышем, забракованный одним доменом, не стоп: вред домена добавляется к его
+    стоимости Δ_i (RepairShare: остаток растёт ⇒ квота растёт). _repair_bytes с extra даёт подорожавшему
+    домену больше окон, чем без него."""
+    import numpy as np  # массивы
+    from hagi.selfdev import unified as UM  # модуль
+    u = UM.Unified.__new__(UM.Unified); u.model = type("M", (), {"k": 16})(); u.domains = {}  # пустая модель с k
+    u.REPAIR_SHARE = "wf"; u.REPAIR_C_USED = 1.0; u.REPAIR_COST = "delta"; u.REPAIR_BYTES = 3000  # водонапорение, стоимость по приросту, бюджет
+    sample = ["a", "b", "c"]; per_domain = {n: 20000 for n in sample}  # три равных домена
+    u._vec_names = sample; u._vec_bounds = [0, 4, 8, 12]  # раскладка
+    post = np.array([2.0] * 4 + [1.0] * 4 + [1.0] * 4); pre = np.array([1.0] * 12)  # a прирос на 1, прочие нет
+    data = {n: bytes(range(256)) * 80 for n in sample}; u._domain_bytes = lambda n, e: data[n]  # байты доменов
+    def quota(extra):  # сколько байтов a получает вRepair
+        out = []; u._repair_bytes(sample, post, pre, per_domain, out, extra); return len(out), int(out[0])  # всего и доля a
+    _, q0 = quota(None); _, q1 = quota({"b": 0.5})  # без вреда и с вредом b (не a) — квота a должна упасть, b вырасти
+    assert 0 <= q0 and q1 < q0, (q0, q1)  # при вреде b доля a меньше

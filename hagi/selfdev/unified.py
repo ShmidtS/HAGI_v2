@@ -961,6 +961,7 @@ class Unified:
         post_vec = probe_post  # тот же вектор (модель не менялась): прежде второй проход по книге ~10 с
         post = (None if post_vec is None else float(post_vec.mean()))  # скаляр — среднее того же вектора
         rounds = []  # список протокола раундов
+        hurt: dict[str, float] = {}  # накопленный вред по доменам от отклонённых раундов (раунд с выигрышем, забракованный из-за одного домена, не стоп: следующий таргетит его квотой)
         if self.REPAIR_MODE == "replay":  # режим переучивания старых байтов
             # Замер (свежая модель рабочего размера, 60 кусков, CE на первых 10
             # старых после 60): без блоков +0.55, починка блоками +2.62, замороженными
@@ -985,7 +986,7 @@ class Unified:
                     break  # стоп
                 snap = [q.detach().clone() for q in m.params()]  # снимок всех параметров для отката
                 quotas: list = []  # квоты байтов по доменам (диагностика отдачи ремонта)
-                old_bytes = self._repair_bytes(sample, probe_post, pre_vec, per_domain, quotas)  # байты ремонта: доля каждого домена ∝ sqrt(прироста его CE), всего <= REPAIR_BYTES
+                old_bytes = self._repair_bytes(sample, probe_post, pre_vec, per_domain, quotas, hurt)  # байты ремонта (стоимость домена — с вредом от отклонённых раундов): доля каждого домена ∝ sqrt(прироста его CE), всего <= REPAIR_BYTES
                 if len(old_bytes) < m.k + 64:  # старых байтов слишком мало
                     break  # стоп
                 m.train_certified(old_bytes, epochs=2, holdout_seed=99,  # обучить ствол: 2 эпохи, зерно отложенной выборки 99 ..., no_fail=True  # реплей старых доменов: без отказов (иначе свежие записи последнего домена умирают и его CE взлетает на 5 nat локально)
@@ -1011,7 +1012,13 @@ class Unified:
                     rounds.append({"ce": post, "after": new, "gain": gain,  # записать раунд: CE до и после, выигрыш ...
                                    "margin": None if margin == float("inf") else round(margin, 4),  # ... граница (None, если она была +inf) ...
                                    "status": "ROLLBACK"})  # ... статус: откат
-                    break  # стоп после отката
+                    if gain is not None and margin != float("inf") and gain > margin and new_vec is not None and _b is not None and len(rounds) < self.REPAIR_ROUNDS:  # выигрыш значим, забракован одним доменом (AnchorRelay: каждый домен не деградирует) — не стоп: вред доменам переходит в их квоты (RepairShare minimax по остатку)
+                        for _q, _nm in enumerate(self._vec_names):  # по доменам вектора
+                            _d_ = float(new_vec[int(_b[_q]):int(_b[_q + 1])].mean() - post_vec[int(_b[_q]):int(_b[_q + 1])].mean()) if int(_b[_q + 1]) > int(_b[_q]) else 0.0  # прирост домена в отклонённом раунде
+                            if _d_ > 0 and _nm in per_domain: hurt[_nm] = hurt.get(_nm, 0.0) + _d_  # накопить вред
+                        rounds[-1]["hurt"] = {k_: round(v_, 4) for k_, v_ in hurt.items() if v_ > 0}  # записать
+                        continue  # следующий раунд с поправленными квотами
+                    break  # стоп после отката без значимого выигрыша
                 rounds.append({"ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
                                "margin": round(margin, 4), "status": "RETRAIN"})  # ... граница с 4 знаками, статус RETRAIN
                 rounds[-1]["per_domain"] = self._repair_yield(sample, post_vec, new_vec, pre_vec, quotas)  # отдача по доменам: прирост до/после раунда и квота (для решения по водонапорнению, RepairShare)
@@ -1583,7 +1590,7 @@ class Unified:
         return out[:8]  # восемь худших по приросту: полная запись (~290 строк на раунд) утроила бы гроссбух
 
 
-    def _repair_bytes(self, sample: list[str], post_vec, pre_vec, per_domain: dict[str, int], share_out: list | None = None) -> bytes:
+    def _repair_bytes(self, sample: list[str], post_vec, pre_vec, per_domain: dict[str, int], share_out: list | None = None, extra: dict[str, float] | None = None) -> bytes:
         """Байты старых доменов для одного раунда ремонта, распределённые по стоимости забывания.
 
         Формула оптимального распределения (минимум Σ c_i / n_i при Σ n_i = N):
@@ -1608,7 +1615,7 @@ class Unified:
             costs = []  # c_i по доменам
             for i in range(len(sample)):  # по доменам
                 a, b = segs[i]  # срез окон домена i (по имени в векторе)
-                c = float(post_vec[a:b].mean() - pre_vec[a:b].mean()) if b > a else 0.0  # прирост CE: mean(post) − mean(pre)
+                c = (float(post_vec[a:b].mean() - pre_vec[a:b].mean()) if b > a else 0.0) + float((extra or {}).get(sample[i], 0.0))  # прирост CE: mean(post) − mean(pre) + вред от отклонённых раундов (RepairShare: остаток Δ_i растёт ⇒ квота растёт)
                 if self.REPAIR_COST == "anchor":  # стоимость от ОПОРЫ (накопленное забывание домена, а не только за приём): забытый домен получает приоритет ремонта
                     _an = (self.domains.get(sample[i]) or {}).get("gate_anchor")  # опора домена
                     if _an is not None and b > a and not (self.REPAIR_SKIP_RANDOM and _an >= self.RANDOM_CE): c = max(c, float(post_vec[a:b].mean() - _an))  # не меньше прироста за приём; несжимаемые (опора >= RANDOM_CE) — без приоритета: их Δ не восстановима
