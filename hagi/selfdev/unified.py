@@ -857,6 +857,7 @@ class Unified:
     WIDEN = int(os.environ.get("HAGI_WIDEN", "1"))  # авто-рост ширины по насыщению GPM: 1 — включён, 0 — выключен
     WIDEN_RHO = float(os.environ.get("HAGI_WIDEN_RHO", "0.25"))  # порог: доля градиента вне защиты ниже — расширяем
     WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "0"))  # потолок ширины ствола; 0 — БЕЗ потолка (модель росла 32 -> 64 и упёрлась: 719 откатов из 1275 доменов при old_ce 3.7; решает гейт rho_free: расти, пока расширение поднимает свободную долю, иначе откат)
+    WIDEN_MIN_RHO = float(os.environ.get("HAGI_WIDEN_MIN_RHO", "0.025"))  # рост ширины принят, только если после него rho_free >= 0.1·WIDEN_RHO (иначе расширение не выводит из насыщения: замер 64 -> 72 -> 80 — rho 0.0096 -> 0.0004, GPM-базис занимает 41 из 80 измерений, каждый домен даёт +8 параметров впустую); FREE — кандидат на теорию (цена параметров против выигрыша потенциала)
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
@@ -1335,7 +1336,7 @@ class Unified:
         info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
         rho1, _ = self._rho_free(data); self._last_rho_free = rho1  # потенциал ПОСЛЕ роста (TO-CODE 55: шаг с drop = 0 и ценой > 0 принимается только при dV̂ < 0 — здесь rho_free должен вырасти)
         rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
-        if rho1 is not None and rho1 <= rho + 1e-9:  # свободная доля не выросла: шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const)
+        if rho1 is not None and rho1 < max(rho + 1e-9, self.WIDEN_MIN_RHO):  # свободная доля не выросла (или не достигла минимального уровня: расширение не выводит из насыщения): шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const; WIDEN_MIN_RHO — FREE)
             self.model = _backup; self.model.sync_device(); self._restore_wide(_wide); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
             rep.update(status="ROLLBACK", reason="dV_hat_not_negative", d=[int(_backup.dim), int(_backup.dim)]); self.domains.setdefault(source, {})["widen_tried"] = [int(_backup.dim), int(_backup.dim + delta), round(rho, 4)]; return rep  # попытка запомнена: на этой ширине по этому домену больше не расширять
 
