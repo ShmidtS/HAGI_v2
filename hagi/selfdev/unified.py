@@ -276,6 +276,7 @@ class Unified:
             source = safe  # использовать безопасное имя
 
         sha = _sha(data)  # отпечаток новых байтов
+        _first = not self.domains  # первый домен книги (до регистрации записи)
         entry = self.domains.setdefault(source, {"sha": sha, "bytes": 0, "ce": None})  # запись домена; нового — создать с этими полями
         is_new = entry["sha"] != sha  # данные новые: прежний отпечаток отличается
         if is_new: entry["bypass_stat"] = (self.model.bypass_stat(data) if hasattr(self.model, "bypass_stat") else None)  # честная проверка словарей на новых данных ДО их обучения (доля попаданий, точность)
@@ -302,6 +303,13 @@ class Unified:
         # Повтор ВСЕХ доменов против забывания (накопительная книга). Явный
         # целочисленный replay_cap оставлен только для быстрых тестов.
         parts = []  # байты старых доменов для повтора
+        if _first and hasattr(self.model, "b_out") and len(data) >= 1024:  # первый домен книги (после отбраковки вырожденных и бинарных): стартовое смещение логитов — априорное
+            # PriorInit (TO-CODE 14i, softmax_log_eq/prior_init_start_ce): b_out = log π_α ⇒ при прочих нулях стартовый
+            # CE = H(π_α) ≤ ln V (uniform init даёт ln 256 = 5.545; на тексте H(unigram) ≈ 3.0–3.5 — минус 2–2.5 нат без шага).
+            # π_α = (1−α)·f + α/V, α = 0.22 (сглаживание); только для свежей книги — обученная модель b_out уже выучила.
+            _np = np.bincount(np.frombuffer(data[:65536], dtype=np.uint8), minlength=256).astype(np.float64)  # униграммные частоты по первым 64 КБ
+            _pi = (1.0 - 0.22) * _np / _np.sum() + 0.22 / 256.0  # сглаженное распределение
+            with self.model.t.no_grad(): self.model.b_out.copy_(self.model.t.as_tensor(np.log(_pi), dtype=self.model.b_out.dtype, device=self.model.b_out.device))  # смещение := логарифм априорного распределения (b_out = log π_α)
         # Доля повтора измерена, а не принята на веру: полный повтор всей
         # книги рос квадратично — 94 домена = 19.7 МБ на ingest, цикл фактически
         # остановился. Перебор на модели Rope, конфликтующие домены A->B, 5 зёрен,

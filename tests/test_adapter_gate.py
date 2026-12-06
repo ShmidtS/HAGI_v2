@@ -67,6 +67,26 @@ def test_adapter_hold_with_leaf_tensor_in_bank(tmp_path, monkeypatch):
     assert r["status"] == "HOLD" and not ad.B.detach().any()  # HOLD и B = 0
 
 
+def test_prior_init_first_domain(tmp_path, monkeypatch):
+    """PriorInit (TO-CODE 14i): первый домен книги задаёт b_out = log π_α (α = 0.22) — softmax(b_out) = π,
+    сумма 1, стартовый CE = H(π_α) ≤ ln 256 вместо uniform; второй домен b_out не трогает (обученная модель)."""
+    monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # контрольная точка := tmp_path
+    monkeypatch.setattr(U.Unified, "ARCH", "optimal")  # тело с b_out (причинная модель)
+    u = U.Unified()  # свежая книга, доменов нет
+    assert not u.model.b_out.detach().any()  # до приёма — нули (равномерный старт, CE₀ = ln 256)
+    data = (bytes(range(256)) * 8 + bytes([65]) * 1792) * 3  # домен 11520 Б: все байты по 24 раза, байт 65 — ещё 5376 (f = 5400/11520: 5376 + 24 из цикла)
+    u.model.train_certified = lambda *a, **k: {"best_holdout_ce": 9.0, "status": "HOLD"}  # обучение отключено: проверяется только инициализация
+    u.ingest("d1", data, epochs=1, repeat=1)  # первый приём (prior ставится до обучения)
+    pi = torch.exp(u.model.b_out.detach().double())  # softmax(b_out) при нулевых весах = exp(b_out)
+    assert abs(float(pi.sum()) - 1.0) < 1e-4 and float(pi.min()) > 0  # нормировано и положительно
+    assert float(pi[65]) == pytest.approx(0.78 * 5400 / 11520 + 0.22 / 256, abs=1e-6)  # π_α = (1−α)·f + α/V по частотам байта 65
+    assert float(pi[0]) == pytest.approx(0.78 * 24 / 11520 + 0.22 / 256, abs=1e-6)  # и по частотам остальных
+    b1 = u.model.b_out.detach().clone()  # после первого домена
+    r2 = u.ingest("d2", np.random.default_rng(5).integers(32, 127, 11520, dtype=np.uint8).tobytes(), epochs=1, repeat=1)  # второй приём: случайный текстовый домен (не вырожден)
+    assert not r2.get("skipped")  # домен принят в книгу (не пропущен)
+    assert torch.equal(u.model.b_out.detach(), b1)  # prior не переустанавливается
+
+
 def test_adapter_warmup_improves_residual_and_keeps_trunk(tmp_path, monkeypatch):
     """Тело выучило закон «байты 0..255 по кругу» (CE ≈ 0.52 — не идеал). Замер: 3 шага warm-up — HOLD
     (недообучен, gain < радиуса); 60 шагов (ortho-fiber warm-up по теории FunctionPreservingGrowth.WarmUp,
