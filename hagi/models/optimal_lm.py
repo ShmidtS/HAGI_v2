@@ -150,6 +150,7 @@ MUON_L_MIN_STEP = float(os.environ.get("HAGI_MUON_L_MIN_STEP", "1e-4"))  # ми�
 MUON_L_CAP = float(os.environ.get("HAGI_MUON_L_CAP", "1000.0"))  # потолок L̂ на секущую (‖g‖/‖Δθ‖ при малом шаге численно неограничен)
 MUON_KAPPA = float(os.environ.get("HAGI_MUON_KAPPA", "0.5"))  # порог сброса момента: μ⟨buf,g⟩ < −(1−κ)‖g‖²; κ=0.5 ⇒ несброшенный момент даёт gain ≥ ‖g‖²/2 (momentum_gain_kappa; прежний κ=1)
 MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас к L̂ (секущие ≤ L — нижняя оценка гладкости; secant_le_smooth)
+MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
@@ -291,7 +292,7 @@ class HybridMuonAdamW:
         self.vecs = [p for p in vec_params if p.requires_grad]  # векторы и таблицы (AdamW)
         self.lr_muon, self.lr_adam = float(lr_muon), float(lr_adam)  # шаги
         self.momentum, self.wd, self.ns_iters = float(momentum), float(wd), int(ns_iters)  # прочее
-        self._prev_g: dict[int, tuple[t.Tensor, t.Tensor]] = {}; self._lhat: dict[int, list] = {}; self.lr_clipped = 0  # прошлые градиенты/веса, скользящая гладкость L̂ по матрице, число клипов lr (TO-CODE 80)
+        self._prev_g: dict[int, list] = {}; self._lhat: dict[int, list] = {}; self.lr_clipped = 0  # прошлые градиенты/веса, скользящая гладкость L̂ по матрице, число клипов lr (TO-CODE 80)
         self._acc: dict[int, t.Tensor] = {}  # суб-сеточный аккумулятор (float64 остаток ниже разрешения float32) по параметру: W·b + acc растёт ровно на шаг (TwoCutoffAccum.step_invariant)
         self.m_buf: list[t.Tensor] = [t.zeros_like(p) for p in self.mats]  # момент Muon
         self.v_m: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # первый момент AdamW
@@ -371,12 +372,21 @@ class HybridMuonAdamW:
                 # preconditioned gain c_eff = ⟨Δ, g⟩/‖Δ‖² (по моменту и проекции: константа (‖G‖+ε)/21 выведена для чистого g и при
                 # несброшенном моменте неприменима — momentum_gain_arbitrarily_small). L̂ — скользящий максимум (50 шагов) секущих
                 # ‖g_t − g_{t−1}‖/‖θ_t − θ_{t−1}‖; секущие ≤ L ⇒ L̂ нижняя оценка, поэтому запас κ_L = 2 (secant_le_smooth)
-                _prev = self._prev_g.get(idx)  # прошлый (градиент, веса) или None
-                if _prev is not None:  # есть прошлый шаг
-                    _dth = float((W - _prev[1]).norm()); _l = (float((g - _prev[0]).norm()) / _dth) if _dth >= MUON_L_MIN_STEP else None  # локальная секущая; при ‖Δθ‖ < порога не считается (клип → малый шаг → численно огромная секущая → ещё клип: замер self_trace L=7e8, lr→1e-12 — матрицы замораживались)
+                # Секущая — между ТЕКУЩИМ шагом и шагом SPAN назад (окно), а не соседним: стохастический градиент
+                # разных батчей различается на шум σ_batch независимо от Δθ, и при малом Δθ (после клипа) «секущая»
+                # соседних шагов = σ_batch/‖Δθ‖ растёт как 1/‖Δθ‖ (замер: потолок 2000 в 13/50 записях журнала) — это
+                # не гладкость. По secant_le_smooth секущая ≤ L для ЛЮБОЙ пары точек отрезка, поэтому берём точки
+                # на SPAN шагов дальше: Δθ в SPAN раз больше, вклад шума в SPAN раз меньше. MUON_SECANT_SPAN = 1 — прежнее.
+                _st = self._prev_g.get(idx)  # [возраст точки в шагах, градиент, веса] либо None
+                if _st is not None:  # есть точка окна
+                    _dth = float((W - _st[2]).norm()); _l = (float((g - _st[1]).norm()) / _dth) if _dth >= MUON_L_MIN_STEP else None  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
                     if _l is not None:  # секущая валидна
                         _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(min(_l, MUON_L_CAP)); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум с потолком (робастность к выбросам)
-                self._prev_g[idx] = (g.detach().clone(), W.detach().clone())  # запомнить для следующего шага
+                    _st[0] += 1  # точка постарела на шаг
+                    if _st[0] >= max(1, MUON_SECANT_SPAN):  # точка дальше SPAN шагов — заменить на текущую (храним одну точку, не окно из SPAN копий)
+                        _st = None  # новая точка
+                if _st is None:  # первой точки нет либо окно сдвинулось
+                    self._prev_g[idx] = [0, g.detach().clone(), W.detach().clone()]  # новая точка окна
                 _lh = MUON_KAPPA_L * self._lhat.get(idx, [0.0, []])[0]  # L̂ с запасом
                 _dn2 = float((delta * delta).sum()); _c_eff = float((delta * g).sum()) / _dn2 if _dn2 > 0 else 0.0  # фактический gain направления
                 _ok = _lh <= 0.0 or cert_check(lr_m * _lh <= _c_eff, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}")  # шаг внутри теоремы?
