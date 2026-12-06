@@ -109,9 +109,12 @@ class HagiPlaneLM(nn.Module):  # плоскостная модель текст�
         return t.cat(outs, dim=1)  # логиты всех блоков последовательности
 
     def import_from(self, old: "Any") -> dict:  # перенос знаний из HagiOptimalLM: точная копия головы и словаря
+        same_dim = tuple(old.emb.shape) == tuple(self.emb.shape)  # размерности словаря совпадают (ствол мог вырасти: 64 -> 96, тогда побитный перенос невозможен)
         with t.no_grad():  # без графа
-            self.emb.copy_(old.emb); self.b_out.copy_(old.b_out); self.out_scale.copy_(old.out_scale); self.g_out.copy_(old.g_out)  # побитно
-        return {"emb": True, "head": True, "copied_params": int(self.emb.numel() + self.b_out.numel() + 2 + self.g_out.numel())}  # отчёт
+            if same_dim: self.emb.copy_(old.emb)  # побитно (только при той же ширине)
+            self.b_out.copy_(old.b_out); self.out_scale.copy_(old.out_scale)  # побитно (словарные — не зависят от ширины)
+            if same_dim: self.g_out.copy_(old.g_out)  # масштаб нормировки — тоже (при другой ширине остаётся своим)
+        return {"emb": bool(same_dim), "head": True, "copied_params": int((self.emb.numel() + self.g_out.numel() if same_dim else 0) + self.b_out.numel() + 2)}  # отчёт
 
     def distill_step(self, teacher: "Any", x: t.Tensor, opt: t.optim.Optimizer, T_soft: float = 2.0, alpha: float = 0.7) -> float:  # шаг дистилляции: логиты учителя — мягкие метки
         lg_s = self.forward_seq(x)[:, :-1]  # ученик: по позиции i отвечает следующий байт? нет — masked; здесь:предсказание следующего байта блока (сдвиг)

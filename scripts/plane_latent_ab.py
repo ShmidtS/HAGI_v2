@@ -9,7 +9,7 @@ u = U.Unified.load(); old = u.model; old.sync_device(); dev = old.device; k = ol
 for p_ in old.params(): p_.requires_grad_(False)  # учитель/декодер заморожен: знания не трогаем
 doms = sorted((sb.tmp / 'checkpoints' / 'domains').glob('*.bin')); arrs = [np.frombuffer(p.read_bytes(), dtype=np.uint8).astype(np.int64) for p in doms if p.stat().st_size > 4096]; te = arrs[-5:]; tr = arrs[:-5]  # домены книги и holdout
 W = 32  # ширина блока
-enc = HagiPlaneLM(dim=64, width=W, blocks=2, heads=4, channels=2, mem_len=128, seed=0); enc.sync_device(dev); enc.import_from(old)  # энкодер (голова не используется)
+enc = HagiPlaneLM(dim=int(getattr(old, "dim", 64)), width=W, blocks=2, heads=4, channels=2, mem_len=128, seed=0); enc.sync_device(dev); enc.import_from(old)  # энкодер (голова не используется)
 A = t.nn.Parameter(t.randn(d, 4, device=dev) * 0.02); B = t.nn.Parameter(t.zeros(4, 256, device=dev))  # кросс-адаптер в ПРОСТРАНСТВЕ ЛОГИТОВ: z -> 256 (низкий ранг, старт 0: old+z == old); путь old — forward_seq целиком (bigram-skip, bypass)
 params = list(enc.parameters()) + [A, B]; opt = t.optim.AdamW(params, lr=3e-3, weight_decay=1e-4); sched = t.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=3000, eta_min=0.0)  # обучаемые параметры и оптимизатор
 def z_of(x_blk):  # латент блока: среднее по позициям скрытого состояния энкодера (без головы)
