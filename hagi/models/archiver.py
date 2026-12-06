@@ -150,6 +150,27 @@ class ArithDecoder:
 
 
 
+_CPU_CACHE: dict = {}  # кэш CPU-копий модели: отпечаток -> копия (веса меняются при обучении — ключ по отпечатку)
+_CPU_SRC: dict = {}  # id исходной модели -> отпечаток, по которому построена копия (перестраивать только при изменении весов)
+
+
+def _cpu_model(model):
+    """CPU-копия модели для потокового шага (StreamState): на GPU шаг стоит 4.5 мс (launch overhead
+    сотен мелких ядер на байт), на CPU — 0.77 мс; вычисления CPU детерминированы — архив одинаков
+    на любой машине. Копия перестраивается, когда отпечаток весов изменился."""
+    import copy  # копия
+    import types  # типы
+    fp = model_fingerprint(model)  # отпечаток текущих весов
+    cached = _CPU_CACHE.get(fp)  # копия с таким отпечатком
+    if cached is None or cached[0] is not model:  # копии нет либо исходник другой объект
+        mc = object.__new__(type(model))  # пустой экземпляр того же класса
+        mc.__dict__.update({k: (v if isinstance(v, (types.ModuleType, dict, list, bytearray)) or type(v).__name__ == "StreamState" else copy.deepcopy(v)) for k, v in model.__dict__.items()})  # модули и таблицы (словари обхода — только чтение при предсказании) — по ссылке, тензоры — глубоко
+        mc.device = "cpu"; mc.sync_device()  # все параметры на процессор
+        _CPU_CACHE.clear(); _CPU_CACHE[fp] = (model, mc); _CPU_SRC[id(model)] = fp  # хранить одну копию
+        return mc  # новая копия
+    return cached[1]  # готовая копия
+
+
 def model_fingerprint(model) -> bytes:
     """Отпечаток модели: первые 16 байт sha256 от строки «ARCH|k|dim|hidden» и байтов всех параметров."""
     h = hashlib.sha256()  # хеш sha256
@@ -170,16 +191,10 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
         from hagi.models.optimal_lm import HEDGE_ETA  # шаг по умолчанию
         eta = float(os.environ.get("HAGI_HEDGE_ETA", str(HEDGE_ETA)))  # по умолчанию 1/(2·HEDGE_CLIP)
     eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно значение
+    model = _cpu_model(model)  # CPU-копия: шаг в 5.8 раза быстрее (замер README: 4.48 против 0.77 мс)
     pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор с квантованным η
-    # Пакетный прогон нейрони — только на CUDA: там он побитно равен потоковому. На процессоре
-    # forward_seq уже на 4-м байте даёт |Δлогит| 3.8e-6 (другой порядок суммирования) и архив не
-    # распаковывался; там кодер остаётся потоковым (медленнее, но точно).
-    if data and getattr(getattr(model, "device", None), "type", "cpu") == "cuda":  # непустой поток и совпадающий путь
-        import torch as _t  # тензор байтов
-        cap: dict = {}  # сюда forward_seq пишет скрытые всех позиций
-        with _t.no_grad():  # без графа
-            _lg = model.forward_seq(_t.as_tensor(np.frombuffer(data[:-1], dtype=np.uint8).astype(np.int64)[None, :], dtype=_t.long, device=model.device), capture=cap)  # логиты позиций 0..n−2
-        pr.pre = zip(_lg[0].detach().float().cpu(), cap[-1].detach().float().cpu())  # предиктор берёт готовое вместо побайтового шага
+    # Потоковый шаг на GPU стоит 4.5 мс (сотни запусков маленьких ядер на байт), на CPU — 0.77 мс: кодирование и
+    # декодирование идут на CPU-копии модели (одинаковые байты на любой машине; GPU-цикл не блокируется).
     enc = ArithEncoder()  # арифметический кодер
     for s in data:  # по байтам
         q = np.maximum(pr.predict_probs().astype(np.float32), 1e-9); q /= q.sum()  # распределение следующего байта с полным носителем
@@ -192,6 +207,7 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
 
 def decompress(model, payload: bytes) -> bytes:
     """Раскодировать архив compress; проверяет отпечаток модели, crc32 потока и sha256 данных."""
+    model = _cpu_model(model)  # CPU-копия (как в compress: те же байты предсказаний)
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if payload[: len(MAGIC)] != MAGIC:  # не тот формат
         raise ValueError("not a HAGI6 archive")  # ошибка
