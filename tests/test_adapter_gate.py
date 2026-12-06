@@ -54,6 +54,19 @@ def test_adapter_rejects_noise_holds_identity(tmp_path, monkeypatch):
     assert r["status"] == "HOLD" and not u.adapter_bank.get("d").B.any()  # отклонено; в B нет ни одного ненулевого элемента
 
 
+def test_adapter_hold_with_leaf_tensor_in_bank(tmp_path, monkeypatch):
+    """Регрессия: адаптер в банке — leaf-тензор с requires_grad (принятый GROW, затем сохранённый);
+    повторный HOLD обнулял B in-place вне no_grad — RuntimeError «leaf Variable ... in-place»
+    (живой цикл: все critique-сообщения после приёма падали)."""
+    u = _unified(tmp_path, monkeypatch)  # модель с доменом d
+    u._domain_bytes = lambda s, e: np.random.default_rng(1).integers(0, 256, 40_000, dtype=np.uint8).tobytes()  # случайные байты: адаптер будет отклонён
+    u._fit_domain_adapter("d")  # первый прогон: HOLD, B — нули
+    ad = u.adapter_bank.get("d")  # адаптер из банка
+    ad.B = torch.nn.Parameter(ad.B.detach().clone().double() if isinstance(ad.B, torch.Tensor) else torch.zeros(ad.B.shape, dtype=torch.float64))  # сделать B leaf-тензором с grad
+    r = u._fit_domain_adapter("d")  # повторный прогон: не должен падать
+    assert r["status"] == "HOLD" and not ad.B.detach().any()  # HOLD и B = 0
+
+
 def test_adapter_warmup_improves_residual_and_keeps_trunk(tmp_path, monkeypatch):
     """Тело выучило закон «байты 0..255 по кругу» (CE ≈ 0.52 — не идеал). Замер: 3 шага warm-up — HOLD
     (недообучен, gain < радиуса); 60 шагов (ortho-fiber warm-up по теории FunctionPreservingGrowth.WarmUp,

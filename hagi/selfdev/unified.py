@@ -832,7 +832,9 @@ class Unified:
             bank._adapters[source] = best[0]  # сохранить его в банке для домена
             report.update(status="GROW", rank=best[0].r, ce=best[1])  # итог: GROW, ранг и CE
         else:  # принятого нет
-            base.B[:] = 0.0; bank._adapters[source] = base  # HOLD — точное тождество (StepProtocol: hold_opt_unchanged): ε-старт обнуляется
+            import torch as _t  # локальный импорт torch
+            with _t.no_grad(): base.B[:] = 0.0  # HOLD: адаптер из банка — leaf-тензор с grad, in-place без графа (иначе RuntimeError — все critique-сообщения после приёма падали)
+            bank._adapters[source] = base  # сохранить — точное тождество (StepProtocol: hold_opt_unchanged): ε-старт обнуляется
         return report  # итог: статус GROW/HOLD, базовая CE и список попыток
 
     # Ствол был ограничен по ёмкости: CE на новых кусках ползла с 2.4 до 4.9
