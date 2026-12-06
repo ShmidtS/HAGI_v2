@@ -151,6 +151,8 @@ MUON_L_CAP = float(os.environ.get("HAGI_MUON_L_CAP", "1000.0"))  # потоло�
 MUON_KAPPA = float(os.environ.get("HAGI_MUON_KAPPA", "0.5"))  # порог сброса момента: μ⟨buf,g⟩ < −(1−κ)‖g‖²; κ=0.5 ⇒ несброшенный момент даёт gain ≥ ‖g‖²/2 (momentum_gain_kappa; прежний κ=1)
 MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас к L̂ (секущие ≤ L — нижняя оценка гладкости; secant_le_smooth)
 MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
+DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
+DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
@@ -349,6 +351,8 @@ class HybridMuonAdamW:
         lr_m = self.lr_muon * self._scale  # шаг Muon
         lr_a = self.lr_adam * self._scale  # шаг AdamW
         with t.no_grad():  # без графа
+            _Sm_prev = ((sum(float(b.abs().sum()) for b in self.m_buf) + sum(float(v.abs().sum()) for v in self.v_m)) if DUAL_TRUST else 0.0)  # ‖m‖₁ до шага (буферы первого момента Muon + Adam)
+            _dE_cert = 0.0  # сертифицированная нижняя граница убывания энергии за шаг (сумма по матрицам с измеренной L̂)
             for idx, p in enumerate(self.mats):  # матрицы
                 if p.grad is None:  # нет градиента
                     continue  # пропустить
@@ -392,6 +396,7 @@ class HybridMuonAdamW:
                 _ok = _lh <= 0.0 or cert_check(lr_m * _lh <= _c_eff, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}")  # шаг внутри теоремы?
                 if not _ok and MUON_LR_THEOREM:  # вне теоремы — клип шага (θ ← θ − (c_eff/L)·Δ)
                     self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; lr_m = min(lr_m, max(_c_eff, 0.0) / _lh)  # минимальный допустимый шаг (c_eff ≤ 0 ⇒ 0)
+                if DUAL_TRUST and _lh > 0.0 and _ok: _dE_cert += max(0.0, lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh))  # ΔE ≥ η‖Δ‖²·(c_eff − ηL̂/2) ≥ η‖Δ‖²c_eff/2 при η·L̂ ≤ c_eff (muon_direction_descent)
                 self._accum_step(idx, p, W - lr_m * delta)  # шаг через суб-сеточный аккумулятор (TwoCutoffAccum.step_invariant): малые обновления (клип lr) не теряются в float32
             b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
             ts = self.step_count  # номер шага
@@ -422,6 +427,13 @@ class HybridMuonAdamW:
                     _bnd = lr_a * (_C_t * (1.0 - b2 ** ts)) ** 0.5 / (1.0 - b1 ** ts)  # граница: lr·√(C_t·(1−β₂ᵗ))/(1−β₁ᵗ)
                     cert_check(float(upd_v.abs().max()) <= _bnd * (1.0 + 1e-6), "adam.step_bound", f"t={ts} max|upd|={float(upd_v.abs().max()):.3g} bound={_bnd:.3g}")  # шаг внутри границы?
                 d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99
+            if DUAL_TRUST:  # DualTrust: полная цель Φ = E + λ·‖m‖₁ убывает минимум на ΔE/2 без зажима шага (dual_trust_damp_l1): m' = β·m_raw, β = min(1, (‖m‖₁ + ΔE/(2λ))/‖m_raw‖₁)
+                _Sraw = sum(float(b.abs().sum()) for b in self.m_buf) + sum(float(v.abs().sum()) for v in self.v_m)  # ‖m_raw‖₁ после обновления моментов
+                _beta = (min(1.0, (_Sm_prev + _dE_cert / (2.0 * DUAL_TRUST_LAM)) / _Sraw) if _Sraw > 0.0 else 1.0)  # доля сохранения момента (β ≥ 0: ΔE ≥ 0, нормы ≥ 0)
+                if _beta < 1.0:  # буфер растёт быстрее, чем оплачено сертифицированным спуском
+                    for b in self.m_buf: b.mul_(_beta)  # демпфировать момент Muon
+                    for v in self.v_m: v.mul_(_beta)  # и первый момент Adam
+                    self.dual_trust_damps = getattr(self, "dual_trust_damps", 0) + 1; self.dual_trust_beta_sum = getattr(self, "dual_trust_beta_sum", 0.0) + _beta  # счётчики демпфирований и сумма β (диагностика)
             with t.no_grad():  # без графа
                 for e, p_ in zip(self.ema, self.mats + self.vecs):  # по всем параметрам (и без градиента тоже)
                     e.mul_(d).add_((1.0 - d) * p_.detach().float())  # среднее: e умножить на d и прибавить (1−d)·p
@@ -593,7 +605,7 @@ class HagiOptimalLM:
         self._bypass_replay_mode = no_fail; self._in_train = True  # реплей: словари пополняются только успехами
         try: r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout, start_mask=start_mask, uncovered_only=uncovered_only)  # обучение (режим реплея снимается в finally)
         finally: self._bypass_replay_mode = False; self._in_train = False  # снять режим  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
-        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "val_ce_before": r["val_ce_before"], "val_ok": bool(getattr(self, "_last_val_ok", True)), "pick": r.get("pick"), "steps": r["steps"], "anytime_stopped": r.get("anytime_stopped"), "anytime_sum": r.get("anytime_sum"), "anytime_checks": r.get("anytime_checks"), "anytime_kappa": r.get("anytime_kappa"), "anytime_lamM": r.get("anytime_lamM"), "anytime_tkappa": r.get("anytime_tkappa"), "step_efficiency": r.get("step_efficiency"), "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
+        return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "dual_trust_damps": r.get("dual_trust_damps"), "dual_trust_beta_mean": (r.get("dual_trust_beta_sum") / r["dual_trust_damps"]) if r.get("dual_trust_damps") else None, "lr_clipped": r.get("lr_clipped"), "val_ce_before": r["val_ce_before"], "val_ok": bool(getattr(self, "_last_val_ok", True)), "pick": r.get("pick"), "steps": r["steps"], "anytime_stopped": r.get("anytime_stopped"), "anytime_sum": r.get("anytime_sum"), "anytime_checks": r.get("anytime_checks"), "anytime_kappa": r.get("anytime_kappa"), "anytime_lamM": r.get("anytime_lamM"), "anytime_tkappa": r.get("anytime_tkappa"), "step_efficiency": r.get("step_efficiency"), "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
                 "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
@@ -1282,7 +1294,7 @@ class HagiOptimalLM:
         return {"plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
-                "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0}  # доля нулей на прокинутом входе за доводку
+                "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0, "dual_trust_damps": int(getattr(opt, "dual_trust_damps", 0)), "dual_trust_beta_sum": float(getattr(opt, "dual_trust_beta_sum", 0.0)), "lr_clipped": int(getattr(opt, "lr_clipped", 0))}  # доля нулей на прокинутом входе за доводку
 
 
 def eval_oos_exact(model: HagiOptimalLM, raw: bytes, stride: int = 4) -> float:  # контрольная кросс-энтропия вне выборки
