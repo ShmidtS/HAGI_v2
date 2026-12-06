@@ -907,6 +907,7 @@ class Unified:
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
+    REPAIR_HURT_FRAC = float(os.environ.get("HAGI_REPAIR_HURT_FRAC", "0.3"))  # доля доменов с заметным вредом, до которой раунд с выигрышем ещё продолжается квотами; больше — системный дрейф реплея, стоп
     REPAIR_HURT_BETA = float(os.environ.get("HAGI_REPAIR_HURT_BETA", "0.5"))  # затухание накопленного вреда по домену между раундами ремонта (hurt_decay_bound: hurt ≤ Δmax/(1−β) = 2·Δmax)
     REPAIR_ROUNDS = int(os.environ.get("HAGI_REPAIR_ROUNDS", "6"))  # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
     REPAIR_LR = 3e-4  # скорость обучения раунда переучивания: 3·10^−4
@@ -1018,7 +1019,10 @@ class Unified:
                             _d_ = float(new_vec[int(_b[_q]):int(_b[_q + 1])].mean() - post_vec[int(_b[_q]):int(_b[_q + 1])].mean()) if int(_b[_q + 1]) > int(_b[_q]) else 0.0  # прирост домена в отклонённом раунде
                             if _d_ > 0 and _nm in per_domain: hurt[_nm] = self.REPAIR_HURT_BETA * hurt.get(_nm, 0.0) + _d_  # накопить вред с затуханием β (RepairShareOpt.hurt_decay_bound: hurt ≤ Δmax/(1−β), не растёт с числом раундов)
                         rounds[-1]["hurt"] = {k_: round(v_, 4) for k_, v_ in hurt.items() if v_ > 0}  # записать
-                        continue  # следующий раунд с поправленными квотами
+                        _fr = (sum(1 for v_ in hurt.values() if v_ > 0.1) / max(1, len(per_domain))) if hurt else 1.0  # доля доменов с заметным вредом
+                        rounds[-1]["hurt_frac"] = round(_fr, 3)  # записать
+                        if _fr < self.REPAIR_HURT_FRAC: continue  # вред сосредоточен в меньшинстве — следующий раунд с поправленными квотами
+                        break  # вред у большинства доменов — системный дрейф реплея, квотами не лечится (замер ns_1267: 3 раунда, вред рос у всех)
                     break  # стоп после отката без значимого выигрыша
                 rounds.append({"ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
                                "margin": round(margin, 4), "status": "RETRAIN"})  # ... граница с 4 знаками, статус RETRAIN
