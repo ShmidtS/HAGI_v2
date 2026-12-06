@@ -852,11 +852,11 @@ class Unified:
     # куска не меняется) на окнах старых доменов, хранить лучшее состояние,
     # мерить заново. Нет улучшения -> снять блок (точный откат) и стоп;
     # есть улучшение, но всё ещё > 0 -> ещё один блок.
-    MAX_BLOCKS = 4          # всего блоков (включая резерв на починку забывания)
-    GROW_BLOCKS = int(os.environ.get("HAGI_GROW_BLOCKS", "4"))  # максимум блоков роста; рост включён: блок — точное тождество (W_d = 0), принимается только по гейту (выигрыш > Бернштейн + цена памяти), иначе откат. HAGI_GROW_BLOCKS=0 выключает
+    MAX_BLOCKS = int(os.environ.get("HAGI_MAX_BLOCKS", "0"))  # потолок блоков для починки забывания; 0 — без АБСОЛЮТНОГО потолка: за один вызов не более 2 блоков сверх входных (резерв починки), каждый — только по гейту (выигрыш > радиус + λ_M·mem, иначе откат)
+    GROW_BLOCKS = int(os.environ.get("HAGI_GROW_BLOCKS", "0"))  # максимум блоков роста; 0 — БЕЗ потолка (решает гейт: admissionMargin = gain − margin − λ_M·mem > 0); рост включён: блок — точное тождество (W_d = 0), принимается только по гейту (выигрыш > Бернштейн + цена памяти), иначе откат. HAGI_GROW_BLOCKS=0 выключает
     WIDEN = int(os.environ.get("HAGI_WIDEN", "1"))  # авто-рост ширины по насыщению GPM: 1 — включён, 0 — выключен
     WIDEN_RHO = float(os.environ.get("HAGI_WIDEN_RHO", "0.25"))  # порог: доля градиента вне защиты ниже — расширяем
-    WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "64"))  # потолок ширины ствола
+    WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "0"))  # потолок ширины ствола; 0 — БЕЗ потолка (модель росла 32 -> 64 и упёрлась: 719 откатов из 1275 доменов при old_ce 3.7; решает гейт rho_free: расти, пока расширение поднимает свободную долю, иначе откат)
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
@@ -1036,11 +1036,12 @@ class Unified:
                     "forgot": None if post is None else round(post - pre, 4),  # ... забывание post − pre с 4 знаками
                     "worst": None if worst is None else round(worst, 4)}  # ... забывание наихудшего домена после последнего раунда (нат); None — срезов по доменам нет
         why = ("no_post" if post is None else  # причина: нет замера после роста ...
-               "cap" if len(getattr(m, "blocks", [])) >= self.MAX_BLOCKS else  # ... лимит блоков исчерпан: blocks >= MAX_BLOCKS ...
+               "cap" if (self.MAX_BLOCKS and len(getattr(m, "blocks", [])) >= self.MAX_BLOCKS) else  # ... лимит блоков исчерпан (0 — без потолка) ...
                "none" if post <= pre + self.FORGET_TOL else "ran")  # ... забывания нет (post <= pre + FORGET_TOL), иначе "ran"
         # пока есть замер и забывание (post > pre + FORGET_TOL) и блоков меньше MAX_BLOCKS
+        _cap_blocks = self.MAX_BLOCKS or (len(getattr(m, "blocks", [])) + 2)  # потолок: заданный либо входное число блоков + 2 (резерв починки за один вызов)
         while post is not None and post > pre + self.FORGET_TOL \
-                and len(getattr(m, "blocks", [])) < self.MAX_BLOCKS:  # и число блоков blocks < MAX_BLOCKS
+                and len(getattr(m, "blocks", [])) < _cap_blocks:  # и число блоков blocks < потолка (заданный либо входное число + 2)
             m.grow(seed=len(m.blocks) + 1)  # добавить блок-тождество, зерно = число блоков + 1
             blk = m.blocks[-1]  # свежий блок
             opt = _t.optim.Adam([v for v in blk.values() if isinstance(v, _t.Tensor)], lr=1e-3)  # оптимизатор только параметров блока (W1/b1/Wo у Rope; Wg/Wu/Wd у HNet)
@@ -1314,14 +1315,14 @@ class Unified:
             return {"status": "SKIP", "reason": "no_gpm" if not keys else "small"}  # расти не из-за чего
         rho0, _worst0 = self._rho_free(data)  # доля градиента свежего домена вне защиты (TO-CODE 54: компонент потенциала V̂ — логируется всегда, до порогов)
         self._last_rho_free = rho0  # для dV_hat в записи приёма
-        if m.dim >= self.WIDEN_MAX_DIM:  # ширина у потолка
+        if self.WIDEN_MAX_DIM and m.dim >= self.WIDEN_MAX_DIM:  # ширина у потолка (0 — без потолка)
             return {"status": "SKIP", "reason": "cap", "dim": m.dim, "rho": (None if rho0 is None else round(rho0, 4))}  # дальше не растём (rho — диагностика потенциала)
         _ent = self.domains.get(source) or {}  # запись домена в книге
         _tried = _ent.get("widen_tried")  # (ширина ДО прошлого расширения по этому домену, rho после него)
         if _tried is not None:  # по этому домену уже расширяли
             return {"status": "SKIP", "reason": "tried", "dim": m.dim, "rho_after": _tried[2]}  # рост не поднял rho_free выше порога: повторять до потолка нельзя
         delta = m.n_heads * 4  # шаг роста: 4 на голову (24 -> 32 при 2 головах), ширина головы целая
-        if m.dim + delta > self.WIDEN_MAX_DIM:  # шаг не влезает в потолок
+        if self.WIDEN_MAX_DIM and m.dim + delta > self.WIDEN_MAX_DIM:  # шаг не влезает в потолок (0 — без потолка)
             return {"status": "SKIP", "reason": "cap", "dim": m.dim, "rho": (None if rho0 is None else round(rho0, 4))}  # не расти частично
         if rho0 is None:  # защиты нет — расти не из-за чего
             return {"status": "SKIP", "reason": "no_gpm"}  # без роста
@@ -1360,7 +1361,7 @@ class Unified:
         # Слоты разделены: рост свежего домена может занять GROW_BLOCKS,
         # остаток — резерв починки забывания. При общем лимите рост за 4 куска
         # забрал все 4 слота, и починка 55 следующих кусков была заблокирована.
-        if len(getattr(m, "blocks", [])) >= self.GROW_BLOCKS or len(data) < m.k + 4096:  # блоков уже >= GROW_BLOCKS либо данных меньше k + 4096
+        if (self.GROW_BLOCKS and len(getattr(m, "blocks", [])) >= self.GROW_BLOCKS) or len(data) < m.k + 4096:  # блоков уже >= GROW_BLOCKS (0 — без потолка) либо данных меньше k + 4096
             return {"status": "SKIP", "reason": "cap" if len(getattr(m, "blocks", [])) >= self.GROW_BLOCKS else "small"}  # рост пропускается: cap — слоты роста заняты, small — данных меньше k + 4096
         idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64)  # байты в целые индексы [0..255]
         n = len(idx) - m.k - 1  # число валидных начал окон: n = len − k − 1

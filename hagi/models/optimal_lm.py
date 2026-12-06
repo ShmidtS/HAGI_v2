@@ -1143,7 +1143,8 @@ class HagiOptimalLM:
         ANY_DELTA = 0.05; ANY_CLIP = 1.0  # уровень, клип c = |d_i| <= c (размах R = 2c)
         ANY_G = 0.10  # минимальный детектируемый дрейф g (nat/окно): λ = ln(1+g) максимизирует λ·g − ψ(λ) при E d = g
         ANY_LAM = math.log(1.0 + ANY_G) / ANY_CLIP  # λ: шаг Y_i = λ·d_i, λ·M = ln(1+g) < 3 (M = c) — в диапазоне ψ-Бернштейна
-        ANY_KAPPA = (math.exp(ANY_LAM * ANY_CLIP) - 1.0 - ANY_LAM * ANY_CLIP) / 4.0  # κ_w = σ²_budget/M²·ψ(λM) для ОДНОГО ОКНА = ОДНО НАБЛЮДЕНИЕ (13f, anytime_stop_window): Y_w = λ·mean_j d_j по окну, M = λc, σ²_budget = c²/4 (Поповичиу для среднего) => κ_w = ψ(λc)/4
+        ANY_KAPPA = math.log(math.cosh(ANY_LAM * ANY_CLIP))  # κ_max = ln cosh(λc) (13i, DiscreteVille.cosh_dominate_bounded): для d ∈ [−c, c] с E d ≤ 0 худший нуль P(d = ±c) = ½ даёт ln E[e^{λd}] = ln cosh(λc); прежняя ψ(λc)/4 = (e^{λc}−1−λc)/4 предполагала σ² = c²/4 при размахе 2c — антиконсервативно (Popoviciu σ² ≤ c²)
+        assert ANY_LAM * ANY_CLIP < 1.5, "13i: λc вне диапазона κ_max ≈ (λc)²/2"  # посылка (
         ANY_L = math.log(1.0 / ANY_DELTA)  # порог: Σ_t κ_t + ln(1/δ), t = ЧИСЛО ОКОН (любое наблюдение), без log n (Ville)
         ANYTIME_MODE = "mean"  # ЕДИНИЦЫ (13g): "mean" — Y_w = λ·mean_j d_j по окну (vec_n уже mean_j: форма (n_windows,)), κ_w = ψ(λc)/4; "sum" — Y_w = λ·Σ_j d_j требует λ·c·m < 3 (при m ~ 100: λ·c·m ≈ 9.5 > 3 ⇒ не сертифицируема ⇒ граница не применяется)
         ANY_M0 = 128  # первых m окон κ — по бюджету c²/4; затем σ̂² по ПРОШЛЫМ окнам (ville_conditional: λ_t, κ_t по истории законны; окна независимы — шаг ≥ k)
@@ -2030,7 +2031,7 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         # измерен в ОДНОЙ точке η₀ (посылка монотонности ρ вдоль луча — эмпирическая). η_cert = A/C,
         # A = −Σa, C = ΣR²/8 + 2ρ·Σ‖D‖²; η_cert = A/(2C), a-priori gain = A²/(4C) (контроль: ρ = 0 ⇒ η_cert = η₀).
         # Если η_cert < η₀ — шаг переставляется на η_cert (клип, как η* → η_root в Bennett).
-        rho = float((lg1 - lg0 - eta * JD).pow(2).sum()) / max(1e-30, eta * eta * D_sq)  # ρ в точке η₀
+        rho = float((lg1 - lg0 - eta * JD).abs().max()) / max(1e-30, eta * eta * D_sq)  # ρ в точке η₀ — sup-норма (13j, ce_remainder_perturb: ‖rem‖_∞ ≤ ρ·η²·‖u‖²); прежде Σrem²/(η²D²) — RMS, занижал в √(NV) раз и завышал η_cert
         C = R2_sum / 8.0 + 2.0 * rho * D_sq; A_pos = -a_sum  # C и A
         _okC = cert_check(C > 0, "certified_step.C_pos", f"C={C}")  # посылка A²/(4C): C > 0 (иначе HOLD: шаг по прежней эвристике)
         eta_cert = A_pos / (2.0 * C) if _okC else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if _okC else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
