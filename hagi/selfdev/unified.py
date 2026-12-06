@@ -794,7 +794,7 @@ class Unified:
             for r in self.ADAPTER_RANKS:  # по рангам (по умолчанию 1, 2, 4; A/B: ранг — свободная ёмкость волокна, C в orthoFiberAttn)
                 c = LowRankAdapter(bank.d, r, seed=0)  # кандидат ранга r с зерном 0
                 if base.r == r:  # ранг совпадает с текущим
-                    c.A, c.B = np.array(base.A), np.array(base.B)  # взять веса текущего адаптера
+                    c.A, c.B = np.array(base.A.detach().cpu().numpy() if hasattr(base.A, "detach") else base.A), np.array(base.B.detach().cpu().numpy() if hasattr(base.B, "detach") else base.B)  # взять веса текущего адаптера (тензор может быть на GPU: падало на cuda — critique-домены с адаптером не принимались)
                 cands.append(c)  # добавить кандидата
         # Проверка адаптера — на равномерной выборке не более ADAPTER_VAL_WINDOWS окон, а не на всех
         # позициях cut..n−1 (их десятки тысяч: это была самая дорогая фаза приёма — 32–61 с из ~85).
@@ -1549,7 +1549,7 @@ class Unified:
             m.active_fiber = prev  # вернуть
         best = int(_np2.argmax(w))  # лучшее волокно
         if return_probs:  # смесь вероятностей следующего байта
-            p_next = sum(float(w[k]) * probs[k][-1].double().numpy() for k in range(K))  # взвешенная смесь вероятностей последней позиции
+            p_next = sum(float(w[k]) * probs[k][-1].double().cpu().numpy() for k in range(K))  # взвешенная смесь вероятностей последней позиции
             return p_next, w  # смесь и веса
         return list(self.fibers.values())[best]  # лучшее волокно
 
