@@ -291,6 +291,7 @@ class HybridMuonAdamW:
         self.lr_muon, self.lr_adam = float(lr_muon), float(lr_adam)  # шаги
         self.momentum, self.wd, self.ns_iters = float(momentum), float(wd), int(ns_iters)  # прочее
         self._prev_g: dict[int, tuple[t.Tensor, t.Tensor]] = {}; self._lhat: dict[int, list] = {}; self.lr_clipped = 0  # прошлые градиенты/веса, скользящая гладкость L̂ по матрице, число клипов lr (TO-CODE 80)
+        self._acc: dict[int, t.Tensor] = {}  # суб-сеточный аккумулятор (float64 остаток ниже разрешения float32) по параметру: W·b + acc растёт ровно на шаг (TwoCutoffAccum.step_invariant)
         self.m_buf: list[t.Tensor] = [t.zeros_like(p) for p in self.mats]  # момент Muon
         self.v_m: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # первый момент AdamW
         self.v_v: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # второй момент AdamW
@@ -317,6 +318,17 @@ class HybridMuonAdamW:
         self._scale = float(scale)  # запомнить
 
     @staticmethod  # статический метод (без self)
+    def _accum_step(self, idx: int, p: t.Tensor, target: t.Tensor) -> None:  # записать target в p dtype без потери малых обновлений
+        """Суб-сеточный аккумулятор (Hagi.Runtime.TwoCutoffAccum): acc хранит дробную часть ниже разрешения p.dtype;
+        p ← round(p + acc); acc ← (p_new + acc) − p. После n шагов по r накопится ровно n·r (step_invariant)."""
+        acc = self._acc.get(idx)  # остаток или None
+        if acc is None or acc.shape != p.shape or acc.device != p.device:  # первого шага нет или форма изменилась (рост)
+            acc = t.zeros_like(target, dtype=t.float64) if target.dtype != t.float64 else t.zeros_like(target)  # нулевой остаток
+        want = target.double() + acc  # точное целевое значение
+        new = want.to(p.dtype)  # округление к сетке p
+        self._acc[idx] = want - new.double()  # остаток (float64)
+        p.copy_(new)  # записать округлённое
+
     def _proj_out(x: t.Tensor, Ul: t.Tensor | None, Ur: t.Tensor | None) -> t.Tensor:  # проекция на дополнение
         if Ul is None and Ur is None:  # БЫСТРЫЙ ПУТЬ: нет защиты — без арифметики (профиль: 1.08 млн вызовов = 108 с ingest; большинство весов без базиса)
             return x  # тот же тензор
@@ -369,7 +381,7 @@ class HybridMuonAdamW:
                 _ok = _lh <= 0.0 or cert_check(lr_m * _lh <= _c_eff, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}")  # шаг внутри теоремы?
                 if not _ok and MUON_LR_THEOREM:  # вне теоремы — клип шага (θ ← θ − (c_eff/L)·Δ)
                     self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; lr_m = min(lr_m, max(_c_eff, 0.0) / _lh)  # минимальный допустимый шаг (c_eff ≤ 0 ⇒ 0)
-                p.copy_((W - lr_m * delta).to(p.dtype))  # шаг
+                self._accum_step(idx, p, W - lr_m * delta)  # шаг через суб-сеточный аккумулятор (TwoCutoffAccum.step_invariant): малые обновления (клип lr) не теряются в float32
             b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
             ts = self.step_count  # номер шага
             for idx, p in enumerate(self.vecs):  # векторы и таблицы
@@ -388,7 +400,7 @@ class HybridMuonAdamW:
                 mh = self.v_m[idx] / (1.0 - b1 ** ts)  # коррекция смещения
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
-                p.copy_((p.float() - upd_v).to(p.dtype))  # записать
+                self._accum_step(len(self.mats) + idx, p, p.float() - upd_v)  # записать через аккумулятор
                 if (idx & 7) == 0:  # диагностика (не клип), каждая 8-я таблица: фактическая граница шага Adam по t (adam_step_bound: m_t² ≤ v_t ⇒ |upd| ≤ lr·√(1−β₂ᵗ)/(1−β₁ᵗ), при β₂ > β₁ множитель > 1)
                     cert_check(float(upd_v.abs().max()) <= lr_a * (1.0 - b2 ** ts) ** 0.5 / (1.0 - b1 ** ts) * (1.0 + 1e-6), "adam.step_bound", f"t={ts} max|upd|={float(upd_v.abs().max()):.3g} bound={lr_a * (1.0 - b2 ** ts) ** 0.5 / (1.0 - b1 ** ts):.3g}")  # шаг внутри границы?
                 d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99

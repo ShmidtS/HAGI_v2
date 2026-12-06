@@ -69,3 +69,19 @@ def test_nonfinite_loss_skips_step_and_stops():  # NaN-потеря: шаг не
     except (KeyError, RuntimeError): pass  # подмена не полностью совместима с carry — проверяются только веса
     assert all(t.equal(a, b) for a, b in zip(w0, m.params())), "NaN-шаг изменил веса"  # веса нетронуты
     m.forward_seq = real  # вернуть
+
+
+def test_subgrid_accumulator_keeps_tiny_updates():
+    """Суб-сеточный аккумулятор (TwoCutoffAccum.step_invariant): обновления ниже половины ulp float32
+    не теряются — после n шагов по r накоплено ровно n·r; наивная запись float32 теряет их целиком."""
+    import torch as t  # тензоры
+    from hagi.models.optimal_lm import HybridMuonAdamW as H  # оптимизатор
+    class _O:  # минимальный носитель
+        def __init__(self):  # аккумулятор пуст
+            self._acc = {}  # остатки
+        _accum_step = H._accum_step  # метод под тестом
+    r = 1e-11; p = t.full((2, 2), 0.1, dtype=t.float32); o = _O(); q = t.full((2, 2), 0.1, dtype=t.float32)  # шаг ниже ulp
+    for _ in range(1000):  # тысяча шагов
+        p.copy_((p.float() - t.tensor(r)).to(p.dtype)); o._accum_step(0, q, q.double() - r)  # наивно и через аккумулятор
+    assert abs(float(p[0, 0]) - 0.1) < 1e-9  # наивная запись: шаги потеряны
+    assert abs(float(q[0, 0]) - (0.1 - 1000 * r)) < 1e-11  # аккумулятор: ровно n·r
