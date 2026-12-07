@@ -82,7 +82,9 @@ def main() -> None:  # сессия
             if step == a.steps - 1:  # последний — эксперимент модели
                 e = sb.experiment("comprehension-vs-map", "r=[x*x for x in range(100000)]", "r=list(map(lambda x: x*x, range(100000)))")  # A/B: генератор списка против map
                 print("\n=== experiment ===", e, flush=True)  # итог
-        (ROOT / "checkpoints" / "sandbox_journal.jsonl").write_text(sb.journal_text(), encoding="utf-8")  # журнал рядом с отчётами
+        _jp = ROOT / "checkpoints" / "sandbox_journal.jsonl"  # журнал рядом с отчётами
+        _prev = _jp.read_text(encoding="utf-8") if _jp.exists() else ""  # прежние сессии
+        _jp.write_text(_prev + sb.journal_text(), encoding="utf-8")  # дополнить (сессии цикла и ручные накапливаются, а не затираются)
         print("\n[sandbox] журнал сохранён: checkpoints/sandbox_journal.jsonl", flush=True)  # путь
     finally: sb.close()  # убрать
 

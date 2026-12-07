@@ -363,6 +363,18 @@ def main() -> None:
                 print("  bypass cache: " + ("нет данных" if not _st or not sum(_st) else "попадания %.1f%% из %d строк" % (100.0 * _st[0] / sum(_st), sum(_st))), flush=True)  # доля попаданий
         except Exception as _te:  # ошибка трассировки
             print("    [selftrace] skipped: " + repr(_te)[:160], flush=True)  # причина пропуска
+  # ---- 5c. ИГРА МОДЕЛИ С СОБОЙ (та же периодичность): песочница с копией книги — модель выбирает самое удивительное ----
+        # модуль песочницы: save() запрещён флагом HAGI_SANDBOX; исходники только читаются; журнал — sandbox_journal.jsonl.
+        # Прежде песочница запускалась только вручную — журнал не рос с 12-01.
+        try:  # сбой игры не прерывает цикл
+            import os as _os, subprocess as _sp  # окружение и подпроцесс
+            _every = int(_os.environ.get("HAGI_SANDBOX_EVERY", _os.environ.get("HAGI_SELFTRACE_EVERY", "24")))  # период (приёмов)
+            if trace_counter > 0 and trace_counter % _every == 0:  # пора играть
+                _r = _sp.run([sys.executable, "-X", "utf8", "scripts/sandbox_play.py", "--ckpts", "--steps", "3", "--seed", str(trace_counter)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, env={**_os.environ})  # отдельный процесс: копия книги, GPU, изоляция
+                _out = (_r.stdout or "").strip().splitlines()  # строки вывода
+                print("  sandbox play: " + (" | ".join(l.strip() for l in _out[-4:]))[:600] if _out else ("код %s %s" % (_r.returncode, (_r.stderr or "")[-300:])), flush=True)  # итог игры
+        except Exception as _se:  # ошибка игры
+            print("    [sandbox] skipped: " + repr(_se)[:160], flush=True)  # причина пропуска
   # ---- сохранить состояние одной модели ----
         u.save()  # сохранить модель и книгу доменов
         save_state(st)  # сохранить состояние просмотра
