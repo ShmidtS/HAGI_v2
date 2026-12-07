@@ -1444,6 +1444,7 @@ class Unified:
         # Прогрев — только сертифицированными шагами: старт η* выводится из данных (dirMajorizer),
         # расширение — пока фактическое убывание положительно. Число шагов, lr и эпох НЕТ:
         # остановка — когда прирост лучшего holdout-выигрыша за шаг не превышает свою границу Бернштейна.
+        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else self._old_domains_ce_vec(exclude=source, max_domains=8))  # CE старых доменов (до 8) ДО прогрева: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
         best_ce, best_blk = before, {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшая CE = before; копия параметров блока
         n_eval = 1  # число состояний блока, оценённых на отложенной выборке
         tr = _np.arange(m.k, cut)  # обучающие начала: [k, cut)
@@ -1490,6 +1491,11 @@ class Unified:
         blk_numel = n_now - n_before_params  # число параметров нового блока
         mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
         mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
+        _anchor_post = self._old_domains_ce_vec(exclude=source, max_domains=8)[1]  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11))
+        _anchor_worst = float((_anchor_post - _anchor_pre).max()) if (getattr(self, "_vec_names", None) == _anchor_names and len(_anchor_pre) == len(_anchor_post)) else float("inf")  # наихудший рост старых (нат)
+        if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
+            m.blocks.pop()  # снять блок
+            return {"status": "HOLD_ANCHOR", "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": (None if _anchor_worst == float("inf") else round(_anchor_worst, 4))}  # блок отклонён по старым
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
             m.blocks.pop()                    # не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
