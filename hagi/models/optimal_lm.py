@@ -386,7 +386,8 @@ class HybridMuonAdamW:
                     _sgl_ = getattr(self, "_lhat_sigma", None)  # журнал σ̂ (‖Δg‖/√2 по парам с малым Δθ)
                     _lh_ = self._lhat.get(idx, [0.0, []])[0]  # текущая L̂ веса
                     _min_step = max(MUON_L_MIN_STEP, (2.0 * sorted(_sgl_)[len(_sgl_) // 2] / (MUON_KAPPA_L * max(_lh_, 1e-12))) if _sgl_ else 0.0)  # динамический порог: ‖Δθ‖ >= 2σ̂/(κ_L·L̂) — добавка шума к секущей <= κ_L·L̂ (TO-CODE 16b addendum, lmin_step_rule)
-                    _dth = float((W - _st[2]).norm()); _l = (float((g - _st[1]).norm()) / _dth) if _dth >= _min_step else None  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
+                    _dth = float((W - _st[2]).norm()); _dg2 = float((g - _st[1]).pow(2).sum())  # ‖Δθ‖² и ‖Δg‖²
+                    _l = ((max(_dg2 - (2.0 * sorted(_sgl_)[len(_sgl_) // 2] ** 2 if _sgl_ else 0.0), 0.0)) ** 0.5 / _dth) if _dth >= _min_step else None  # L̂² >= (‖Δg‖² − 2σ̂²)/‖Δθ‖²: вычитание энергии шума (TO-CODE 16k), наивная секущая ≥ √2σ/‖Δθ‖ растёт как 1/‖Δθ‖  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
                     if _l is not None:  # секущая валидна
                         _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(min(_l, MUON_L_CAP)); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум с потолком (робастность к выбросам)
                     else:  # ‖Δθ‖ ниже порога: разность градиентов — почти чистый шум батча (Δθ → 0 ⇒ ‖Δg‖ → 2σ): оценка σ̂ для диагноза сертификата
@@ -2009,6 +2010,16 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
 
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
+def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float) -> float:
+    """Производная мажоранты Bennett-mix g(η) = Σ_b min(f_b(η), h_b(η)) + 2η²ρD², где f_b = −ηA_b + Var_b/M_b²·(e^{ηM}−1−ηM),
+    h_b = −ηA_b + η²R²/8B (TO-CODE 16j, min_deriv_ne_min_derivs_at): (min f h)' = производная той ветви, что меньше
+    ПО ЗНАЧЕНИЮ (min f' h' давал корень правее argmin)."""
+    eM1 = t.exp(eta * M)  # e^{ηM} по образцам
+    fb = -eta * a_pos + (var / M ** 2) * (eM1 - 1.0 - t.log(eM1)); hb = -eta * a_pos + eta * eta * R2_sum / 8.0 / B  # значения веток
+    db = t.where(fb <= hb, (var / M) * (eM1 - 1.0), eta * R2_sum / 4.0 / B)  # производная меньшей ветви
+    return float((-a_pos + db).sum() + eta * 4.0 * rho * D_sq)  # Σ_b(−A_b + ветвь) + 4ηρD²
+
+
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
     """Один шаг по антиградиенту с АНАЛИТИЧЕСКОЙ длиной из квадратичного мажоризатора.
 
@@ -2073,8 +2084,8 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             # брала t.outer(_grid, _a_pos_b) СО ЗНАКОМ «+» — мажоранта была ≥ 0 всегда ⇒ HOLD majorant_nonneg на каждом шаге (рост блоков не делал ни шага: ce_after == ce_before в книге). Обе ветки производной строго возрастают и
             # пересекаются один раз ⇒ g' строго монотонна; корень ищется только при смене знака на скобке [0, η_cert], |ξ̂ − η*| ≤ η_cert/2^30
             def _gprime(_e: float) -> float:  # производная мажоранты в точке η = e
-                _eM1 = t.exp(_e * _M)  # e^{ηM} по образцам
-                return float((t.minimum(-_a_pos_b + (_var / _M) * (_eM1 - 1.0), -_a_pos_b + _e * R2_sum / 4.0 / B)).sum() + _e * 4.0 * rho * D_sq)  # g' = Σ_b min(−A_b + Var/M·(e^{ηM}−1), −A_b + ηR²/4B) + 4ηρD²: спуск −ηA, кривизна +
+                return bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq)  # модульная функция (тест)
+
             _hi = float(eta_cert); _lo = 0.0  # скобка [0, η_cert]
             if _gprime(0.0) >= 0.0:  # мажоранта не убывает в нуле — минимум в η = 0, спуск не сертифицирован
                 _eta_b = None  # шага нет
