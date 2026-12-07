@@ -66,7 +66,11 @@ def main() -> None:  # сессия
                     fp = r["file"] if (ROOT / r["file"]).exists() else "hagi/" + r["file"]; m = fp[:-3].replace("/", "."); fs = [d for d in sb.functions(fp) if d["name"] == r["func"]]  # функция (путь профиля — относительно hagi/)
                     if fs: cands.append((m, fs[0]["qual"], fs[0]["line"], fs[0]["end"]))  # кандидат
             if not cands:  # случайные
-                f = rnd.choice(allf); d = rnd.choice(sb.functions(f)); cands = [(f[:-3].replace("/", "."), d["qual"], d["line"], d["end"])]  # один
+                cands = []  # пока пусто
+                for _ in range(6):  # до 6 попыток найти файл с функциями
+                    f = rnd.choice(allf); _fns = sb.functions(f)  # файл и его функции
+                    if _fns: d = rnd.choice(_fns); cands = [(f[:-3].replace("/", "."), d["qual"], d["line"], d["end"])]; break  # один кандидат
+                if not cands: print("  шаг пропущен: кандидатов нет", flush=True); continue  # некуда идти
             rnd.shuffle(cands); cands = cands[:12]  # до 12 кандидатов
             if u is not None and len(cands) > 1:  # МОДЕЛЬ ВЫБИРАЕТ: самое удивительное
                 scored = sorted(((curiosity(u, m, q, l, e), m, q) for m, q, l, e in cands), reverse=True)  # по CE
