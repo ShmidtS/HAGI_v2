@@ -92,6 +92,18 @@ def t_no_grad_if(fn):
     return wrapper  # вернуть обёртку вместо метода
 
 
+def ef21_scale_support(a: "torch.Tensor") -> tuple[float, int]:
+    """Decoupled Hadamard-EF21 (TO-CODE 15s, ef21_scale_mean_min / ef21_topk_error_decomp): поддержка
+    k* = argmax_k (Σ_{i≤k}|m|_(i))²/k (минимум ошибки top-k E(k) = ‖m‖² − (Σ)²/k), масштаб
+    s* = mean_{i≤k*}|m|_(i) — минимум Σ(a − s)² по s на фиксированной поддержке. a — |m| вектором."""
+    import torch  # нейросетевая библиотека (локальный импорт — как в остальном модуле)
+    _a, _ = torch.sort(a, descending=True)  # отсортировать |m|_(1) ≥ … ≥ |m|_(n)
+    _k = torch.arange(1, _a.numel() + 1, device=_a.device, dtype=_a.dtype)  # ранги k = 1..n
+    _cs = torch.cumsum(_a, dim=0)  # накопленные суммы Σ_{i≤k}|m|_(i)
+    _kstar = int(torch.argmax(_cs * _cs / _k)) + 1  # k* — аргмаксимум (Σ)²/k
+    return float(_cs[_kstar - 1]) / _kstar, _kstar  # масштаб s* и поддержка k*
+
+
 class SemanticDistillHead:
     """Голова семантического выравнивания: при обучении модель приближает
     свои скрытые признаки к векторам учителя.
@@ -1630,13 +1642,17 @@ class CertifiedStepLM:
         # qTern с ФИКСИРОВАННЫМ масштабом (не подбирается под данные):
         # s* = 0.2·‖m‖_inf считается один раз и замораживается на всю
         # траекторию (хранится в self._ef21_s)
-        if self._ef21_s is None:  # масштаб ещё не задан
-            mi_all = t.cat([mi.reshape(-1) for mi in m])  # все m одним вектором
-            self._ef21_s = 0.2 * float(mi_all.abs().max())  # фиксированный масштаб s* = 0.2·max|m|
+        # Decoupled Hadamard-EF21 (TO-CODE 15s, ef21_scale_mean_min/ef21_topk_error_decomp): масштаб и
+        # поддержка разделены — s* = mean_{i<=k*}|m|_(i) на top-k* поддержке, k* = argmax_k (Σ_{i<=k}|m|_(i))²/k;
+        # наивный s = 0.2·‖m‖_∞ при выбросе зануляет все прочие координаты (ошибка 0.79 против 0.07–0.25).
+        _mi_all = t.cat([mi.reshape(-1) for mi in m])  # все m одним вектором
+        self._ef21_s, self._ef21_k = ef21_scale_support(_mi_all.abs())  # (s*, k*) по всем |m|
+        _thr = float(t.kthvalue(_mi_all.abs().flatten(), max(1, _mi_all.numel() - self._ef21_k + 1)).values) if self._ef21_k < _mi_all.numel() else -1.0  # порог поддержки: |m| < k-я по величине координата — вне top-k*
+        self._ef21_thr = _thr  # порог (диагностика)
         d = []  # квантованные направления по параметрам
         for mi in m:  # по параметрам
-            s = self._ef21_s  # фиксированный масштаб
-            d.append(s * t.sign(t.round(mi / (s + 1e-12))))  # тернарное значение d_i = s·sign(round(m_i/(s + 1e-12))) ∈ {−s, 0, +s}
+            s = self._ef21_s  # масштаб s*
+            d.append(s * t.sign(mi) * ((mi.abs() >= max(_thr, 0.5 * s - 1e-12)).to(mi.dtype)))  # тернарное значение: s·sign(m) на поддержке top-k* (|m| ≥ порог и ≥ s*/2), вне — 0
         # сертифицированный критерий вдоль d: A = ⟨m, d⟩ (согласованность с
         # направлением спуска), кривизна — по диапазону сдвига логитов
         # (JVP) вдоль направления −d
@@ -1688,7 +1704,7 @@ class CertifiedStepLM:
         rng, train, vce, make_batch = self._train_split(data, holdout,  # разбиение и помощники
                                                    holdout_seed)  # с заданным сидом
         e_res = [t.zeros_like(prm) for prm in self.params()]  # остатки ошибки e = 0
-        self._ef21_s = None  # масштаб квантования замораживается заново на траекторию
+        self._ef21_s = None; self._ef21_k = None; self._ef21_thr = None  # масштаб, поддержка и порог квантования пересчитываются по текущему m (15s)
         best = vce(); best_state = [q.detach().clone() for q in self.params()]  # лучшая CE хвоста и снимок весов
         certified_guarantee = 0.0  # сумма фактических снижений
         admits = rejects = 0  # счётчики принятых и отклонённых шагов

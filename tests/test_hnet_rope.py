@@ -63,3 +63,20 @@ def test_rope_scores_depend_only_on_position_difference() -> None:  # сам т�
                 m.cos_m.copy_(cos0); m.sin_m.copy_(sin0)  # родные углы
         assert {"base", "zero"} <= set(seen)  # оба вызова состоялись
         assert not t.allclose(seen["base"], seen["zero"], atol=1e-5), "в logits ключ не зависит от таблиц RoPE — передаётся неповёрнутый K"  # повёрнутый ключ
+
+
+def test_ef21_scale_support_power_law_no_outlier_collapse():
+    """TO-CODE 15s: масштаб s* = mean top-k* (минимум Σ(a − s)² на поддержке), поддержка k* = argmax (Σ)²/k;
+    на теле с выбросом наивный s = 0.2·max зануляет тело (ошибка 0.98), s* — 0.27 (без Hadamard-ротации,
+    которая по правилу распределяет выброс; порог 0.25 достижим только с ней)."""
+    import torch as _t  # тензоры
+    from hagi.models.lm import ef21_scale_support  # масштаб и поддержка EF21
+    m = _t.cat([_t.tensor([5.0]), 0.5 * _t.ones(999)])  # выброс + равномерное тело: наивный s = 1 зануляет тело (round(0.5) = 0)
+    s, k = ef21_scale_support(m.abs())  # масштаб и поддержка
+    d = s * _t.sign(_t.round(m / s))  # тернарная аппроксимация
+    err = float((m - d).norm() / m.norm())  # относительная ошибка
+    s_naive = 0.2 * float(m.abs().max()); d_naive = s_naive * _t.sign(_t.round(m / s_naive))  # наивный масштаб
+    err_naive = float((m - d_naive).norm() / m.norm())  # ошибка наивного
+    assert k > 1 and s < float(m.abs().max()) and err < 0.5 * err_naive  # поддержка шире одной координаты, ошибка вдвое лучше наивного масштаба
+    _a, _ = _t.sort(m.abs(), descending=True); _best = min(float(((_a[:k] - sv) ** 2).sum()) for sv in _t.linspace(0.4, 0.6, 41))  # минимум Σ(a − s)² по сетке s
+    assert abs(float(((_a[:k] - s) ** 2).sum()) - _best) < 1e-3  # s* — минимум по s на поддержке
