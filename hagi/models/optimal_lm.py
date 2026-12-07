@@ -387,7 +387,7 @@ class HybridMuonAdamW:
                     if _l is not None:  # секущая валидна
                         _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(min(_l, MUON_L_CAP)); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум с потолком (робастность к выбросам)
                     else:  # ‖Δθ‖ ниже порога: разность градиентов — почти чистый шум батча (Δθ → 0 ⇒ ‖Δg‖ → 2σ): оценка σ̂ для диагноза сертификата
-                        _sg = float((g - _st[1]).norm()) / 2.0  # оценка σ_batch по паре с малым Δθ
+                        _sg = float((g - _st[1]).norm()) / (2.0 ** 0.5)  # оценка σ_batch по паре с малым Δθ: ‖dg‖ = √2·σ (TO-CODE 16b: /2 занижает на 29 %)
                         self._lhat_sigma = getattr(self, "_lhat_sigma", []); self._lhat_sigma.append(_sg); del self._lhat_sigma[:-200]  # скользящий журнал (200 пар)
                     _st[0] += 1  # точка постарела на шаг
                     if _st[0] >= max(1, MUON_SECANT_SPAN):  # точка дальше SPAN шагов — заменить на текущую (храним одну точку, не окно из SPAN копий)
