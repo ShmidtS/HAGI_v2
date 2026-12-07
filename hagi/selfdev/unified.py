@@ -1444,7 +1444,8 @@ class Unified:
         # Прогрев — только сертифицированными шагами: старт η* выводится из данных (dirMajorizer),
         # расширение — пока фактическое убывание положительно. Число шагов, lr и эпох НЕТ:
         # остановка — когда прирост лучшего holdout-выигрыша за шаг не превышает свою границу Бернштейна.
-        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else self._old_domains_ce_vec(exclude=source, max_domains=8))  # CE старых доменов (до 8) ДО прогрева: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
+        _lv_save = (getattr(self, "_last_vec", None), getattr(self, "_vec_names", None), getattr(self, "_vec_bounds", None))  # одноразовый кэш ingest не портить: замер veto ниже пишет те же атрибуты
+        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=8)))  # CE старых доменов (до 8) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
         best_ce, best_blk = before, {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшая CE = before; копия параметров блока
         n_eval = 1  # число состояний блока, оценённых на отложенной выборке
         tr = _np.arange(m.k, cut)  # обучающие начала: [k, cut)
@@ -1491,7 +1492,9 @@ class Unified:
         blk_numel = n_now - n_before_params  # число параметров нового блока
         mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
         mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
-        _anchor_post = self._old_domains_ce_vec(exclude=source, max_domains=8)[1]  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
+        _r_post = self._old_domains_ce_vec(exclude=source, max_domains=8); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
+        for _nm, _vl in zip(("_last_vec", "_vec_names", "_vec_bounds"), _lv_save):  # вернуть атрибуты ingest как были (отсутствовавшие — удалить)
+            (setattr(self, _nm, _vl) if _vl is not None else (delattr(self, _nm) if hasattr(self, _nm) else None))  # восстановить либо снять
         _anchor_worst = (float((_anchor_post - _anchor_pre).max()) if (_anchor_pre is not None and _anchor_post is not None and list(getattr(self, "_vec_names", [])) == _anchor_names and len(_anchor_pre) == len(_anchor_post)) else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост старых (нат); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
