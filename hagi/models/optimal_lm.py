@@ -386,6 +386,9 @@ class HybridMuonAdamW:
                     _dth = float((W - _st[2]).norm()); _l = (float((g - _st[1]).norm()) / _dth) if _dth >= MUON_L_MIN_STEP else None  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
                     if _l is not None:  # секущая валидна
                         _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(min(_l, MUON_L_CAP)); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум с потолком (робастность к выбросам)
+                    else:  # ‖Δθ‖ ниже порога: разность градиентов — почти чистый шум батча (Δθ → 0 ⇒ ‖Δg‖ → 2σ): оценка σ̂ для диагноза сертификата
+                        _sg = float((g - _st[1]).norm()) / 2.0  # оценка σ_batch по паре с малым Δθ
+                        self._lhat_sigma = getattr(self, "_lhat_sigma", []); self._lhat_sigma.append(_sg); del self._lhat_sigma[:-200]  # скользящий журнал (200 пар)
                     _st[0] += 1  # точка постарела на шаг
                     if _st[0] >= max(1, MUON_SECANT_SPAN):  # точка дальше SPAN шагов — заменить на текущую (храним одну точку, не окно из SPAN копий)
                         _st = None  # новая точка
@@ -393,7 +396,8 @@ class HybridMuonAdamW:
                     self._prev_g[idx] = [0, g.detach().clone(), W.detach().clone()]  # новая точка окна
                 _lh = MUON_KAPPA_L * self._lhat.get(idx, [0.0, []])[0]  # L̂ с запасом
                 _dn2 = float((delta * delta).sum()); _c_eff = float((delta * g).sum()) / _dn2 if _dn2 > 0 else 0.0  # фактический gain направления
-                _ok = _lh <= 0.0 or cert_check(lr_m * _lh <= _c_eff, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}")  # шаг внутри теоремы?
+                _sgl = getattr(self, "_lhat_sigma", None); _sg_med = (sorted(_sgl)[len(_sgl) // 2] if _sgl else None)  # медианная оценка σ_batch (диагноз: вклад шума в секущую 2σ/‖Δθ‖)
+                _ok = _lh <= 0.0 or cert_check(lr_m * _lh <= _c_eff, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}" + ("" if _sg_med is None else f" sigma_hat={_sg_med:.3g}"))  # шаг внутри теоремы?
                 if not _ok and MUON_LR_THEOREM:  # вне теоремы — клип шага (θ ← θ − (c_eff/L)·Δ)
                     self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; lr_m = min(lr_m, max(_c_eff, 0.0) / _lh)  # минимальный допустимый шаг (c_eff ≤ 0 ⇒ 0)
                 if DUAL_TRUST and _lh > 0.0 and _ok: _dE_cert += max(0.0, lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh))  # ΔE ≥ η‖Δ‖²·(c_eff − ηL̂/2) ≥ η‖Δ‖²c_eff/2 при η·L̂ ≤ c_eff (muon_direction_descent)
