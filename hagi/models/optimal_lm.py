@@ -746,6 +746,7 @@ class HagiOptimalLM:
         """Записать в словарь наблюдение «за key идёт nxt»: первый раз — новая запись,
         повтор того же — счёт успехов +1, отказ — счёт отказов +1 (отдельно); запись сбойная, когда отказов не меньше успехов
         (мнение книги сильнее одного противоречия; доказательность n не обнуляется)."""
+        self._bypass_ver = getattr(self, "_bypass_ver", 0) + 1  # версия словарей (кэш bypass_apply недействителен после любого наблюдения)
         e = d.get(key)  # запись контекста
         if e is None:  # контекст новый
             d[key] = [nxt, 1, False]  # предсказание, один успех, без сбоя
@@ -878,30 +879,41 @@ class HagiOptimalLM:
         (5-байтовый словарь), иначе по t−2..t (3-байтовый). Строго причинно; вне словаря — 0."""
         if self.bypass_boost == 0 or getattr(self, "_trunk_mask", False) or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # выключен, маскированный проход ствола (TO-CODE 51) или пуст
             return lg  # без изменений
-        xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
         formula = boost < 0  # режим формулы β* (по позиции)
+        xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         if formula: pass  # формула: цель уверенности по позиции — из счётчика словаря (калибровка), постоянные ε не нужны
+        _ver = (getattr(self, "_bypass_ver", 0), boost, id(self.bypass_t5), id(self.bypass_t3), id(self.bypass_l))  # версия словарей и режим
+        if getattr(self, "_bypass_cache", None) is None or self._bypass_cache[0] != _ver: self._bypass_cache = (_ver, {})  # новый кэш строк (окна старых доменов меряются многократно за приём при неизменных словарях)
+        _cache = self._bypass_cache[1]  # строка-байты -> (cols, preds, w, epses) для позиций строки
 
-        rows, cols, preds, vals, epses = [], [], [], [], []  # индексы, значения прибавки и цель уверенности по позиции
+        rows, cols, preds, w_, epses = [], [], [], [], []  # индексы, веса словаря и цель уверенности по позиции
         t3l = self.bypass_l  # дальний словарь
         for b in range(xs.shape[0]):  # по строкам пакета
             row = xs[b].tobytes()  # байты строки подряд
+            _hit = _cache.get(row)  # та же строка при тех же словарях уже разбиралась
+            if _hit is not None:  # готовые ответы
+                _c0 = len(cols)  # смещение по индексам
+                cols.extend(_hit[0]); preds.extend(_hit[1]); w_.extend(_hit[2]); epses.extend(_hit[3]); rows.extend([b] * len(_hit[0]))  # вставить ответы строки
+                continue  # следующая строка
+            _c0 = len(cols)  # начало ответов этой строки
             for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
                 k5_, k3_ = row[i - 4:i + 1], row[i - 2:i + 1]  # ключи 5- и 3-байтовый
                 e = t5.get(k5_)  # запись 5-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * self.bypass_rel(e, k5_))  # цель = 1 − w·c(n): надёжность c(n) = δ^(1/n) — Clopper–Pearson при нуле отказов (n успехов исключают отказ ≥ ε лишь с уверенностью 1 − δ^n)  # вес 5-байтового (прибавка — ниже)
+                    rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * self.bypass_rel(e, k5_))  # цель = 1 − w·c(n): надёжность c(n) = δ^(1/n) — Clopper–Pearson при нуле отказов (n успехов исключают отказ ≥ ε лишь с уверенностью 1 − δ^n)  # вес 5-байтового (прибавка — ниже)
                     continue  # 3-байтовый не спрашивается
                 if i >= BYPASS_L - 1:  # есть 24-байтовый контекст
                     kl_ = row[i - BYPASS_L + 1:i + 1]; e = t3l.get(kl_)  # дальний словарь
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый (слабые записи n < MIN не участвуют: A/B — калибровка вниз по одному голосу ВРЕДИТ: old CE 2.00 -> 2.08, worst 0.05 -> 0.35; CE inf на расходящихся прогнозах)
-                        rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * self.bypass_rel(e, kl_)); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
+                        rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * self.bypass_rel(e, kl_)); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
                 e = t3.get(k3_)  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); vals.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * self.bypass_rel(e, k3_))  # цель = 1 − w·c(n)  # вес 3-байтового
+                    rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * self.bypass_rel(e, k3_))  # цель = 1 − w·c(n)  # вес 3-байтового
+            if len(_cache) < 200000: _cache[row] = (cols[_c0:], preds[_c0:], w_[_c0:], epses[_c0:])  # запомнить ответы строки (потолок 200 тыс. строк)
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
+        vals = [boost * v for v in w_]  # константный режим: прибавка = boost · вес словаря (формула ниже пересчитает по позициям)
         if formula:  # искомая прибавка к логиту словаря по позиции (BypassBoost.prob_S_boost): β* = ln(1−ε) + ln(Z − Z_S) − ln ε − ln Z_S, где Z_S = e^{lg[pred]}, Z = Σ e^{lg}
             with t.no_grad():  # без графа
                 _r = t.as_tensor(rows, device=lg.device); _c = t.as_tensor(cols, device=lg.device); _p = t.as_tensor(preds, device=lg.device)  # индексы ответов
@@ -910,12 +922,11 @@ class HagiOptimalLM:
                 _log_zother = (_zs + t.log((1.0 / _ps.clamp(1e-30, 1.0) - 1.0).clamp_min(1e-30)))  # ln Z¬S = ln Z_S + ln(1/P(S) − 1), весь расчёт в лог-области: прежнее exp(Σ lg) переполнялось при |lg| > 88 (inf − inf = NaN в контроле — ns_0941/ns_0951)
                 _eps = t.as_tensor(epses, device=lg.device, dtype=t.float32)  # цель по позициям
                 beta = t.log1p(-_eps) + _log_zother - t.log(_eps) - _zs  # β* по позиции
-                _w = t.as_tensor(vals, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
+                _w = t.as_tensor(w_, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
                 _add = beta  # прибавка = β* без веса: вес словаря входит в ЦЕЛЬ (ε_w = 1 − w(1−ε)), поэтому P(S) = w(1−ε) точно (замечание 16b: ln w в логите занижал бы цель)
                 ps = t.sigmoid((_zs + _add) - _log_zother)  # P(S) после прибавки (лог-область)
                 cert_check(bool((ps - (1.0 - _eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
                 vals = _add.clamp_min(0.0).tolist()  # отрицательная прибавка (словарь и так увереннее цели) — не убавлять
-        if not formula: vals = [boost * v for v in vals]  # константный режим: прибавка = boost · вес словаря
         delta = t.zeros_like(lg)  # прибавка — тензор той же формы
         delta[rows, cols, preds] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # записать прибавки
         return lg + delta  # логиты с обходом
