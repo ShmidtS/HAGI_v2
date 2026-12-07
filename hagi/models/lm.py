@@ -120,6 +120,11 @@ class SemanticDistillHead:
         строк; генератор создаётся на том же устройстве, потому что для
         тензора на CUDA процессорный генератор давал ошибку."""
         import torch  # нейросетевая библиотека
+        if self.proj is not None and self.proj.shape[0] != hidden_dim:  # ширина модели выросла (widen): матрица под старую ширину
+            _old = self.proj.shape[0]  # прежняя ширина
+            _new = torch.zeros(hidden_dim, self.proj.shape[1], device=self.proj.device, dtype=self.proj.dtype)  # расширенная матрица
+            _new[:_old] = self.proj.detach()  # старые строки — как были (новые оси — нулевые строки: предсказание не меняется, Net2Widen)
+            _new.requires_grad_(True); self.proj = _new  # заменить
         if self.proj is None:  # матрица ещё не построена
             self.proj = torch.zeros(hidden_dim, self.teacher_dim,  # нулевая матрица hidden_dim x teacher_dim
                                     device=device, dtype=dtype)  # на устройстве device с типом dtype

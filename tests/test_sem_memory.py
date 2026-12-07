@@ -45,6 +45,19 @@ def test_nan_row_is_not_stored():  # регрессия: NaN в скрытом �
     assert np.isfinite(p.sem_M[: p.sem_len]).all()  # в памяти нет NaN/inf
 
 
+def test_align_proj_grows_with_model_width():  # регрессия: semantic skipped «mat1 and mat2 shapes cannot be multiplied (8x104 and 72x768)»
+    import torch  # тензоры
+    from hagi.models.lm import SemanticDistillHead as _Head  # голова выравнивания
+    h = _Head(72)  # голова при ширине модели 72
+    h._ensure_proj(72, "cpu", torch.float32)  # построить proj 72×768
+    before = h.proj.detach().clone()  # прежняя матрица
+    h._ensure_proj(104, "cpu", torch.float32)  # модель выросла до 104: proj обязан расшириться
+    assert h.proj.shape == (104, 768) and torch.equal(h.proj.detach()[:72], before)  # форма новая, старые строки неизменны
+    assert not h.proj.detach()[72:].any()  # новые строки — нули: предсказание h·proj не меняется
+    h._ensure_proj(104, "cpu", torch.float32)  # повторный вызов при той же ширине
+    assert torch.equal(h.proj.detach(), torch.cat([before, torch.zeros(32, 768)]))  # ничего не пересоздаётся
+
+
 def test_k_zero_disables_memory():  # выключение
     m = _model(); src = (bytes(range(0, 256, 7)) * 40)[:1500]  # шаблон
     old = os.environ.get("HAGI_SEM_K"); os.environ["HAGI_SEM_K"] = "0"  # выключить память
