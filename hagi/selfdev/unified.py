@@ -303,7 +303,7 @@ class Unified:
         # Повтор ВСЕХ доменов против забывания (накопительная книга). Явный
         # целочисленный replay_cap оставлен только для быстрых тестов.
         parts = []  # байты старых доменов для повтора
-        if _first and hasattr(self.model, "b_out") and len(data) >= 1024:  # первый домен книги (после отбраковки вырожденных и бинарных): стартовое смещение логитов — априорное
+        if _first and hasattr(self.model, "b_out"):  # первый домен книги (после отбраковки вырожденных и бинарных): стартовое смещение логитов — априорное
             # PriorInit (TO-CODE 14i, softmax_log_eq/prior_init_start_ce): b_out = log π_α ⇒ при прочих нулях стартовый
             # CE = H(π_α) ≤ ln V (uniform init даёт ln 256 = 5.545; на тексте H(unigram) ≈ 3.0–3.5 — минус 2–2.5 нат без шага).
             # π_α = (1−α)·f + α/V, α = 0.22 (сглаживание); только для свежей книги — обученная модель b_out уже выучила.
@@ -592,6 +592,15 @@ class Unified:
         # обучения). Поле ce — CE на хвосте склеенного потока повторов всех доменов; оно
         # не измеряет перенос: в рабочей книге ce 0.78..1.63 при tail_ce 3.2..4.9.
         entry["tail_ce"] = self._tail_ce(data)  # CE на хвосте нового домена после обучения
+        if widen.get("status") == "GROW" and new_ce_before is not None and entry["tail_ce"] is not None:  # рост принят по потенциалу (rho_free): TO-CODE 14p требует, чтобы он был оплачен
+            # последующим обучением: dE >= 2·λ_B·δB (составное widen → opt; widen с gain = 0 поднимает Ψ₄ ровно на λ_B·δB — не шаг).
+            # δB в натах — как цена блока роста: λ_M·Δnumel/numel (ADMIT_MEM_COST); dE — перенос на хвосте домена (до − после).
+            _P = sum(q.numel() for q in self.model.params())  # число параметров после приёма
+            _dE = float(new_ce_before - entry["tail_ce"])  # измеренный выигрыш (нат)
+            _thr = 2.0 * self.ADMIT_MEM_COST * widen.get("dparams", 0) / max(1, _P)  # порог: 2·λ_B·δB
+            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr)}  # итог оплаты роста
+            if _dE < _thr:  # рост не оплачен обучением
+                self._WIDEN_UNPAID = getattr(self, "_WIDEN_UNPAID", 0) + 1  # счётчик (откат widen необратим при RMSNorm: обнуление новых осей меняет rms старых — Net2Shrink 14l верен только для линейных слоёв)
         entry["old_ce"] = old_ce  # записать CE на старых доменах
         entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
         entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному
@@ -660,6 +669,7 @@ class Unified:
             "old_ce": entry.get("old_ce"),  # CE на старых доменах
             "old_ce_pre": old_ce_pre,  # CE на старых доменах ДО приёма (накопление знаний: должна снижаться от чанка к чанку)
             "new_ce_before": new_ce_before,  # CE нового домена до обучения (перенос)
+            "widen_paid": entry.get("widen_paid"),  # оплачен ли рост обучения (TO-CODE 14p): dE против 2·λ_B·δB
             "growth": growth,  # итог роста ёмкости
             "widen": widen,  # итог авто-роста ширины по насыщению GPM
             "merge": merge,  # итог слияния доменов
@@ -1345,7 +1355,8 @@ class Unified:
         _wide = self._snapshot_wide()  # снимок банка/волокон/GPM/dim ДО роста: откат модели не сужает их обратно (RuntimeError 8192x64 @ 72x1)
         info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
         rho1, _ = self._rho_free(data); self._last_rho_free = rho1  # потенциал ПОСЛЕ роста (TO-CODE 55: шаг с drop = 0 и ценой > 0 принимается только при dV̂ < 0 — здесь rho_free должен вырасти)
-        rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
+        _n0 = sum(q.numel() for q in _backup.params())  # число параметров до роста (снимок)
+        rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], dparams=max(0, info["params"] - _n0), rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
         if rho1 is not None and rho1 < max(rho + 1e-9, self.WIDEN_MIN_RHO):  # свободная доля не выросла (или не достигла минимального уровня: расширение не выводит из насыщения): шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const; WIDEN_MIN_RHO — FREE)
             self.model = _backup; self.model.sync_device(); self._restore_wide(_wide); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
             rep.update(status="ROLLBACK", reason="dV_hat_not_negative", d=[int(_backup.dim), int(_backup.dim)]); self.domains.setdefault(source, {})["widen_tried"] = [int(_backup.dim), int(_backup.dim + delta), round(rho, 4)]; return rep  # попытка запомнена: на этой ширине по этому домену больше не расширять
