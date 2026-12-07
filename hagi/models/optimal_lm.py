@@ -383,7 +383,10 @@ class HybridMuonAdamW:
                 # на SPAN шагов дальше: Δθ в SPAN раз больше, вклад шума в SPAN раз меньше. MUON_SECANT_SPAN = 1 — прежнее.
                 _st = self._prev_g.get(idx)  # [возраст точки в шагах, градиент, веса] либо None
                 if _st is not None:  # есть точка окна
-                    _dth = float((W - _st[2]).norm()); _l = (float((g - _st[1]).norm()) / _dth) if _dth >= MUON_L_MIN_STEP else None  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
+                    _sgl_ = getattr(self, "_lhat_sigma", None)  # журнал σ̂ (‖Δg‖/√2 по парам с малым Δθ)
+                    _lh_ = self._lhat.get(idx, [0.0, []])[0]  # текущая L̂ веса
+                    _min_step = max(MUON_L_MIN_STEP, (2.0 * sorted(_sgl_)[len(_sgl_) // 2] / (MUON_KAPPA_L * max(_lh_, 1e-12))) if _sgl_ else 0.0)  # динамический порог: ‖Δθ‖ >= 2σ̂/(κ_L·L̂) — добавка шума к секущей <= κ_L·L̂ (TO-CODE 16b addendum, lmin_step_rule)
+                    _dth = float((W - _st[2]).norm()); _l = (float((g - _st[1]).norm()) / _dth) if _dth >= _min_step else None  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
                     if _l is not None:  # секущая валидна
                         _h = self._lhat.setdefault(idx, [0.0, []]); _h[1].append(min(_l, MUON_L_CAP)); del _h[1][:-50]; _h[0] = max(_h[1])  # скользящий максимум с потолком (робастность к выбросам)
                     else:  # ‖Δθ‖ ниже порога: разность градиентов — почти чистый шум батча (Δθ → 0 ⇒ ‖Δg‖ → 2σ): оценка σ̂ для диагноза сертификата
