@@ -100,6 +100,7 @@ def test_widen_paid_block_runs_on_grow(tmp_path, monkeypatch):
     u.ingest("d1", data, epochs=1, repeat=1)  # приём: блок widen_paid должен отработать
     wp = u.domains["d1"].get("widen_paid")  # итог оплаты роста
     assert wp is not None and set(wp) == {"dE", "threshold", "ok"} and wp["threshold"] > 0  # записан с порогом 2·λ_B·δB > 0
+    assert getattr(u, "_widen_undo", None) is None  # одноразовый снимок расширения снят (приём не откатан — расширение остаётся)
 
 
 def test_adapter_warmup_improves_residual_and_keeps_trunk(tmp_path, monkeypatch):

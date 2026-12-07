@@ -569,6 +569,11 @@ class Unified:
         accept_ad = self._accept_via_adapter(source, data, entry, rolled_back)  # приём через доменное волокно (ствол откатан, волокно сертифицировало выигрыш)
         if accept_ad is not None: rolled_back = False; entry["rolled_back"] = False; entry["ce"] = accept_ad["ce"]  # COMMIT через волокно: CE домена = ствол ⊕ волокно
         entry["accept_via"] = ("adapter" if accept_ad is not None else ("trunk" if not rolled_back else None))  # путь приёма: ствол, волокно или откат
+        _wu = getattr(self, "_widen_undo", None); self._widen_undo = None  # расширение этого приёма (снимок до роста), одноразово
+        if rolled_back and _wu is not None:  # приём откатан, а widen в нём был принят: widen без последующего opt — не Ψ₄-шаг (TO-CODE 14p/14s: откат расширения)
+            self.model = _wu[0]; self.model.sync_device(); self._restore_wide(_wu[1])  # модель до роста (логиты совпадают: рост функционально сохраняющий) и структуры ширины
+            entry["widen_rolled_back"] = True; entry["widen_paid"] = {"dE": 0.0, "threshold": entry.get("widen_paid", {}).get("threshold"), "ok": False}  # рост снят: оплачен не был
+            self.domains.setdefault(source, {})["widen_tried"] = [int(_wu[0].dim), int(self.model.dim)]  # как в ROLLBACK по dV̂: этот домен расширение не оправдал
         # δ-бюджет как реальный ledger (DeltaChannel/UnifiedThreshold.unified_gate_bonf): каждый принятый шаг тратит α/n_dom; остаток — в записи
         _n_dom = max(1, sum(1 for e_ in self.domains.values() if isinstance(e_, dict) and e_.get("ce") is not None)); _alpha_step = self.DELTA_TOTAL / _n_dom  # цена шага
         _prev = self.domains.get(source) if isinstance(self.domains.get(source), dict) else {}  # прежняя запись этого домена (повторный приём заменяет, а не добавляет шаг)
@@ -1354,11 +1359,12 @@ class Unified:
         _backup = self._snapshot_model(m)  # снимок модели ДО расширения (откат по dV̂: узкую модель из широкой копированием не восстановить)
         _wide = self._snapshot_wide()  # снимок банка/волокон/GPM/dim ДО роста: откат модели не сужает их обратно (RuntimeError 8192x64 @ 72x1)
         info = self.grow_width_optimal(delta)  # точное расширение: логиты не меняются
+        self._widen_undo = (_backup, _wide)  # снимок до роста: если приём с этим widen будет откатан — расширение снимается (TO-CODE 14p)
         rho1, _ = self._rho_free(data); self._last_rho_free = rho1  # потенциал ПОСЛЕ роста (TO-CODE 55: шаг с drop = 0 и ценой > 0 принимается только при dV̂ < 0 — здесь rho_free должен вырасти)
         _n0 = sum(q.numel() for q in _backup.params())  # число параметров до роста (снимок)
         rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], dparams=max(0, info["params"] - _n0), rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
         if rho1 is not None and rho1 < max(rho + 1e-9, self.WIDEN_MIN_RHO):  # свободная доля не выросла (или не достигла минимального уровня: расширение не выводит из насыщения): шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const; WIDEN_MIN_RHO — FREE)
-            self.model = _backup; self.model.sync_device(); self._restore_wide(_wide); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
+            self._widen_undo = None; self.model = _backup; self.model.sync_device(); self._restore_wide(_wide); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
             rep.update(status="ROLLBACK", reason="dV_hat_not_negative", d=[int(_backup.dim), int(_backup.dim)]); self.domains.setdefault(source, {})["widen_tried"] = [int(_backup.dim), int(_backup.dim + delta), round(rho, 4)]; return rep  # попытка запомнена: на этой ширине по этому домену больше не расширять
 
         # Замер (живая книга, ns_0223): после расширения на 8 rho_free 0.173 -> 0.214 -> 0.184 — порог не достигнут, и без
