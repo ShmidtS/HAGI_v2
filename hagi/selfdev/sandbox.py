@@ -124,7 +124,9 @@ class Sandbox:  # песочница
 
     def trace(self, qualname: str, inputs: dict[str, Any] | None = None, max_lines: int = 40) -> dict[str, Any]:  # трассировка ЛЮБОЙ функции/метода
         found = self.find_function(qualname)  # найти
-        if not found: return {"error": "не найдена", "qualname": qualname}  # отказ
+        if not found:  # не найдена
+            self.journal({"event": "trace_error", "func": qualname, "error": "не найдена"})  # журнал
+            return {"error": "не найдена", "qualname": qualname}  # отказ
         mod, fn = found  # модуль и имя (Класс.имя для метода)
         cls = None  # класс
         if "." in fn: cls, fn = fn.split(".", 1)  # метод
@@ -133,11 +135,18 @@ class Sandbox:  # песочница
             if cls is not None:  # метод класса
                 C = getattr(M, cls)  # класс
                 if C.__name__ == "Unified" and not self.has_ckpts: return {"error": "Unified требует книгу: запустите с --ckpts (копия в песочнице)", "module": mod, "func": qualname}  # отказ без книги
-                try: obj = C.load() if (C.__name__ == "Unified" and self.has_ckpts) else C()  # экземпляр (Unified — из копии)
-                except Exception as e: return {"error": "конструктор: " + repr(e)[:200], "module": mod, "func": qualname}  # сбой
+                try:  # экземпляр (Unified — из копии); обязательные параметры конструктора — синтетические по аннотациям/именам (_gen)
+                    import inspect as _ins  # сигнатура
+                    _req = [(n_, p_.annotation) for n_, p_ in _ins.signature(C.__init__).parameters.items() if n_ != "self" and p_.default is p_.empty and p_.kind in (p_.POSITIONAL_ONLY, p_.POSITIONAL_OR_KEYWORD)]  # обязательные
+                    obj = C.load() if (C.__name__ == "Unified" and self.has_ckpts) else C(*[self._gen(n_, a_, i_) for i_, (n_, a_) in enumerate(_req)])  # экземпляр (было C() — TypeError на классах с обязательными аргументами: NeuralFiber, ANFCandidate, ...)
+                except Exception as e:  # сбой конструктора
+                    self.journal({"event": "trace_error", "module": mod, "func": qualname, "error": ("конструктор: " + repr(e))[:200]})  # журнал: неудачная попытка — тоже событие игры
+                    return {"error": "конструктор: " + repr(e)[:200], "module": mod, "func": qualname}  # сбой
                 f = getattr(obj, fn)  # метод
             else: f = getattr(M, fn)  # функция модуля
-        except Exception as e: return {"error": repr(e)[:300], "module": mod, "func": qualname}  # сбой импорта
+        except Exception as e:  # сбой импорта
+            self.journal({"event": "trace_error", "module": mod, "func": qualname, "error": repr(e)[:200]})  # журнал
+            return {"error": repr(e)[:300], "module": mod, "func": qualname}  # сбой импорта
         sig = inspect.signature(f)  # сигнатура
         args = []  # позиционные
         for i, (nm, p) in enumerate(sig.parameters.items()):  # по параметрам
