@@ -1295,12 +1295,16 @@ class Unified:
         gpm = {k: {n: U.detach().clone() for n, U in d.items()} for k, d in (("gpm_left", getattr(self.model, "gpm_left", None) or {}), ("gpm_right", getattr(self.model, "gpm_right", None) or {}))}  # базисы
         return {"bank_d": None if bank is None else bank.d, "ads": ads, "fibs": fibs, "gpm": gpm, "dim": getattr(self, "dim", None)}  # снимок
     def _restore_wide(self, snap: dict) -> None:  # восстановить структуры ширины после отката расширения (модель уже сужена копией)
-        import torch as _t  # локальный импорт
+        import numpy as _np, torch as _t  # локальные импорты
         bank = getattr(self, "adapter_bank", None)  # банк
         if bank is not None and snap["bank_d"] is not None:  # был банк
             bank.d = snap["bank_d"]  # прежняя ширина
             for k, (A, B) in snap["ads"].items():  # по доменам
                 if k in bank._adapters: bank._adapters[k].A, bank._adapters[k].B = A, B  # прежние веса
+            for k, ad in bank._adapters.items():  # адаптеры, появившиеся ПОСЛЕ роста (домен этого приёма): в снимке их нет — усечь новые оси
+                if k in snap["ads"]: continue  # восстановлен из снимка
+                if ad.A.shape[-1] > bank.d: ad.A = ad.A[..., :bank.d].copy() if isinstance(ad.A, _np.ndarray) else ad.A[..., :bank.d].clone()  # A: (r, d) — убрать новые столбцы
+                if ad.B.shape[0] > bank.d: ad.B = ad.B[:bank.d].copy() if isinstance(ad.B, _np.ndarray) else ad.B[:bank.d].clone()  # B: (d, r) — убрать новые строки
         for nm, fb in getattr(self, "fibers", {}).items():  # по волокнам
             for f, q in snap["fibs"].get(nm, {}).items(): setattr(fb, f, q)  # прежние тензоры
         for k in ("gpm_left", "gpm_right"):  # базисы GPM: словари заменяются целиком (новые координаты отбрасываются)

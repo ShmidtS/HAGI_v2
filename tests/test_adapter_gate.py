@@ -103,6 +103,23 @@ def test_widen_paid_block_runs_on_grow(tmp_path, monkeypatch):
     assert getattr(u, "_widen_undo", None) is None  # одноразовый снимок расширения снят (приём не откатан — расширение остаётся)
 
 
+def test_restore_wide_truncates_adapters_created_after_growth():
+    """Регрессия (живой цикл, ns_1377): widen откатывался вместе с приёмом, но адаптер домена,
+    созданный уже ПОСЛЕ роста, оставался шире банка -> grow_width_optimal на следующем widen:
+    ValueError could not broadcast (2,152) into (2,144)."""
+    u = object.__new__(U.Unified); u.model = type("_M", (), {"gpm_left": {}, "gpm_right": {}})()  # пустой экземпляр: нужны только _restore_wide и модель-заглушка (пустые базисы GPM)
+    from hagi.base.trunk_ops import AdapterBank  # банк доменных адаптеров
+    u.adapter_bank = AdapterBank(4, r=2)  # банк ширины 4
+    u.adapter_bank.get("old")  # старый адаптер (ширина 4)
+    snap = u._snapshot_wide()  # снимок до роста
+    u.adapter_bank.d = 6  # рост 4 -> 6
+    from hagi.base.trunk_ops import LowRankAdapter  # адаптер низкого ранга
+    u.adapter_bank._adapters["new"] = LowRankAdapter(6, 2)  # адаптер, появившийся после роста (ширина 6)
+    u._restore_wide(snap)  # откат роста
+    assert u.adapter_bank._adapters["new"].A.shape[-1] == 4 and u.adapter_bank._adapters["new"].B.shape[0] == 4  # усечён до ширины банка
+    assert u.adapter_bank._adapters["old"].A.shape[-1] == 4  # старый — из снимка
+
+
 def test_adapter_warmup_improves_residual_and_keeps_trunk(tmp_path, monkeypatch):
     """Тело выучило закон «байты 0..255 по кругу» (CE ≈ 0.52 — не идеал). Замер: 3 шага warm-up — HOLD
     (недообучен, gain < радиуса); 60 шагов (ortho-fiber warm-up по теории FunctionPreservingGrowth.WarmUp,
