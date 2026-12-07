@@ -892,6 +892,9 @@ class HagiOptimalLM:
         for b in range(xs.shape[0]):  # по строкам пакета
             row = xs[b].tobytes()  # байты строки подряд
             _hit = _cache.get(row)  # та же строка при тех же словарях уже разбиралась
+            _st = getattr(self, "_bypass_cache_stat", None)  # счётчик попаданий/промахов (TO-CODE 15a: hit-rate h против порога c/Δ)
+            if _st is None: _st = self._bypass_cache_stat = [0, 0]  # [попадания, промахи]
+            _st[int(_hit is None)] += 1  # учесть
             if _hit is not None:  # готовые ответы
                 _c0 = len(cols)  # смещение по индексам
                 cols.extend(_hit[0]); preds.extend(_hit[1]); w_.extend(_hit[2]); epses.extend(_hit[3]); rows.extend([b] * len(_hit[0]))  # вставить ответы строки

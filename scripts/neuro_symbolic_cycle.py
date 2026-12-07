@@ -359,6 +359,8 @@ def main() -> None:
             if tr:  # трассировка была
                 top = (tr.get("profile") or {}).get("top") or []  # горячие функции
                 print("  selftrace: %.0f с | правил принято %d/%d | топ: %s" % ((tr.get("profile") or {}).get("seconds", 0), sum(1 for v in tr.get("rules", {}).values() if v.get("committed")), len(tr.get("rules", {})), ", ".join("%s:%d %.0f%%" % (r["file"].split("/")[-1], r["line"], r["share"] * 100) for r in top[:3])), flush=True)  # строка самотрассировки
+                _st = getattr(u.model, "_bypass_cache_stat", None)  # кэш ответов словарей (TO-CODE 15a cache_breakeven: кэш выгоден при hit-rate h >= c/Δ)
+                print("  bypass cache: " + ("нет данных" if not _st or not sum(_st) else "попадания %.1f%% из %d строк" % (100.0 * _st[0] / sum(_st), sum(_st))), flush=True)  # доля попаданий
         except Exception as _te:  # ошибка трассировки
             print("    [selftrace] skipped: " + repr(_te)[:160], flush=True)  # причина пропуска
   # ---- сохранить состояние одной модели ----
