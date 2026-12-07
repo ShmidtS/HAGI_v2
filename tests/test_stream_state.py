@@ -25,6 +25,12 @@ def test_stream_state_matches_forward_seq_without_bypass():
     assert d0 < 1e-4 and d1 < 1e-4, (d0, d1)  # одна и та же функция
 
 
+def test_train_certified_short_domain_wrap():  # регрессия live_chat: реплика 19 байт — ValueError «all input arrays must have the same shape»
+    m = M.HagiOptimalLM(); m.spike_k = None  # без спайкинга
+    r = m.train_certified("привет мир".encode("utf-8"), epochs=3, batch=16)  # данных меньше 3 окон: потоки оборачиваются, новый старт не дальше последнего полного окна
+    assert r["best_holdout_ce"] < 6.0  # обучилось без исключения (CE ниже ln 256)
+
+
 def test_stream_state_applies_bypass_like_forward_seq():
     """С включённым обходом потоковый шаг прибавляет те же ответы словарей, что и forward_seq."""
     t.manual_seed(1)  # зерно

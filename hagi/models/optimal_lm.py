@@ -1205,7 +1205,7 @@ class HagiOptimalLM:
                 stream_pos = stream_pos + seq_len  # сдвинуть потоки
                 wrap = stream_pos >= max_start  # поток дошёл до конца
                 if np.any(wrap):  # есть обернувшиеся
-                    _hi = max(1, len(tr_arr) // 3)  # верхняя граница стартов (первые треть данных)
+                    _hi = max(1, min(len(tr_arr) // 3, max_start))  # верхняя граница стартов (первые треть данных), не дальше последнего полного окна (короткий домен: len/3 > max_start давал срез цели короче окна — ValueError в live_chat)
                     if HARD_START > 0:  # перевес трудных стартов (Hagi.Theory.HardStart): редкий контекст тяжелее
                         _nw = int(np.sum(wrap))  # число потоков, которым нужен новый старт
                         _cand = rng.integers(0, _hi, size=(_nw, HARD_START))  # по HARD_START равномерных кандидатов на поток
@@ -1219,7 +1219,7 @@ class HagiOptimalLM:
                         carry["S1"][bi] = 0  # нулевое состояние
                         if carry["S2"] is not None: carry["S2"][bi] = 0  # нулевое
                 loss.backward()  # градиент
-                if math.isfinite(float(loss)): opt.step()  # шаг — только при конечной потере
+                if math.isfinite(float(loss.detach())): opt.step()  # шаг — только при конечной потере
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
                     opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
                     if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
