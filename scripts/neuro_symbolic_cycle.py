@@ -353,6 +353,7 @@ def main() -> None:
   # ---- 5b. САМОТРАССИРОВКА КОДА ОБУЧЕНИЯ (раз в HAGI_SELFTRACE_EVERY приёмов) ----
         # Модель измеряет свой код (cProfile ingest на копии книги, AST циклов) и подтверждает
         # безопасные правки автотестом в подпроцессе (hagi/selfdev/selftrace.py); отчёт — self_trace_report.json.
+        tr = None  # отчёт самотрассировки (None — не было)
         try:  # сбой трассировки не прерывает цикл
             from hagi.selfdev.selftrace import maybe_selftrace as _maybe_trace  # вызов с периодом
             tr = _maybe_trace(trace_counter)  # отчёт или None
@@ -368,9 +369,9 @@ def main() -> None:
         # Прежде песочница запускалась только вручную — журнал не рос с 12-01.
         try:  # сбой игры не прерывает цикл
             import os as _os, subprocess as _sp  # окружение и подпроцесс
-            _every = int(_os.environ.get("HAGI_SANDBOX_EVERY", _os.environ.get("HAGI_SELFTRACE_EVERY", "24")))  # период (приёмов)
-            if trace_counter > 0 and trace_counter % _every == 0:  # пора играть
-                _r = _sp.run([sys.executable, "-X", "utf8", "scripts/sandbox_play.py", "--ckpts", "--steps", "3", "--seed", str(trace_counter)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, env={**_os.environ})  # отдельный процесс: копия книги, GPU, изоляция
+            if tr is not None:  # сразу после самотрассировки (тот же период HAGI_SELFTRACE_EVERY; HAGI_SANDBOX_EVERY=0 — выключить)
+                if int(_os.environ.get("HAGI_SANDBOX_EVERY", "1")) == 0: raise RuntimeError("sandbox play выключен (HAGI_SANDBOX_EVERY=0)")  # явное выключение
+                _r = _sp.run([sys.executable, "-X", "utf8", "scripts/sandbox_play.py", "--ckpts", "--steps", "3", "--seed", str(trace_counter[0])], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, env={**_os.environ})  # отдельный процесс: копия книги, GPU, изоляция
                 _out = (_r.stdout or "").strip().splitlines()  # строки вывода
                 print("  sandbox play: " + (" | ".join(l.strip() for l in _out[-4:]))[:600] if _out else ("код %s %s" % (_r.returncode, (_r.stderr or "")[-300:])), flush=True)  # итог игры
         except Exception as _se:  # ошибка игры
