@@ -397,9 +397,11 @@ class HybridMuonAdamW:
                 _lh = MUON_KAPPA_L * self._lhat.get(idx, [0.0, []])[0]  # L̂ с запасом
                 _dn2 = float((delta * delta).sum()); _c_eff = float((delta * g).sum()) / _dn2 if _dn2 > 0 else 0.0  # фактический gain направления
                 _sgl = getattr(self, "_lhat_sigma", None); _sg_med = (sorted(_sgl)[len(_sgl) // 2] if _sgl else None)  # медианная оценка σ_batch (диагноз: вклад шума в секущую 2σ/‖Δθ‖)
-                _ok = _lh <= 0.0 or cert_check(lr_m * _lh <= _c_eff, "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}" + ("" if _sg_med is None else f" sigma_hat={_sg_med:.3g}"))  # шаг внутри теоремы?
-                if not _ok and MUON_LR_THEOREM:  # вне теоремы — клип шага (θ ← θ − (c_eff/L)·Δ)
+                _nominal_out = _lh > 0.0 and lr_m * _lh > _c_eff  # номинальный шаг вне теоремы (θ ← θ − (c_eff/L)·Δ)
+                if _nominal_out and MUON_LR_THEOREM:  # клип шага — рабочая механика, не нарушение: счётчик клипов, а не сертификата
                     self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; lr_m = min(lr_m, max(_c_eff, 0.0) / _lh)  # минимальный допустимый шаг (c_eff ≤ 0 ⇒ 0)
+                # нарушение сертификата — только РЕАЛЬНЫЙ шаг вне теоремы (клип выключен); после клипа инвариант η·L̂ ≤ c_eff выполнен
+                _ok = _lh <= 0.0 or lr_m <= 0.0 or cert_check(lr_m * _lh <= _c_eff * (1.0 + 1e-9), "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}" + ("" if _sg_med is None else f" sigma_hat={_sg_med:.3g}"))  # шаг внутри теоремы?
                 if DUAL_TRUST and _lh > 0.0 and _ok: _dE_cert += max(0.0, lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh))  # ΔE ≥ η‖Δ‖²·(c_eff − ηL̂/2) ≥ η‖Δ‖²c_eff/2 при η·L̂ ≤ c_eff (muon_direction_descent)
                 self._accum_step(idx, p, W - lr_m * delta)  # шаг через суб-сеточный аккумулятор (TwoCutoffAccum.step_invariant): малые обновления (клип lr) не теряются в float32
             b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
