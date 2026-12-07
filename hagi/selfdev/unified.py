@@ -563,6 +563,7 @@ class Unified:
                     self.model.bypass_rollback(incumbent_bypass)  # вернуть словари обхода по журналу изменений
                 self._restore_blocks(incumbent_nblocks, incumbent_frozen)  # снять блоки, добавленные за приём
             tail_mean_post = self._tail_mean()  # среднее после отката (контроль)
+        _trunk_rolled = bool(regression or tail_gate)  # ствол откатан (COMMIT через волокно ниже не меняет этого: widen оплачивается ОБУЧЕНИЕМ ствола, TO-CODE 14p)
         rolled_back = bool(regression or tail_gate)  # приём откатан целиком (регрессия старых или рост средней CE хвостов): в модели веса ДО приёма
 
         entry["rolled_back"] = rolled_back  # признак: домен записан в книге, но модель его не обучала
@@ -570,7 +571,7 @@ class Unified:
         if accept_ad is not None: rolled_back = False; entry["rolled_back"] = False; entry["ce"] = accept_ad["ce"]  # COMMIT через волокно: CE домена = ствол ⊕ волокно
         entry["accept_via"] = ("adapter" if accept_ad is not None else ("trunk" if not rolled_back else None))  # путь приёма: ствол, волокно или откат
         _wu = getattr(self, "_widen_undo", None); self._widen_undo = None  # расширение этого приёма (снимок до роста), одноразово
-        if rolled_back and _wu is not None:  # приём откатан, а widen в нём был принят: widen без последующего opt — не Ψ₄-шаг (TO-CODE 14p/14s: откат расширения)
+        if _trunk_rolled and _wu is not None:  # ствол откатан (в т.ч. при COMMIT через волокно — ns_1387: widen остался неоплаченным), а widen был принят: widen без последующего opt — не Ψ₄-шаг (TO-CODE 14p/14s: откат расширения)
             self.model = _wu[0]; self.model.sync_device(); self._restore_wide(_wu[1])  # модель до роста (логиты совпадают: рост функционально сохраняющий) и структуры ширины
             entry["widen_rolled_back"] = True; entry["widen_paid"] = {"dE": 0.0, "threshold": entry.get("widen_paid", {}).get("threshold"), "ok": False}  # рост снят: оплачен не был
             self.domains.setdefault(source, {})["widen_tried"] = [int(_wu[0].dim), int(self.model.dim)]  # как в ROLLBACK по dV̂: этот домен расширение не оправдал
