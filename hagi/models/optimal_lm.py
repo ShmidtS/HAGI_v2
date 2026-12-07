@@ -1676,6 +1676,9 @@ class MirrorHedgeStreamPredictor:
         return self.clip_hits / self.clip_n if self.clip_n else 0.0  # доля
 
     def _sem_push(self, h: np.ndarray, s: int) -> None:  # добавить строку памяти: буфер растёт вдвое, при заполнении оставляются последние sem_cap строк (копия раз в sem_cap байтов, порядок сохранён)
+        if not np.isfinite(h).all():  # скрытое с NaN/inf (числовая нестабильность шага): строка отравила бы все последующие голоса (RuntimeWarning invalid value in matmul в self_trace rules.sem_matrix)
+            self.sem_nan = getattr(self, "sem_nan", 0) + 1  # счётчик отбракованных строк (диагностика)
+            return  # не записывать
         if self.sem_M is None or self.sem_len == self.sem_M.shape[0]:  # матрицы нет или буфер заполнен
             if self.sem_len > self.sem_cap:  # ёмкость превышена — оставить последние sem_cap строк (копия раз в sem_cap байтов, не на каждый байт)
                 self.sem_M = self.sem_M[-self.sem_cap:].copy(); self.sem_B = self.sem_B[-self.sem_cap:].copy(); self.sem_len = self.sem_cap  # обрезка с копией

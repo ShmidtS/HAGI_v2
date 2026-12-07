@@ -34,6 +34,17 @@ def test_weight_is_zero_on_random_bytes_and_not_on_template():  # калибро
     assert ak_t > am_t and act_t > 0.5  # на тексте соседи угадывают чаще — голос включается
 
 
+def test_nan_row_is_not_stored():  # регрессия: NaN в скрытом отравлял память (RuntimeWarning invalid value in matmul)
+    m = _model()  # маленькая модель
+    p = MirrorHedgeStreamPredictor(m)  # предиктор с памятью
+    p._sem_push(np.ones(m.dim), 65)  # обычная строка
+    p._sem_push(np.full(m.dim, np.nan), 66)  # скрытое с NaN — числовая нестабильность шага
+    p._sem_push(np.full(m.dim, np.inf), 67)  # скрытое с inf
+    p._sem_push(np.ones(m.dim), 68)  # ещё обычная
+    assert p.sem_len == 2 and p.sem_nan == 2  # записаны только конечные строки; отбракованные посчитаны
+    assert np.isfinite(p.sem_M[: p.sem_len]).all()  # в памяти нет NaN/inf
+
+
 def test_k_zero_disables_memory():  # выключение
     m = _model(); src = (bytes(range(0, 256, 7)) * 40)[:1500]  # шаблон
     old = os.environ.get("HAGI_SEM_K"); os.environ["HAGI_SEM_K"] = "0"  # выключить память
