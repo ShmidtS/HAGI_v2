@@ -1138,6 +1138,12 @@ class Unified:
         if bank is not None and bank.d == d0:  # банк старой ширины
             for ad in bank._adapters.values():  # по доменам
                 A, B_adp = (ad.A.detach() if isinstance(ad.A, _t.Tensor) else _np.asarray(ad.A)), (ad.B.detach() if isinstance(ad.B, _t.Tensor) else _np.asarray(ad.B))  # прежние веса (тензор или массив)
+                if A.shape[-1] != d0 or B_adp.shape[0] != d0:  # рассогласование ширины адаптера с банком (книга, сохранённая с адаптером, созданным после откатанного роста): привести к d0 — лишние оси усечь, недостающие дополнить нулями (добавка h + (h @ Aᵀ) @ Bᵀ не меняется)
+                    _A1 = _t.zeros(A.shape[:-1] + (d0,), dtype=A.dtype, device=A.device) if isinstance(A, _t.Tensor) else _np.zeros(A.shape[:-1] + (d0,), dtype=A.dtype)  # A нужной ширины
+                    _B1 = _t.zeros((d0,) + B_adp.shape[1:], dtype=B_adp.dtype, device=B_adp.device) if isinstance(B_adp, _t.Tensor) else _np.zeros((d0,) + B_adp.shape[1:], dtype=B_adp.dtype)  # B нужной ширины
+                    _w = min(d0, A.shape[-1]); _A1[..., :_w] = A[..., :_w]; _B1[:min(d0, B_adp.shape[0])] = B_adp[:min(d0, B_adp.shape[0])]  # старые координаты — на места
+                    A, B_adp = _A1, _B1  # согласованные с банком
+
                 A1 = _t.zeros((A.shape[0], d0 + delta), dtype=A.dtype) if isinstance(A, _t.Tensor) else _np.zeros((A.shape[0], d0 + delta), dtype=A.dtype)  # новая A
                 B1 = _t.zeros((d0 + delta, B_adp.shape[1]), dtype=B_adp.dtype) if isinstance(B_adp, _t.Tensor) else _np.zeros((d0 + delta, B_adp.shape[1]), dtype=B_adp.dtype)  # новая B
                 A1[:, :d0] = A; B1[:d0] = B_adp  # старое на места: добавка (h @ Aᵀ) @ Bᵀ не меняется
