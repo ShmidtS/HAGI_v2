@@ -26,6 +26,7 @@ def test_maybe_shrink_reports_hold_or_drop(tmp_path, monkeypatch):
     monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # изолированный каталог
     monkeypatch.setenv("HAGI_REPLAY_FRAC", "1.0")  # полный повтор
     monkeypatch.setattr(U.Unified, "_repair_forgetting", lambda self, *a, **k: {"rounds": []})  # без ремонта
+    monkeypatch.setattr(U, "ADMIT_MEM_COST", 1.0)  # сценарий «два блока»: приём третьего блока закрыт высокой ценой памяти (тест — о shrink, не о grow)
     import torch as t  # тензоры
     t.manual_seed(0)  # воспроизводимость
     u = U.Unified()  # новая модель
