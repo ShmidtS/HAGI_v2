@@ -1491,8 +1491,8 @@ class Unified:
         blk_numel = n_now - n_before_params  # число параметров нового блока
         mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
         mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
-        _anchor_post = self._old_domains_ce_vec(exclude=source, max_domains=8)[1]  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11))
-        _anchor_worst = float((_anchor_post - _anchor_pre).max()) if (getattr(self, "_vec_names", None) == _anchor_names and len(_anchor_pre) == len(_anchor_post)) else float("inf")  # наихудший рост старых (нат)
+        _anchor_post = self._old_domains_ce_vec(exclude=source, max_domains=8)[1]  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
+        _anchor_worst = (float((_anchor_post - _anchor_pre).max()) if (_anchor_pre is not None and _anchor_post is not None and list(getattr(self, "_vec_names", [])) == _anchor_names and len(_anchor_pre) == len(_anchor_post)) else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост старых (нат); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
             return {"status": "HOLD_ANCHOR", "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": (None if _anchor_worst == float("inf") else round(_anchor_worst, 4))}  # блок отклонён по старым
