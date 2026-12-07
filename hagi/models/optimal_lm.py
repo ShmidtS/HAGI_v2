@@ -2069,13 +2069,24 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             _var = (pr * (JD - _eqJD) ** 2).sum(dim=-1)  # дисперсия сдвига логитов под q, по образцам
             _M = (JD.max(dim=-1).values - _eqJD.squeeze(-1)).clamp_min(1e-6)  # one-sided диапазон: sup_v Jd − E_q[Jd] > 0, (B,)
             _a_pos_b = (-a_b)  # A по образцам = −⟨r, JD⟩ (сумма = A_pos), (B,)
-            _grid = t.sort(t.cat([t.linspace(0.0, float(eta_cert), 48, device=X.device, dtype=JD.dtype)[1:], t.tensor([float(eta_cert), A_pos / (2.0 * C)], device=X.device, dtype=JD.dtype).clamp(1e-12, float(eta_cert))])).values  # сетка шагов (0, η_cert] + η_R = A/(2C): минимум параболы −Aη + Cη² гарантированно в зоне G < 0 (BennettNonlinear.g_deriv_zero_neg; линейная сетка могла не доставать до η < A/C)
-            _eM = t.exp(t.outer(_grid, _M))  # экспонента от η·M по сетке и образцам
-            _ben = t.outer(_grid, _a_pos_b) + ((_var / _M ** 2) * (_eM - 1.0 - t.log(_eM)))  # Bennett-ветка: η·a_b + Var/M²·(e^{ηM}−1−ηM), (G, B)
-            _jac = t.outer(_grid, _a_pos_b) + (t.outer(_grid ** 2, t.full_like(_a_pos_b, R2_sum / 8.0 / B)))  # Jacobian-ветка на образец: η·a_b + η²R²/8/B, (G, B)
-            _maj = t.minimum(_ben, _jac).sum(dim=-1) + _grid ** 2 * 2.0 * rho * D_sq  # мажоранта: минимум веток плюс остаток якобиана, по сетке
-            _eta_b = float(_grid[int(_maj.argmin())])  # argmin по сетке (KISS: без бисекции)
-            if float(_maj.min()) >= 0.0:  # мажоранта неотрицательна во всех точках сетки — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
+            # бисекция по g'(η) (TO-CODE 16g); мажоранта −ηA + Σ_b min(Var/M²·(e^{ηM}−1−ηM), η²R²/8B) + 2η²ρD²: прежняя сетка
+            # брала t.outer(_grid, _a_pos_b) СО ЗНАКОМ «+» — мажоранта была ≥ 0 всегда ⇒ HOLD majorant_nonneg на каждом шаге (рост блоков не делал ни шага: ce_after == ce_before в книге). Обе ветки производной строго возрастают и
+            # пересекаются один раз ⇒ g' строго монотонна; корень ищется только при смене знака на скобке [0, η_cert], |ξ̂ − η*| ≤ η_cert/2^30
+            def _gprime(_e: float) -> float:  # производная мажоранты в точке η = e
+                _eM1 = t.exp(_e * _M)  # e^{ηM} по образцам
+                return float((t.minimum(-_a_pos_b + (_var / _M) * (_eM1 - 1.0), -_a_pos_b + _e * R2_sum / 4.0 / B)).sum() + _e * 4.0 * rho * D_sq)  # g' = Σ_b min(−A_b + Var/M·(e^{ηM}−1), −A_b + ηR²/4B) + 4ηρD²: спуск −ηA, кривизна +
+            _hi = float(eta_cert); _lo = 0.0  # скобка [0, η_cert]
+            if _gprime(0.0) >= 0.0:  # мажоранта не убывает в нуле — минимум в η = 0, спуск не сертифицирован
+                _eta_b = None  # шага нет
+            elif _gprime(_hi) <= 0.0:  # убывает до конца скобки — минимум на правом краю (клип η_cert)
+                _eta_b = _hi  # край
+            else:  # g' меняет знак с «−» на «+»: корень единственный (строгая монотонность), бисекция
+                for _ in range(30):  # 30 шагов бисекции
+                    _mid = 0.5 * (_lo + _hi)  # середина
+                    if _gprime(_mid) < 0.0: _lo = _mid  # ещё убывает — корень правее
+                    else: _hi = _mid  # уже растёт — корень левее
+                _eta_b = _hi  # η* с точностью η_cert/2^30
+            if _eta_b is None:  # мажоранта неотрицательна — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
                 return dict(none, hold="majorant_nonneg")  # HOLD без шага
             _eta_new = (1.0 - _BENNETT_DELTA) * min(float(eta_cert), _eta_b)  # шаг min(η_cert, η_b) с запасом δ (clippedStep)
