@@ -87,6 +87,21 @@ def test_prior_init_first_domain(tmp_path, monkeypatch):
     assert torch.equal(u.model.b_out.detach(), b1)  # prior не переустанавливается
 
 
+def test_widen_paid_block_runs_on_grow(tmp_path, monkeypatch):
+    """Регрессия: в приёме с GROW блок widen_paid падал AttributeError 'Unified' has no attribute
+    'ADMIT_MEM_COST' (константа модульная, не класса) — живой цикл останавливался на первом
+    widen. Проверка: блок выполняется, пишет widen_paid {dE, threshold, ok} в запись домена."""
+    monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # контрольная точка := tmp_path
+    monkeypatch.setattr(U.Unified, "ARCH", "optimal")  # тело с b_out
+    u = U.Unified()  # свежая книга
+    u.model.train_certified = lambda *a, **k: {"best_holdout_ce": 9.0, "status": "HOLD"}  # обучение отключено
+    monkeypatch.setattr(U.Unified, "_maybe_widen", lambda self, source, data: {"status": "GROW", "dparams": 1000, "d": [64, 72]})  # рост «принят» (заглушка: сам widen не выполняется)
+    data = np.random.default_rng(5).integers(32, 127, 11520, dtype=np.uint8).tobytes()  # случайный текстовый домен
+    u.ingest("d1", data, epochs=1, repeat=1)  # приём: блок widen_paid должен отработать
+    wp = u.domains["d1"].get("widen_paid")  # итог оплаты роста
+    assert wp is not None and set(wp) == {"dE", "threshold", "ok"} and wp["threshold"] > 0  # записан с порогом 2·λ_B·δB > 0
+
+
 def test_adapter_warmup_improves_residual_and_keeps_trunk(tmp_path, monkeypatch):
     """Тело выучило закон «байты 0..255 по кругу» (CE ≈ 0.52 — не идеал). Замер: 3 шага warm-up — HOLD
     (недообучен, gain < радиуса); 60 шагов (ortho-fiber warm-up по теории FunctionPreservingGrowth.WarmUp,

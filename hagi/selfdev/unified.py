@@ -597,7 +597,7 @@ class Unified:
             # δB в натах — как цена блока роста: λ_M·Δnumel/numel (ADMIT_MEM_COST); dE — перенос на хвосте домена (до − после).
             _P = sum(q.numel() for q in self.model.params())  # число параметров после приёма
             _dE = float(new_ce_before - entry["tail_ce"])  # измеренный выигрыш (нат)
-            _thr = 2.0 * self.ADMIT_MEM_COST * widen.get("dparams", 0) / max(1, _P)  # порог: 2·λ_B·δB
+            _thr = 2.0 * ADMIT_MEM_COST * widen.get("dparams", 0) / max(1, _P)  # порог: 2·λ_B·δB
             entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr)}  # итог оплаты роста
             if _dE < _thr:  # рост не оплачен обучением
                 self._WIDEN_UNPAID = getattr(self, "_WIDEN_UNPAID", 0) + 1  # счётчик (откат widen необратим при RMSNorm: обнуление новых осей меняет rms старых — Net2Shrink 14l верен только для линейных слоёв)
