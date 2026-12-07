@@ -913,7 +913,7 @@ class HagiOptimalLM:
                 e = t3.get(k3_)  # запись 3-байтового словаря
                 if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
                     rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * self.bypass_rel(e, k3_))  # цель = 1 − w·c(n)  # вес 3-байтового
-            if len(_cache) < 200000: _cache[row] = (cols[_c0:], preds[_c0:], w_[_c0:], epses[_c0:])  # запомнить ответы строки (потолок 200 тыс. строк)
+            if len(_cache) < 1000000: _cache[row] = (cols[_c0:], preds[_c0:], w_[_c0:], epses[_c0:])  # запомнить ответы строки (потолок 1 млн строк: живой приём даёт 3.9 млн строк, hit-rate 72 % при потолке 200 тыс. — TO-CODE 15a)
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
         vals = [boost * v for v in w_]  # константный режим: прибавка = boost · вес словаря (формула ниже пересчитает по позициям)
