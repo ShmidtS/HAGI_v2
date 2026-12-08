@@ -638,6 +638,14 @@ class Unified:
             if not regression and USE_GPM:  # домен принят и защита GPM включена (HAGI_GPM=1) — его входы защищаются при следующих приёмах
                 update_gpm_bases(self.model, data, self.model.gpm_left)  # SVD входов матриц, 90% энергии
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
+            if regression and USE_GPM and getattr(self, "_recent_worst", None):  # приём откатан по старым: хрупкие домены (наихудшие последних приёмов) — в память GPM (Gradient Projection Memory: task добавляется при забывании; ранние домены защищены в старых осях, новые оси после widen — нет)
+                _protected = []  # защищённые этим шагом
+                for _wn in self._recent_worst[:3]:  # до трёх наихудших
+                    _wd = self._domain_bytes(_wn, self.domains.get(_wn, {})) if _wn in self.domains else None  # байты домена
+                    if not _wd or len(_wd) < self.model.k + 64: continue  # нет данных
+                    update_gpm_bases(self.model, _wd, self.model.gpm_left)  # добавить направления входов хрупкого домена (объединение через QR, предел max_rank_frac)
+                    _protected.append(_wn)  # защищён
+                if _protected: self.model.sync_device(); print("    GPM protect: " + ", ".join(_protected), flush=True)  # перенос базисов на устройство и печать
         entry["regression"] = bool(regression)  # записать флаг регрессии
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         if (rolled_back or accept_ad is not None) and not entry.get("reused_negative"):  # ствол доказал отрицательное (откат или приём через волокно): запомнить, чтобы не повторять train при тех же данных
