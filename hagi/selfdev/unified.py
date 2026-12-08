@@ -713,9 +713,9 @@ class Unified:
         # Ψ₅ — 5-осевой потенциал (TO-CODE 17n): энергия до/после (старые + новый домен), цена роста λ_B·δB, риск λ_R·(дрейф + anytime); λ_R ≥ ½
         _as = ((reps[-1].get("anytime_sum") if reps else None))  # израсходованный anytime-бюджет за последний повтор (Σ α_t)
         entry["psi5"] = Psi5Tracker().record(  # энергия до = старые до + новый до обучения; после = старые после + новый после
-            ((None if (old_ce_pre is None or new_ce_before is None) else float(old_ce_pre) + float(new_ce_before))),  # E(s)
-            ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # E(s′)
-            int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # δB
+            ((None if (old_ce_pre is None or new_ce_before is None) else float(old_ce_pre) + float(new_ce_before))),  # энергия до приёма
+            ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # энергия после приёма
+            int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # добавленные и полные параметры
             worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None))  # риск
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
@@ -2128,7 +2128,7 @@ class Unified:
         self._anchor_unprotected = unprotected  # диагностика: домены вне защиты по опоре (попадает в отчёт приёма)
         # ДИАГНОСТИКА (не решение): радиус Катони σ_upper·√(2·ln(K/α)/n) без члена max|d|. На живой книге он в ~1.8 раза меньше
         # радиуса эмпирического Бернстайна и помечает старые домены с дрейфом, которые Бернстайн пропускает. Сама граница у
-        # primes не формализована (Probability/Catoni: «внешняя теорема»), а дисперсия здесь — верхняя ОЦЕНКА s²·(1 + 2/√N)
+        # формализация не доказана (Probability/Catoni: «внешняя теорема»), а дисперсия здесь — верхняя ОЦЕНКА s²·(1 + 2/√N)
         # по всем окнам книги, поэтому в правило отката не входит: только отчёт о расхождении двух радиусов.
         self._catoni_diag = None  # нет доменов с опорой — диагностика пуста
         self._paired_diag = None  # диагностика парной опоры: пуста, пока нет векторов опор

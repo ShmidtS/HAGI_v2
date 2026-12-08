@@ -60,7 +60,7 @@ r = unified_ingest(u, "my_domain", data_bytes, gap_buffer=GapBuffer())
 ## Проверка
 
 ```bash
-HAGI_DEVICE=cpu python -X utf8 -m pytest tests/ -q   # 253 тестов
+HAGI_DEVICE=cpu python -X utf8 -m pytest tests/ -q   # 400 тестов (≈40 мин на CPU; tests/test_tocode_block18.py — 12 тестов за 6 с)
 python -X utf8 scripts/comment_audit.py              # 0/0/0 по всему проекту
 python -X utf8 scripts/monitor_cycle.py              # состояние рабочего цикла
 ```

@@ -1138,7 +1138,7 @@ class HagiOptimalLM:
         _sq0 = _sqrt_t_scale(total_steps)  # масштаб 1/√T (нужен для затухания — до оптимизатора)
         _wd = float(wd) if wd is not None else WD_RHO / max(1e-12, _la * _sq0) / max(1, int(total_steps))  # затухание по теореме (WeightDecayLeak.decay_lambda_ge): усадка веса на долю ρ за горизонт T требует λ ≥ ρ/(η·T), η — шаг Adam; при λ = ρ/(η·T) масштаб 1/√T получается сам (η = η_ref/√T ⇒ λ = ρ/(η_ref·√T)); из эволюции больше не читается
         _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else (0.0 if LR_DECAY == "linear" else float(os.environ.get("HAGI_MIN_SCALE", "0.05")))  # нижний предел масштаба: линейный отжиг — к 0 (TO-CODE 18b: worse-case оптимум), cosine — прежний 0.05; из эволюции исключён (выводим)
-        _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # второй момент AdamW (пока из эволюции; TO-CODE 18i закрывает формулой — см. ниже)
+        _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # второй момент AdamW (пока из эволюции; TO-CODE 18i закрывает формулой — ниже)
         _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
         self._last_opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
         opt = self._last_opt  # оптимизатор этого вызова (диагностика β₂ в конце обучения)

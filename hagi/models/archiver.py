@@ -191,7 +191,7 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
         from hagi.models.optimal_lm import HEDGE_ETA  # шаг по умолчанию
         eta = float(os.environ.get("HAGI_HEDGE_ETA", str(HEDGE_ETA)))  # по умолчанию 1/(2·HEDGE_CLIP)
     eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно значение
-    model = _cpu_model(model)  # CPU-копия: шаг в 5.8 раза быстрее (замер README: 4.48 против 0.77 мс)
+    model = _cpu_model(model)  # CPU-копия: шаг в 5.8 раза быстрее (замер: 4.48 против 0.77 мс)
     pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор с квантованным η
     # Потоковый шаг на GPU стоит 4.5 мс (сотни запусков маленьких ядер на байт), на CPU — 0.77 мс: кодирование и
     # декодирование идут на CPU-копии модели (одинаковые байты на любой машине; GPU-цикл не блокируется).
