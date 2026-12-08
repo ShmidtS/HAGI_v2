@@ -368,6 +368,7 @@ class HybridMuonAdamW:
                 _v = g + self.momentum * buf  # Нестеров: g + μ·buf
                 _fo = free_orth(_v, (Ul if (Ul is not None and Ul.numel() > 0) else Ur)) if (MUON_FREE and (Ul is not None or Ur is not None)) else None  # в свободном подпространстве (если включено)
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
+                self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
                 W = p.float()  # веса
@@ -617,8 +618,9 @@ class HagiOptimalLM:
         try: r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout, start_mask=start_mask, uncovered_only=uncovered_only)  # обучение (режим реплея снимается в finally)
         finally: self._bypass_replay_mode = False; self._in_train = False  # снять режим  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
         return {"best_holdout_ce": r["val_ce_after"], "holdout_ce": r["val_ce_after"], "dual_trust_damps": r.get("dual_trust_damps"), "dual_trust_beta_mean": (r.get("dual_trust_beta_sum") / r["dual_trust_damps"]) if r.get("dual_trust_damps") else None, "lr_clipped": r.get("lr_clipped"), "val_ce_before": r["val_ce_before"], "val_ok": bool(getattr(self, "_last_val_ok", True)), "pick": r.get("pick"), "steps": r["steps"], "anytime_stopped": r.get("anytime_stopped"), "anytime_sum": r.get("anytime_sum"), "anytime_checks": r.get("anytime_checks"), "anytime_kappa": r.get("anytime_kappa"), "anytime_lamM": r.get("anytime_lamM"), "anytime_tkappa": r.get("anytime_tkappa"), "step_efficiency": r.get("step_efficiency"), "holdout_neuro_ce": r.get("holdout_neuro_ce"), "mix_w_star": r.get("mix_w_star"),  # CE до и число шагов
+
                 "spike_k": r.get("spike_k"), "spike_zero_frac": r.get("spike_zero_frac"),  # порог спайкинга и доля нулей  # как у HNet
-                "weights": r.get("weights")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
+                "weights": r.get("weights"), "beta2": r.get("beta2")}  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
 
     # ---- доменный адаптер в стиле HNet: h_out ← h_out + (h_out @ Aᵀ) @ Bᵀ, A (r, d), B (d, r) ----
     def _apply_adapter(self, h_out: t.Tensor) -> t.Tensor:  # применить доменный адаптер к нормированному скрытому
@@ -1091,13 +1093,15 @@ class HagiOptimalLM:
         steps_ep = steps_data if max_steps_per_epoch is None else min(max_steps_per_epoch, max(8, steps_data))  # без потолка — из данных; с потолком — не больше бюджета
         total_steps = max(1, epochs * steps_ep)  # всего шагов
         from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
-        _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, warmup_frac, min_scale, beta2)) else {}  # читать только если что-то не задано явно
+        _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, warmup_frac, beta2)) else {}  # читать только если что-то не задано явно
         _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
         _sq0 = _sqrt_t_scale(total_steps)  # масштаб 1/√T (нужен для затухания — до оптимизатора)
         _wd = float(wd) if wd is not None else WD_RHO / max(1e-12, _la * _sq0) / max(1, int(total_steps))  # затухание по теореме (WeightDecayLeak.decay_lambda_ge): усадка веса на долю ρ за горизонт T требует λ ≥ ρ/(η·T), η — шаг Adam; при λ = ρ/(η·T) масштаб 1/√T получается сам (η = η_ref/√T ⇒ λ = ρ/(η_ref·√T)); из эволюции больше не читается
-        _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else float(os.environ.get("HAGI_MIN_SCALE", str(_ev["min_scale"]))); _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # разрешить значения
+        _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else (0.0 if LR_DECAY == "linear" else float(os.environ.get("HAGI_MIN_SCALE", "0.05")))  # нижний предел масштаба: линейный отжиг — к 0 (TO-CODE 18b: worse-case оптимум), cosine — прежний 0.05; из эволюции исключён (выводим)
+        _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # второй момент AdamW (пока из эволюции; TO-CODE 18i закрывает формулой — см. ниже)
         _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
-        opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
+        self._last_opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
+        opt = self._last_opt  # оптимизатор этого вызова (диагностика β₂ в конце обучения)
         gpm = gpm_left if gpm_left is not None else getattr(self, "gpm_left", None)  # базисы: аргумент или атрибут модели (ключи — имена)
         gpm_r = getattr(self, "gpm_right", None) or {}  # правые базисы модели (softmax-голова)
         opt.gpm_right.update(gpm_r)  # передать
@@ -1233,6 +1237,19 @@ class HagiOptimalLM:
                         carry["S1"][bi] = 0  # нулевое состояние
                         if carry["S2"] is not None: carry["S2"][bi] = 0  # нулевое
                 loss.backward()  # градиент
+                if step % 64 == 0 and len(bx) >= 2:  # шкала шума градиента раз в 64 шага (TO-CODE 18h/18i): B_crit = tr Σ/‖g‖², tr Σ = (B/4)·‖g₁ − g₂‖² по половинам батча (McCandlish et al. 1810.01003); три доп. прохода (~3 %)
+                    _ps = [q for q in opt.mats + opt.vecs if q.grad is not None]; _g1 = [q.grad.detach().float().clone() for q in _ps]; _g2 = [t.zeros_like(e) for e in _g1]  # сохранить полный градиент, накопить разность половин
+                    for _hi, _half in enumerate((slice(0, len(bx) // 2), slice(len(bx) // 2, None))):  # градиенты половин батча (без переноса состояния — независимые оценки)
+                        opt.zero_grad()  # сброс перед половинным проходом
+                        _lh = mixed_loss(self.forward_seq(bx[_half], state=({"S1": state["S1"][_half], "S2": state["S2"][_half] if state.get("S2") is not None else None} if state_carry else None)), by[_half], starts[_half] if state_carry else None)  # градиент половины батча (без переноса состояния, если режим потока — своя строка состояния)
+                        if math.isfinite(float(_lh.detach())): _lh.backward()  # обратный проход только при конечной потере
+                        for _q, _a in enumerate(_ps):  # накопить (вторая половина — вычесть)
+                            if _hi == 0: _g2[_q] = _ps[_q].grad.detach().float().clone() if _ps[_q].grad is not None else t.zeros_like(_g2[_q])  # первая половина: g₁
+                            else: _g2[_q] = _g2[_q] - (_ps[_q].grad.detach().float() if _ps[_q].grad is not None else t.zeros_like(_g2[_q]))  # вторая: g₁ − g₂
+                    opt.zero_grad()  # стереть половинные градиенты
+                    for _q, _a in enumerate(_ps): _ps[_q].grad = _g1[_q]  # восстановить полный градиент (шаг — как без диагностики)
+                    _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум и сигнал — по матричным параметрам (Adam-таблицы считаются отдельно)
+                    if _gn > 0.0 and _tr > 0.0: opt._bn_hist = getattr(opt, "_bn_hist", []) + [_tr / _gn]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16
                 if math.isfinite(float(loss.detach())): opt.step()  # шаг — только при конечной потере
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
                     opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
@@ -1317,7 +1334,16 @@ class HagiOptimalLM:
         self._last_val_ok = _val_ok  # признак: контроль конечен (train_certified вернёт val_ok, ingest откатит иначе)
         if not _val_ok:  # контроль вернул не число — отказ видимый, а не молчаливый
             print(f"ПРЕДУПРЕЖДЕНИЕ: контроль вернул не число (до {h0}, после {best_val}); веса возвращены к исходным снимкам, шагов {total_steps}", file=sys.stderr, flush=True)  # причина видна в журнале
-        return {"plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        _o = self._last_opt; _bt = None  # β₂ по теории (TO-CODE 18i: β₂ = max(0.9, 1 − 2/B_eff), B_eff = B·B_crit/(B+B_crit), 18h), B_crit = σ̂²·B/‖g‖² — шкала шума градиента (McCandlish et al.)
+        _sg = getattr(_o, "_lhat_sigma", None); _n2 = getattr(_o, "_g2_n", 0); _bh = getattr(_o, "_bn_hist", None)  # прямая оценка B_crit по половинам батча (предпочтительна)
+        if _bh and len(_bh) >= 2:  # прямая оценка по половинам есть (>= 2 замеров)
+            _bc = sorted(_bh)[len(_bh) // 2]; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # медиана B_crit, B_eff = B·B_crit/(B+B_crit)
+            _bt = {"bcrit": _bc, "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "src": "split"}; _o._bn_hist = []  # β₂ по теории (TO-CODE 18i) и фактический
+        elif _sg and _n2 > 0 and getattr(_o, "_g2_sum", 0.0) > 0.0:  # иначе — по парам с малым Δθ (σ̂) и энергии градиента (запасной путь)
+            _bc = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # B_crit = σ̂²·B/‖ḡ‖²
+            _bt = {"bcrit": _bc, "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "src": "pairs"}  # сравнение с эволюционным
+        _o._g2_sum = 0.0; _o._g2_n = 0  # сброс: окно = один вызов train_optimal
+        return {"beta2": _bt, "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0, "dual_trust_damps": int(getattr(opt, "dual_trust_damps", 0)), "dual_trust_beta_sum": float(getattr(opt, "dual_trust_beta_sum", 0.0)), "lr_clipped": int(getattr(opt, "lr_clipped", 0))}  # доля нулей на прокинутом входе за доводку
