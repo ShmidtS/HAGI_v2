@@ -236,8 +236,10 @@ class ContinualGPMMemory(GpuGpmMixin):
             k = min(len(S), int(np.searchsorted(cum, energy_thresh)) + 1)  # k = min(len(S), первый индекс cum ≥ порог + 1)
         new_dirs = Vt[:k].T  # новые направления — первые k правых сингулярных векторов как столбцы
         if self.U_basis.shape[1] == 0:  # базис пуст
-            Q, _ = np.linalg.qr(new_dirs)  # ортогонализация новых направлений QR-разложением
-            self.U_basis = Q  # базис = Q
+            # порядок QR произвольный: для усечения по значимости направления упорядочены по S
+            # самих new_dirs (убывание) — как в GPU-версии (TO-CODE 17r)
+            Uq, Sq, _ = np.linalg.svd(new_dirs, full_matrices=False)  # левые сингулярные векторы направлений
+            self.U_basis = Uq[:, Sq > 1e-12]  # базис — ортонормированные направления по убыванию веса
         else:  # иначе
             combined = np.hstack([self.U_basis, new_dirs])  # объединить старый базис с новыми направлениями
             U_svd, s_svd, _ = np.linalg.svd(combined, full_matrices=False)  # SVD объединённой матрицы
@@ -246,7 +248,10 @@ class ContinualGPMMemory(GpuGpmMixin):
         # Базис ограничен входной размерностью d_in: запас «−2» оставлял бы
         # защищённые направления без ограничения и допускал утечку забывания.
         if self.U_basis.shape[1] > self.W.shape[0]:  # столбцов больше, чем строк у W
-            self.U_basis = self.U_basis[:, : self.W.shape[0]]  # обрезать базис до первых d_in столбцов
+            _g = self.U_basis.T @ self.U_basis  # матрица Грама базиса
+            if float(np.abs(_g - np.eye(_g.shape[0])).max()) > 1e-6:  # базис потерял ортогональность (TO-CODE 17r)
+                self.U_basis = np.linalg.qr(self.U_basis)[0]  # ре-ортогонализация
+            self.U_basis = self.U_basis[:, : self.W.shape[0]]  # обрезать базис до первых d_in столбцов (наименьшие — в конце)
 
 
 def quantize_bitalloc_exact(
