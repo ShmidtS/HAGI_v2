@@ -24,6 +24,21 @@ SQRT_T = os.environ.get("HAGI_SQRT_T", "1") == "1"  # включить 1/√T-с
 SQRT_T_REF = int(os.environ.get("HAGI_SQRT_T_REF", "5000"))  # опорный горизонт: при T = REF масштаб 1 (типичный приём 5–11 тыс. шагов)
 
 
+def bcrit_from_halves(s: float, q: float, batch: int) -> float:
+    """B_crit = tr Σ/‖g‖² по половинам батча с поправкой на шум (TO-CODE 18k).
+
+    Энергия батч-градиента q = ‖ḡ_B‖² = G + s/B (G = ‖∇‖², s = tr Σ): наивная
+    оценка s/q занижена (вдвое при G = s/B) —
+    формализация `bcrit_naive_underestimates`,
+    `bcrit_corrected_exact` `s/(q − s/B) = s/G`. При q ≤ s/B (истинный градиент
+    ≈ 0) возвращается +∞."""
+    noise = s / float(batch)  # шумовая часть энергии батч-градиента s/B
+    signal = q - noise  # энергия истинного градиента G = q − s/B
+    if not (signal > 0.0) or not (s > 0.0):  # сигнала нет или шума нет
+        return math.inf  # критический батч бесконечен
+    return s / signal  # отношение шума к энергии истинного градиента
+
+
 def _sqrt_t_scale(total_steps: int) -> float:  # масштаб по горизонту: sqrt(REF/T)
     return math.sqrt(SQRT_T_REF / max(1, int(total_steps))) if SQRT_T else 1.0  # 1/√T либо выключено
 
@@ -1248,8 +1263,9 @@ class HagiOptimalLM:
                             else: _g2[_q] = _g2[_q] - (_ps[_q].grad.detach().float() if _ps[_q].grad is not None else t.zeros_like(_g2[_q]))  # вторая: g₁ − g₂
                     opt.zero_grad()  # стереть половинные градиенты
                     for _q, _a in enumerate(_ps): _ps[_q].grad = _g1[_q]  # восстановить полный градиент (шаг — как без диагностики)
-                    _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум и сигнал — по матричным параметрам (Adam-таблицы считаются отдельно)
-                    if _gn > 0.0 and _tr > 0.0: opt._bn_hist = getattr(opt, "_bn_hist", []) + [_tr / _gn]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16
+                    _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум s = (B/4)·‖g₁ − g₂‖² и энергия батч-градиента q = ‖ḡ_B‖² — по матричным параметрам (Adam-таблицы считаются отдельно)
+                    _bc_k = bcrit_from_halves(_tr, _gn / float(batch) ** 2, batch) if _gn > 0.0 else math.inf  # B_crit = s/(q − s/B) (TO-CODE 18k: наивная s/q занижена на tr Σ/B)
+                    if math.isfinite(_bc_k): opt._bn_hist = getattr(opt, "_bn_hist", []) + [_bc_k]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16; q ≤ s/B (истинный градиент ≈ 0) — не логировать, B_crit = +∞
                 if math.isfinite(float(loss.detach())): opt.step()  # шаг — только при конечной потере
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
                     opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
@@ -1337,10 +1353,9 @@ class HagiOptimalLM:
         _o = self._last_opt; _bt = None  # β₂ по теории (TO-CODE 18i: β₂ = max(0.9, 1 − 2/B_eff), B_eff = B·B_crit/(B+B_crit), 18h), B_crit = σ̂²·B/‖g‖² — шкала шума градиента (McCandlish et al.)
         _sg = getattr(_o, "_lhat_sigma", None); _n2 = getattr(_o, "_g2_n", 0); _bh = getattr(_o, "_bn_hist", None)  # прямая оценка B_crit по половинам батча (предпочтительна)
         if _bh and len(_bh) >= 2:  # прямая оценка по половинам есть (>= 2 замеров)
-            _bc = sorted(_bh)[len(_bh) // 2]; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # медиана B_crit, B_eff = B·B_crit/(B+B_crit)
-            _bt = {"bcrit": _bc, "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "src": "split"}; _o._bn_hist = []  # β₂ по теории (TO-CODE 18i) и фактический
+            _bc = sorted(_bh)[len(_bh) // 2]; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # медиана B_crit, B_eff = B·B_crit/(B+B_crit) "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "src": "split"}; _o._bn_hist = []  # β₂ по теории (TO-CODE 18i) и фактический
         elif _sg and _n2 > 0 and getattr(_o, "_g2_sum", 0.0) > 0.0:  # иначе — по парам с малым Δθ (σ̂) и энергии градиента (запасной путь)
-            _bc = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # B_crit = σ̂²·B/‖ḡ‖²
+            _bn0 = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _bc = bcrit_from_halves(float(batch), float(batch) / max(1e-300, _bn0), batch) if _bn0 > float(batch) else math.inf; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # наивная B_crit = σ̂²·B/‖ḡ‖² = s/q, затем поправка 18k: s/(q − s/B); B_eff = B·B_crit/(B+B_crit)
             _bt = {"bcrit": _bc, "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "src": "pairs"}  # сравнение с эволюционным
         _o._g2_sum = 0.0; _o._g2_n = 0  # сброс: окно = один вызов train_optimal
         return {"beta2": _bt, "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
