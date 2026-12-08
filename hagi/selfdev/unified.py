@@ -509,6 +509,7 @@ class Unified:
                      or self._worst_exceeds(pre_layout, source, _post_vec)))  # либо наихудший домен выше допуска (тот же вектор)
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False}  # диагностика наихудшего домена
+        self._recent_worst = list(getattr(self, "_recent_worst", []))  # наихудшие домены последних приёмов (anchor veto роста блоков целит в них первыми)
         _unp = getattr(self, "_anchor_unprotected", None)  # домены вне защиты по опоре (заполняет _anchor_exceeds; None — гейт по опоре не вызывался)
         if _unp:  # есть незащищённые
             _cnt: dict = {}  # причина -> число незащищённых доменов, у которых гейт не мерил ни одного окна
@@ -531,6 +532,7 @@ class Unified:
             v_diag = _post_vec if _post_vec is not None else self._old_domains_ce_vec(exclude=source)[1]  # вектор «после»: переданный (если был) либо один проход (модель между проверкой и диагностикой не менялась)
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
             worst_info.update(worst_growth=w_g, worst_name=w_n, mean_gate_blind=bool(w_g is not None and w_g > self.WORST_TOL_ROLLBACK and not regression))  # средний гейт пропустил, домен просел; update, а не присваивание: gate_unprotected и gate (записаны выше) сохраняются
+        if locals().get("w_n") is not None: self._recent_worst = ([str(w_n)] + [x for x in getattr(self, "_recent_worst", []) if x != str(w_n)])[:6]  # наихудшие домены последних приёмов (anchor veto роста блоков меряет их первыми)
         if regression:  # регрессия на старых доменах недопустима
             # откат на месте: Unified.load() создал бы новый объект модели и потерял
             # состояние адаптеров и замыкание оптимизатора
@@ -1445,7 +1447,7 @@ class Unified:
         # расширение — пока фактическое убывание положительно. Число шагов, lr и эпох НЕТ:
         # остановка — когда прирост лучшего holdout-выигрыша за шаг не превышает свою границу Бернштейна.
         _lv_save = (getattr(self, "_last_vec", None), getattr(self, "_vec_names", None), getattr(self, "_vec_bounds", None))  # одноразовый кэш ingest не портить: замер veto ниже пишет те же атрибуты
-        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=8)))  # CE старых доменов (до 8) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
+        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=24)))  # CE старых доменов (до 24) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
         best_ce, best_blk = before, {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшая CE = before; копия параметров блока
         n_eval = 1  # число состояний блока, оценённых на отложенной выборке
         tr = _np.arange(m.k, cut)  # обучающие начала: [k, cut)
@@ -1492,10 +1494,17 @@ class Unified:
         blk_numel = n_now - n_before_params  # число параметров нового блока
         mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
         mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
-        _r_post = self._old_domains_ce_vec(exclude=source, max_domains=8); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
+        _r_post = self._old_domains_ce_vec(exclude=source, max_domains=24, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
         for _nm, _vl in zip(("_last_vec", "_vec_names", "_vec_bounds"), _lv_save):  # вернуть атрибуты ingest как были (отсутствовавшие — удалить)
             (setattr(self, _nm, _vl) if _vl is not None else (delattr(self, _nm) if hasattr(self, _nm) else None))  # восстановить либо снять
-        _anchor_worst = (float((_anchor_post - _anchor_pre).max()) if (_anchor_pre is not None and _anchor_post is not None and list(getattr(self, "_vec_names", [])) == _anchor_names and len(_anchor_pre) == len(_anchor_post)) else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост старых (нат); несравнимо — veto
+        _pn = list(getattr(self, "_vec_names", [])); _pb = list(getattr(self, "_vec_bounds", []))  # имена/границы ПОСЛЕ (замер 8 доменов)
+        _common = [j for j, nm in enumerate(_pn) if nm in _anchor_names]  # домены, измеренные и до, и после
+        _aw = []  # рост по общим доменам
+        for j in _common:  # по общим
+            _i0 = _anchor_names.index(_pn[j]); _lo0, _hi0 = (_lv_save[2][_i0] if (_lv_save[2] is not None and len(_lv_save[2]) > _i0 + 1) else (None, None))  # границы «до»
+            if _lo0 is None: continue  # нет границ
+            _aw.append(float(_anchor_post[_pb[j]:_pb[j + 1]].mean() - _anchor_pre[_lo0:_hi0].mean()))  # рост среднего CE домена
+        _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
             return {"status": "HOLD_ANCHOR", "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": (None if _anchor_worst == float("inf") else round(_anchor_worst, 4))}  # блок отклонён по старым
@@ -1742,7 +1751,7 @@ class Unified:
         return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r), "gain": round(float(_d.mean()), 5), "lower": round(float(_d.mean()) - _r, 5), "alpha": _alpha}  # COMMIT через волокно (сертифицированная нижняя граница)
 
 
-    def _old_domains_ce_vec(self, exclude: str, max_domains: int | None = None):
+    def _old_domains_ce_vec(self, exclude: str, max_domains: int | None = None, extra: list[str] | None = None):
         """CE по окнам на ФИКСИРОВАННЫХ окнах старых доменов (вектор).
 
             exclude: домен, который не меряем; max_domains: не более стольких
@@ -1772,6 +1781,7 @@ class Unified:
         max_domains = self.OLD_GATE_DOMAINS if max_domains is None else int(max_domains)  # None — взять настройку
         limit = len(names) if max_domains <= 0 else max_domains  # лимит доменов: 0 — без лимита
         sample = list(trained) if len(trained) <= limit else list(rng.choice(trained, limit, replace=False))  # обученные домены: все или случайные до лимита
+        sample = list(dict.fromkeys([n for n in (extra or []) if n in trained and n != exclude] + list(sample)))[:max(limit, len(extra or []))]  # приоритетные домены (например, наихудший) — первыми, без дублей
         if len(sample) < limit and rest:  # есть место до лимита и есть необученные
             k_ = min(limit - len(sample), len(rest))  # сколько добавить: min(свободно, len(rest))
             sample += list(rng.choice(rest, k_, replace=False))  # добавить k_ случайных необученных
