@@ -67,12 +67,22 @@ class GemmaEmbedder:
             h̃[n, j] = Σ_t h[n, t, j]·mask[n, t] / Σ_t mask[n, t]."""
         import torch  # библиотека работы с тензорами
 
+        if len(texts) > 8:  # крупные пакеты — порциями по 8 (gemma на 512 токенах выделяет ~24 ГБ на сотню страниц; OOM в цикле, 12-08)
+            return torch.cat([self.embed(texts[i:i + 8]) for i in range(0, len(texts), 8)], dim=0)
         b = self.tok(texts, return_tensors="pt", padding=True, truncation=True)  # словарь тензоров input_ids и attention_mask; короткие тексты дополнены, длинные обрезаны
         device = next(self.model.parameters()).device  # устройство (процессор или GPU), где лежит первый параметр модели
         b = {k: v.to(device) for k, v in b.items()}  # каждый тензор входа перенести на устройство модели
         with torch.no_grad():  # без вычисления градиентов (только прямой проход)
-            out = self.model(**b)  # прогнать модель; out.last_hidden_state — скрытые состояния h формы (N, T, 768)
-        mask = b["attention_mask"].unsqueeze(-1).float()  # маска формы (N, T, 1): 1 — настоящий токен, 0 — дополнение
+            dev_h = out_dev = None  # устройство, где реально посчитано (None — исходное device)
+            try: out = self.model(**b)
+            except torch.OutOfMemoryError:  # памяти GPU нет (фрагментация после обучения): освободить кэш и повторить на процессоре
+                torch.cuda.empty_cache()
+                dev_h = torch.device("cpu"); mdl = self.model.to(dev_h); bb = {k: v.to(dev_h) for k, v in b.items()}
+                try: out = mdl(**bb)
+                finally: self.model = mdl.to(device)  # вернуть модель на прежнее устройство
+                out_dev = dev_h; b = bb  # маска дальше должна быть на том же устройстве
+  # прогнать модель; out.last_hidden_state — скрытые состояния h формы (N, T, 768)
+        mask = b["attention_mask"].to(out.last_hidden_state.device).unsqueeze(-1).float()  # маска формы (N, T, 1): 1 — настоящий токен, 0 — дополнение
         v = (out.last_hidden_state * mask).sum(1) / mask.sum(1)  # среднее по токенам: h̃[n, j] = Σ_t h[n, t, j]·mask[n, t] / Σ_t mask[n, t]
         return torch.nn.functional.normalize(v, dim=-1)  # нормируем: v[n, j] ← v[n, j] / sqrt(Σ_k v[n, k]²)
 
