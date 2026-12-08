@@ -155,3 +155,14 @@ def test_gpm_protect_candidates_certified():  # TO-CODE 17j: защищать т
     assert f(recent, {}, 0.25) == ["a", "b", "c"]  # без замеров — как прежде
     assert f(recent, {"a": 0.9, "b": 0.10, "c": 0.25}, 0.25) == ["a"]  # b и c: прирост не сертифицирован (> tol) — шум
     assert f(recent, {"a": 0.9}, 0.25) == ["a", "b", "c"]  # частичный журнал: без замера — защищаем
+
+
+def test_momentum_effective_batch():  # TO-CODE 18a: momentum_variance_ratio — Var(m)/Var(g) ≈ (1−μ)/(1+μ) на i.i.d. шуме
+    rng = np.random.default_rng(0)  # воспроизводимость
+    mu = 0.85  # момент Muon в ядре
+    m = 0.0; xs = []  # момент и его значения
+    for _ in range(20000):  # стационарный режим
+        g = rng.normal(); m = mu * m + (1 - mu) * g; xs.append(m)  # шаг момента
+    ratio = float(np.var(xs[2000:]))  # Var(m) при σ² = 1
+    assert abs(ratio - (1 - mu) / (1 + mu)) < 0.01, ratio  # фактор подавления шума 0.075
+    assert 11.0 < 1.0 / ratio < 13.0  # эффективный батч момента ≈ 12.3·B
