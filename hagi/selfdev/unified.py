@@ -217,6 +217,42 @@ def _ledger_text(domains: dict) -> str:  # текст книги доменов 
     return "{\n" + ",\n".join(lines) + "\n}"  # объект JSON: открывающая скобка, записи через запятую, закрывающая
 
 
+class Psi5Tracker:
+    """5-осевой потенциал Ляпунова–Парето Ψ₅ = Ψ₄ + λ_R·R (TO-CODE 17n/17o) — запись, решений не меняет.
+
+    Ψ₄ = E + λ_B·B (λ_m‖m‖² — норма буфера момента — и λ_F·F не измеряются в приёме отдельно:
+    δB по параметрам блока несёт и память, и стоимость шага; λ_m = λ_F = 0), ось риска
+    R = F_drift + A_spent: дрейф старых доменов (наибольший прирост CE за приём) и
+    израсходованный anytime-бюджет (Σ α_t). λ_R ≥ ½ — обязательный минимум: чистый спад
+    ремонта (λ_R − ½)·Δ_rep положителен только тогда (repair_event_drop).
+    Оптимизаторный шаг: Ψ₅(s′) + dE/2 ≤ Ψ₅(s) + λ_R·ε_kkt (opt_event5_drop), dE = E до − E после."""
+
+    LAM_R = float(os.environ.get("HAGI_LAM_R", "0.5"))  # цена риска λ_R (нат на нат риска); ≥ 0.5
+
+    def __init__(self) -> None:
+        self.history: list[dict[str, Any]] = []  # записи Ψ₅ по приёмам (только за сеанс;persistent — entry["psi5"] в книге)
+
+    def record(self, e_before: float | None, e_after: float | None, dparams: int, n_params: int,  # энергии до/после, добавленные и полные параметры
+               drift: float | None, a_spent: float | None) -> dict[str, Any]:  # дрейф старых и anytime-бюджет
+        """Вычислить Ψ₅ до и после приёма и запас против теоремы; вернуть запись для книги."""
+        from hagi.models.optimal_lm import cert_check  # проверка посылок сертификата в рантайме (13h)
+        lam_r = float(self.LAM_R)  # цена риска
+        cert_check(lam_r >= 0.5, "psi5.lam_r_ge_half", f"λ_R = {lam_r} < 1/2 — спад ремонта (λ_R − ½)·Δ_rep неположителен (repair_event_drop)")  # посылка λ_R ≥ ½
+        if e_before is None or e_after is None:  # энергия не измерена (нет старых доменов либо контроль — не число)
+            return {"status": "SKIP", "reason": "no_energy"}  # без Ψ₅
+        lam_b = float(ADMIT_MEM_COST)  # λ_B: нат на 10 % параметров
+        db = (dparams / n_params) if (n_params > 0 and dparams > 0) else 0.0  # δB — доля добавленных параметров
+        r_after = max(0.0, drift if drift is not None else 0.0) + max(0.0, a_spent if a_spent is not None else 0.0)  # риск после: дрейф + anytime
+        psi_before = float(e_before)  # Ψ₅ до: энергия, роста и риска ещё нет
+        psi_after = float(e_after) + lam_b * db / 0.10 + lam_r * r_after  # Ψ₅ после: энергия + λ_B·δB (цена на 10 % ⇒ доля/0.10) + λ_R·R
+        d_e = float(e_before) - float(e_after)  # снижение энергии за приём
+        slack = psi_after + max(d_e, 0.0) / 2.0 - psi_before - lam_r * max(0.0, drift if drift is not None else 0.0)  # Ψ₅(s′) + dE/2 − Ψ₅(s) − λ_R·ε_kkt: ≤ 0 — шаг внутри теоремы
+        rec = {"status": "OK", "lam_r": lam_r, "psi_before": round(psi_before, 5), "psi_after": round(psi_after, 5), "d_psi": round(psi_after - psi_before, 5),  # потенциал до/после
+               "d_e": round(d_e, 5), "d_b": round(db, 6), "risk": round(r_after, 5), "slack": round(slack, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
+        self.history.append(rec); del self.history[:-256]  # журнал сеанса
+        return rec  # запись
+
+
 class Unified:
     """ЕДИНАЯ развивающаяся модель: тело, книга доменов и банк адаптеров."""
     # HAGI_ARCH=hnet выбирает HNetByteLM (измерено: CE по целым файлам 1.54 против
@@ -665,6 +701,13 @@ class Unified:
         # Мосты в наты: λ_M = ADMIT_MEM_COST (цена памяти при приёме блока) есть; λ_R (цена риска защищаемых задач)
         # НЕ задан — свёртку не делаем, храним каждую валюту в её единицах. По книге (309 принятых приёмов):
         # worst_growth > 0.25 у 77 — J3-гейт с λ_R ловил бы то, что пропускает гейт наихудшего с радиусом.
+        # Ψ₅ — 5-осевой потенциал (TO-CODE 17n): энергия до/после (старые + новый домен), цена роста λ_B·δB, риск λ_R·(дрейф + anytime); λ_R ≥ ½
+        _as = ((reps[-1].get("anytime_sum") if reps else None))  # израсходованный anytime-бюджет за последний повтор (Σ α_t)
+        entry["psi5"] = Psi5Tracker().record(  # энергия до = старые до + новый до обучения; после = старые после + новый после
+            ((None if (old_ce_pre is None or new_ce_before is None) else float(old_ce_pre) + float(new_ce_before))),  # E(s)
+            ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # E(s′)
+            int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # δB
+            worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None))  # риск
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
             entry["train"] = {k: reps[-1].get(k) for k in ("anytime_stopped", "anytime_sum", "anytime_checks", "anytime_kappa", "anytime_tkappa", "anytime_sigma2", "steps", "steps_done", "step_efficiency", "val_ce_before", "val_ce_after") if k in reps[-1]}  # по последнему повтору
