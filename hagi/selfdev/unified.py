@@ -1501,7 +1501,7 @@ class Unified:
         _common = [j for j, nm in enumerate(_pn) if nm in _anchor_names]  # домены, измеренные и до, и после
         _aw = []  # рост по общим доменам
         for j in _common:  # по общим
-            _i0 = _anchor_names.index(_pn[j]); _lo0, _hi0 = (_lv_save[2][_i0] if (_lv_save[2] is not None and len(_lv_save[2]) > _i0 + 1) else (None, None))  # границы «до»
+            _i0 = _anchor_names.index(_pn[j]); _b0 = _lv_save[2] if isinstance(_lv_save[2], (list, tuple)) else None; _lo0, _hi0 = ((_b0[_i0], _b0[_i0 + 1]) if (_b0 is not None and len(_b0) > _i0 + 1) else (None, None))  # границы «до»
             if _lo0 is None: continue  # нет границ
             _aw.append(float(_anchor_post[_pb[j]:_pb[j + 1]].mean() - _anchor_pre[_lo0:_hi0].mean()))  # рост среднего CE домена
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
