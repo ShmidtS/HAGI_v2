@@ -186,7 +186,8 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
     Новые направления — первые k правых сингулярных векторов. Пустой базис — QR-ортогонализация
     направлений; иначе U и направления объединяются в одну матрицу, SVD оставляет
     левые сингулярные векторы с числами > 1e-9. Базис обрезается до max_basis столбцов
-    (по умолчанию — число столбцов X)."""
+    (по умолчанию — число столбцов X): отрезаются наименьшие по сингральному числу
+    направления (Eckart–Young, TO-CODE 17r)."""
     t = _torch()  # модуль torch
     dev = "cuda"  # устройство — GPU
     Xt = t.as_tensor(X, dtype=t.float64, device=dev)  # X на GPU в float64
@@ -213,8 +214,11 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
         k = min(len(S), int(t.searchsorted(cum, t.as_tensor(energy_thresh, device=cum.device))) + 1)  # k = min(len(S), i + 1), i — позиция вставки порога в cum
     new_dirs = Vh[:k].T  # новые направления: первые k строк Vh как столбцы
     if U_basis.shape[1] == 0:  # прежний базис пуст
-        Q, _ = t.linalg.qr(new_dirs)  # ортогонализация направлений: Q из QR-разложения
-        out = Q  # новый базис — Q
+        # TO-CODE 17r: усечение до max_basis должно резать наименьшие S (Eckart–Young),
+        # а не последние столбцы; порядок QR произвольный — поэтому SVD самих направлений
+        _Uq, _Sq, _ = t.linalg.svd(new_dirs, full_matrices=False)  # _Uq — ортонормированные направления в порядке убывания _Sq
+        _keep_q = _Sq > 1e-12  # линейно независимые направления
+        out = _Uq[:, _keep_q]  # новый базис — левые сингулярные векторы (по убыванию веса)
     else:  # прежний базис есть
         combined = t.cat([Ut, new_dirs], dim=1)  # объединить U и новые направления по столбцам
         Us, ss, _ = t.linalg.svd(combined, full_matrices=False)  # SVD объединённой матрицы
@@ -226,7 +230,12 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
     # оставлял 2 направления незащищёнными, и обновления попадали в защищённые
     # направления задачи A.
     if out.shape[1] > max_basis:  # столбцов больше предела
-        out = out[:, :max_basis]  # обрезать до первых max_basis столбцов
+        # TO-CODE 17r(3): после слияния базис может потерять ортогональность (Vh из остатка
+        # перпендикулярен U только при точном U) — проверка ‖UᵀU − I‖ < 1e-6, иначе ре-ортогонализация
+        _g = out.T @ out  # матрица Грама базиса
+        if float((_g - t.eye(_g.shape[0], device=_g.device, dtype=_g.dtype)).abs().max()) > 1e-6:  # базис не ортонормирован
+            out = t.linalg.qr(out)[0]  # ре-ортогонализация
+        out = out[:, :max_basis]  # обрезать до первых max_basis столбцов (в SVD-ветке — по убыванию сингулярного числа; в QR — по убыванию S самих направлений)
     return out.cpu().numpy()  # вернуть новый базис в numpy
 
 
