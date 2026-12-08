@@ -145,3 +145,13 @@ def test_psi5_tracker():  # TO-CODE 17n: потенциал равен четы�
     assert not r["in_theorem"]  # Ψ₅ вырос на 0.15 > λ_R·ε_kkt − dE/2 = 0.05 − 0.05 = 0 — вне теоремы: шаг «недоокуплен»
     assert tr.record(None, 2.0, 0, 10, 0.0, 0.0)["status"] == "SKIP"  # без энергии — пропуск
     assert len(tr.history) == 2  # журнал сеанса
+
+
+def test_gpm_protect_candidates_certified():  # TO-CODE 17j: защищать только домены с сертифицированным приростом
+    import hagi.selfdev.unified as U  # единая модель
+
+    f = U.Unified._gpm_protect_candidates  # чистая функция отбора
+    recent = ["a", "b", "c"]  # наихудшие последних приёмов
+    assert f(recent, {}, 0.25) == ["a", "b", "c"]  # без замеров — как прежде
+    assert f(recent, {"a": 0.9, "b": 0.10, "c": 0.25}, 0.25) == ["a"]  # b и c: прирост не сертифицирован (> tol) — шум
+    assert f(recent, {"a": 0.9}, 0.25) == ["a", "b", "c"]  # частичный журнал: без замера — защищаем

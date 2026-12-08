@@ -568,7 +568,13 @@ class Unified:
             v_diag = _post_vec if _post_vec is not None else self._old_domains_ce_vec(exclude=source)[1]  # вектор «после»: переданный (если был) либо один проход (модель между проверкой и диагностикой не менялась)
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
             worst_info.update(worst_growth=w_g, worst_name=w_n, mean_gate_blind=bool(w_g is not None and w_g > self.WORST_TOL_ROLLBACK and not regression))  # средний гейт пропустил, домен просел; update, а не присваивание: gate_unprotected и gate (записаны выше) сохраняются
-        if locals().get("w_n") is not None: self._recent_worst = ([str(w_n)] + [x for x in getattr(self, "_recent_worst", []) if x != str(w_n)])[:6]  # наихудшие домены последних приёмов (anchor veto роста блоков меряет их первыми)
+        if locals().get("w_n") is not None:  # наихудший домен этого приёма найден
+            self._recent_worst = ([str(w_n)] + [x for x in getattr(self, "_recent_worst", []) if x != str(w_n)])[:6]  # наихудшие домены последних приёмов (anchor veto роста блоков меряет их первыми)
+            _wdg = (_wd or {}).get("growth_name")  # домен, по которому гейт по наихудшему принял решение
+            if _wdg == str(w_n) and _wd is not None and _wd.get("harm_clip") is not None and _wd.get("radius_clip") is not None:  # гейт мерил: сертифицированный прирост = вред − радиус
+                _wc = {k: v for k, v in getattr(self, "_worst_cert", {}).items() if k != str(_wdg) and k in self._recent_worst}  # прежние записи — только по свежим наихудшим
+                _wc[str(_wdg)] = float(_wd["harm_clip"]) - float(_wd["radius_clip"])  # по имени: mean_r − radius_r (TO-CODE 17j)
+                self._worst_cert = _wc  # журнал сертифицированных приростов
         if regression:  # регрессия на старых доменах недопустима
             # откат на месте: Unified.load() создал бы новый объект модели и потерял
             # состояние адаптеров и замыкание оптимизатора
@@ -676,7 +682,10 @@ class Unified:
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
             if regression and USE_GPM and getattr(self, "_recent_worst", None):  # приём откатан по старым: хрупкие домены (наихудшие последних приёмов) — в память GPM (Gradient Projection Memory: task добавляется при забывании; ранние домены защищены в старых осях, новые оси после widen — нет)
                 _protected = []  # защищённые этим шагом
-                for _wn in self._recent_worst[:3]:  # до трёх наихудших
+                _cert = getattr(self, "_worst_cert", {}) or {}  # сертифицированные приросты по именам (TO-CODE 17j: защищать только домены с mean_r − radius_r > tol, иначе ёмкость GPM уходит на шум)
+                _cand = self._gpm_protect_candidates(self._recent_worst[:3], _cert, self.WORST_TOL_ROLLBACK)  # без замера — как прежде (защищаем); с замером — только сертифицированный прирост
+                if len(_cand) < min(3, len(self._recent_worst)): print("    GPM protect: пропущены как шумовые: " + ", ".join(f"{x} (серт. прирост {_cert[x]:.3f})" for x in self._recent_worst[:3] if x not in _cand), flush=True)  # видно в журнале, какие домены не защищены и почему
+                for _wn in _cand:  # до трёх наихудших
                     _wd = self._domain_bytes(_wn, self.domains.get(_wn, {})) if _wn in self.domains else None  # байты домена
                     if not _wd or len(_wd) < self.model.k + 64: continue  # нет данных
                     update_gpm_bases(self.model, _wd, self.model.gpm_left)  # добавить направления входов хрупкого домена (объединение через QR, предел max_rank_frac)
@@ -1229,6 +1238,13 @@ class Unified:
         return {"d": [d0, d1], "h": [m.hidden, h_new],  # вернуть старую/новую dim и hidden ...
                 "params": sum(q.numel() for q in self.model.params())}  # ... и число параметров Σ_q numel(q)
 
+
+    @staticmethod
+    def _gpm_protect_candidates(recent: list[str], cert: dict[str, float], tol: float) -> list[str]:  # домены для защиты GPM при откате
+        """Кого защищать из наихудших последних приёмов (TO-CODE 17j): только домены с сертифицированным
+        приростом mean_r − radius_r > tol; без замера (имени нет в cert) — защищаем, как прежде:
+        иначе шумовые домены съедают ранг GPM, а хрупкие остаются без защиты."""
+        return [x for x in recent if x not in cert or float(cert[x]) > float(tol)]  # порядок сохраняется
 
     def _merge_small_domains(self) -> dict:  # слияние мелких доменов — решение модели по сертификату
         """Модель сама решает, какие домены объединить. Кандидаты — домены не длиннее MERGE_MAX_BYTES, принятые
