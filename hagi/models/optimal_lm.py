@@ -1593,6 +1593,7 @@ class MirrorHedgeStreamPredictor:
 
     def __init__(self, model: "HagiOptimalLM | None" = None, eta: float = HEDGE_ETA) -> None:  # создать
         self.model, self.eta = model, float(eta); self.clip_hits = 0; self.clip_n = 0  # модель и шаг; счётчик клипа (доля позиций с −log p > clip)
+        cert_check(self.eta * HEDGE_CLIP <= 0.5 + 1e-9, "hedge.eta_clip_le_half", f"η·клип = {self.eta * HEDGE_CLIP:.3f} > 1/2: regret-гарантия MWU (mwu_sqrt_bound) разорвана")  # инвариант Хеджа (TO-CODE 13a/13h): η·клип <= 1/2
         cert_check(self.eta * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={self.eta} clip={HEDGE_CLIP}")  # посылка mwu_sqrt_bound: η·клип ≤ 1/2
         # веса: [модель, PPM, LZP] (без модели — [PPM, LZP])
         self.weights = np.array([0.60, 0.30, 0.10], dtype=np.float64) if model is not None else np.array([0.8, 0.2])  # веса
