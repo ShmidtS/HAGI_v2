@@ -124,6 +124,7 @@ def test_train_optimal_reports_laws():  # TO-CODE 17z/18d/18e: журнал χ, 
     assert law["N"] == sum(q.numel() for q in m.params())  # параметров столько же
     assert law["step_law_eta"] is not None and law["step_law_eta"] > 0.0  # прогноз закона шага
     assert law["tokens_per_param"] > 0.0  # токенов на параметр
+    assert law["vocab"] == 256 and law["vocab_star"] > 0.0  # словарь байтов и его оптимум по формуле (V* = N₀/(2d) при β = 0.5)
     assert isinstance(r["chi_spec"], dict)  # χ по матрицам (пусто, если окно 64 шага не заполнилось)
     for v in r["chi_spec"].values():  # по заполненным
         assert 1.0 <= v["chi"] <= v["m"] and v["opt"] in ("muon", "adam", "muon_lt")  # χ в [1, m]
