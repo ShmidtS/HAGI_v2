@@ -229,7 +229,7 @@ class Psi5Tracker:
 
     LAM_R = float(os.environ.get("HAGI_LAM_R", "0.5"))  # цена риска λ_R (нат на нат риска); ≥ 0.5
 
-    def __init__(self) -> None:
+    def __init__(self) -> None:  # конструктор без аргументов
         self.history: list[dict[str, Any]] = []  # записи Ψ₅ по приёмам (только за сеанс;persistent — entry["psi5"] в книге)
 
     def record(self, e_before: float | None, e_after: float | None, dparams: int, n_params: int,  # энергии до/после, добавленные и полные параметры

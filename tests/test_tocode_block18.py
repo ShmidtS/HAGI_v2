@@ -130,7 +130,7 @@ def test_train_optimal_reports_laws():  # TO-CODE 17z/18d/18e: журнал χ, 
         assert 1.0 <= v["chi"] <= v["m"] and v["opt"] in ("muon", "adam", "muon_lt")  # χ в [1, m]
 
 
-def test_psi5_tracker():  # TO-CODE 17n: psi5_eq_psi4, opt_event5_drop, repair_event_drop (λ_R ≥ ½)
+def test_psi5_tracker():  # TO-CODE 17n: потенциал равен четырёхосевому, спад шага и ремонта (λ_R ≥ ½)
     import hagi.selfdev.unified as U  # единая модель
 
     tr = U.Psi5Tracker()  # трекер
@@ -141,7 +141,7 @@ def test_psi5_tracker():  # TO-CODE 17n: psi5_eq_psi4, opt_event5_drop, repair_e
     assert r["slack"] == pytest.approx(-1.0 + 0.01 + 0.5)  # Ψ₅(s′) + dE/2 − Ψ₅(s) = −0.49 ≤ 0 — внутри теоремы
     # рост с ценой: δB = 0.2 (20 % параметров) ⇒ λ_B·δB/0.10 = 0.10·2 = 0.2 ната
     r = tr.record(e_before=3.0, e_after=2.9, dparams=200, n_params=1000, drift=0.1, a_spent=0.0)  # слабое обучение, дрейф 0.1
-    assert r["d_b"] == pytest.approx(0.2) and r["d_psi"] == pytest.approx(-0.1 + 0.2 + 0.5 * 0.1)  # −0.1 + 0.2 + 0.05
+    assert r["d_b"] == pytest.approx(0.2) and r["d_psi"] == pytest.approx(-0.1 + 0.2 + 0.5 * 0.1)  # энергия минус цена роста плюс риск
     assert not r["in_theorem"]  # Ψ₅ вырос на 0.15 > λ_R·ε_kkt − dE/2 = 0.05 − 0.05 = 0 — вне теоремы: шаг «недоокуплен»
     assert tr.record(None, 2.0, 0, 10, 0.0, 0.0)["status"] == "SKIP"  # без энергии — пропуск
     assert len(tr.history) == 2  # журнал сеанса
