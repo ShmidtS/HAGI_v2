@@ -1442,7 +1442,7 @@ class Unified:
         self._widen_undo = (_backup, _wide)  # снимок до роста: если приём с этим widen будет откатан — расширение снимается (TO-CODE 14p)
         rho1, _ = self._rho_free(data); self._last_rho_free = rho1  # потенциал ПОСЛЕ роста (TO-CODE 55: шаг с drop = 0 и ценой > 0 принимается только при dV̂ < 0 — здесь rho_free должен вырасти)
         _n0 = sum(q.numel() for q in _backup.params())  # число параметров до роста (снимок)
-        rep.update(status="GROW", reason="rho_free", acc_rate=round(_cs[1] / max(1, _cs[0]), 4), acc_n=int(_cs[0]), d=info["d"], params=info["params"], dparams=max(0, info["params"] - _n0), rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
+        rep.update(status="GROW", reason="rho_free", d=info["d"], params=info["params"], dparams=max(0, info["params"] - _n0), rho_before=round(rho, 4), rho_after=(None if rho1 is None else round(rho1, 4)), dV_hat={"rho_free": (None if (rho1 is None) else round(rho - rho1, 4))})  # итог роста и ΔV̂ (rho_before − rho_after < 0 ⇒ потенциал вырос)
         if rho1 is not None and rho1 < max(rho + 1e-9, self.WIDEN_MIN_RHO):  # свободная доля не выросла (или не достигла минимального уровня: расширение не выводит из насыщения): шаг не окупается ценой параметров (BellmanPlan.greedy_iff_const; WIDEN_MIN_RHO — FREE)
             self._widen_undo = None; self.model = _backup; self.model.sync_device(); self._restore_wide(_wide); self._last_rho_free = rho  # откат расширения: модель до роста (логиты та же, цена параметров не уплачена); потенциал — прежний
             rep.update(status="ROLLBACK", reason="dV_hat_not_negative", d=[int(_backup.dim), int(_backup.dim)]); self.domains.setdefault(source, {})["widen_tried"] = [int(_backup.dim), int(_backup.dim + delta), round(rho, 4)]; return rep  # попытка запомнена: на этой ширине по этому домену больше не расширять
@@ -1581,7 +1581,7 @@ class Unified:
             m.blocks.pop()                    # не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
                     "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
-        return {"status": "GROW", "blocks": len(m.blocks), "n_eval": n_eval,  # GROW: число блоков, число оценённых состояний ...
+        return {"status": "GROW", "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
                 "ce_before": round(before, 4), "ce_after": round(after, 4),  # ... CE до/после с 4 знаками ...
                 "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
                 "params": sum(q.numel() for q in m.params())}  # ... и число параметров
