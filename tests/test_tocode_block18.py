@@ -91,3 +91,39 @@ def test_lr_decay_schedule():  # TO-CODE 18b
 
 def test_mlp_import_guard():  # чистота импорта
     assert importlib.reload(NE) is NE  # модуль перезагружается без ошибок
+
+
+def test_chi_spec_bounds():  # TO-CODE 17z: chiSpec_le_card, chiSpec_ge_one, chiSpec_of_uniform, chiSpec_of_rank_one
+    """χ ∈ [1, m]; белый спектр (равные λ) — 1; ранг 1 — m; гауссов момент квадрата — ≈ 2 (r_eff = m/2)."""
+    from hagi.models.optimal_lm import chi_spec  # спектральная концентрация
+
+    rng = np.random.default_rng(0)  # воспроизводимость
+    m = 32  # носитель спектра
+    M = rng.normal(size=(m, 1)) @ rng.normal(size=(1, m))  # момент ранга 1
+    tr, tr2 = float((M ** 2).sum()), float(((M.T @ M) ** 2).sum())  # следы M и M²
+    assert chi_spec(tr, tr2, m) == pytest.approx(m)  # спектральная концентрация равна носителю
+    Q, _ = np.linalg.qr(rng.normal(size=(m, m)))  # ортогональная матрица: равные сингулярные числа
+    tr, tr2 = float((Q ** 2).sum()), float(((Q.T @ Q) ** 2).sum())  # следы
+    assert chi_spec(tr, tr2, m) == pytest.approx(1.0)  # белый спектр
+    G = rng.normal(size=(m, m))  # гауссов момент
+    chi = chi_spec(float((G ** 2).sum()), float(((G.T @ G) ** 2).sum()), m)  # оценка по гауссову моменту
+    assert 1.0 < chi < m and abs(chi - 2.0) < 0.6, chi  # квадратный гауссов: r_eff = m/2 ⇒ χ ≈ 2
+    assert chi_spec(0.0, 0.0, m) == 1.0  # нулевой момент — белый
+
+
+def test_train_optimal_reports_laws():  # TO-CODE 17z/18d/18e: журнал χ, закона шага и таймскейла
+    import torch as t  # тензоры
+
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+
+    t.manual_seed(0)  # воспроизводимость
+    m = HagiOptimalLM()  # свежая модель
+    data = (bytes(range(32, 127)) * 400)[:6000]  # текст
+    r = m.train_optimal(data, epochs=1, batch=8, log_every=0)  # короткий прогон
+    law = r["laws"]  # сводка законов
+    assert law["N"] == sum(q.numel() for q in m.params())  # параметров столько же
+    assert law["step_law_eta"] is not None and law["step_law_eta"] > 0.0  # прогноз закона шага
+    assert law["tokens_per_param"] > 0.0  # токенов на параметр
+    assert isinstance(r["chi_spec"], dict)  # χ по матрицам (пусто, если окно 64 шага не заполнилось)
+    for v in r["chi_spec"].values():  # по заполненным
+        assert 1.0 <= v["chi"] <= v["m"] and v["opt"] in ("muon", "adam", "muon_lt")  # χ в [1, m]

@@ -24,6 +24,21 @@ SQRT_T = os.environ.get("HAGI_SQRT_T", "1") == "1"  # включить 1/√T-с
 SQRT_T_REF = int(os.environ.get("HAGI_SQRT_T_REF", "5000"))  # опорный горизонт: при T = REF масштаб 1 (типичный приём 5–11 тыс. шагов)
 
 
+CHI_WINDOW = int(os.environ.get("HAGI_CHI_WINDOW", "64"))  # окно оценки χ — спектральной концентрации шума момента (TO-CODE 17z); 0 — выключено
+
+
+def chi_spec(tr_m: float, tr_m2: float, rows: int) -> float:
+    """χ = m·tr M²/(tr M)² ∈ [1, m] — спектральная концентрация Gram-момента MᵀM (TO-CODE 17z).
+
+    χ = m/r_eff, r_eff = (Σλ)²/Σλ² — эффективный ранг (m = min(rows, cols) — носитель λ);
+    χ ≥ 1 всегда, χ = 1 — белый спектр (равные λ: Muon не даёт выигрыша), χ → m —
+    концентрированный (выигрыш Muon в стохастическом члене). rows — большее из
+    измерений матрицы момента (для отсечения клипа)."""
+    if not (tr_m > 0.0 and tr_m2 > 0.0):  # момент нулевой
+        return 1.0  # вырожденный — белый
+    return float(min(float(rows), max(1.0, rows * tr_m2 / (tr_m * tr_m))))  # клип в [1, m] (численный)
+
+
 def bcrit_from_halves(s: float, q: float, batch: int) -> float:
     """B_crit = tr Σ/‖g‖² по половинам батча с поправкой на шум (TO-CODE 18k).
 
@@ -316,6 +331,9 @@ class HybridMuonAdamW:
         self.v_m: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # первый момент AdamW
         self.v_v: list[t.Tensor] = [t.zeros_like(p) for p in self.vecs]  # второй момент AdamW
         self.step_count = 0  # счётчик шагов
+        self.chi_window = int(CHI_WINDOW)  # окно спектральной концентрации (0 — выключено)
+        self._chi_acc: dict[int, list] = {}  # накопители следов по матрицам
+        self._chi_hist: dict[int, list] = {}  # готовые χ по матрицам (окно chi_window шагов)
         self.gpm_left: dict[str, t.Tensor] = {}  # ИМЯ веса -> базис левого подпространства (столбцы)
         self.gpm_right: dict[str, t.Tensor] = {}  # ИМЯ веса -> базис правого подпространства (столбцы)
         self._scale = 1.0  # множитель шага (косинусное расписание)
@@ -381,6 +399,13 @@ class HybridMuonAdamW:
                 else:  # когерентный момент сохраняется
                     buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
                 _v = g + self.momentum * buf  # Нестеров: g + μ·buf
+                if self.chi_window > 0:  # спектральная концентрация шума момента (TO-CODE 17z): χ = m·tr M²/(tr M)², M = bufᵀbuf — без SVD
+                    _ca = self._chi_acc.get(idx)  # накопитель [Σ tr M, Σ tr M², n] по матрице
+                    if _ca is None or _ca[2] >= self.chi_window:  # нового окна нет либо прежнее заполнено
+                        _ca = [0.0, 0.0, 0]; self._chi_acc[idx] = _ca  # начать окно
+                    _ca[0] += float(buf.pow(2).sum()); _ca[1] += float((buf.T @ buf).pow(2).sum()); _ca[2] += 1  # следы M и M²
+                    if _ca[2] >= self.chi_window:  # окно заполнено: χ по средним следам, окно сбрасывается
+                        self._chi_hist.setdefault(idx, []).append(chi_spec(_ca[0] / _ca[2], _ca[1] / _ca[2], min(p.shape[0], p.shape[1]))); del self._chi_hist[idx][:-8]  # хранить до 8 окон
                 _fo = free_orth(_v, (Ul if (Ul is not None and Ul.numel() > 0) else Ur)) if (MUON_FREE and (Ul is not None or Ur is not None)) else None  # в свободном подпространстве (если включено)
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
                 self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
@@ -1358,7 +1383,13 @@ class HagiOptimalLM:
             _bn0 = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _bc = bcrit_from_halves(float(batch), float(batch) / max(1e-300, _bn0), batch) if _bn0 > float(batch) else math.inf; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # наивная B_crit = σ̂²·B/‖ḡ‖² = s/q, затем поправка 18k: s/(q − s/B); B_eff = B·B_crit/(B+B_crit)
             _bt = {"bcrit": _bc, "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "src": "pairs"}  # сравнение с эволюционным
         _o._g2_sum = 0.0; _o._g2_n = 0  # сброс: окно = один вызов train_optimal
-        return {"beta2": _bt, "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+        _ch = getattr(_o, "_chi_hist", None) or {}  # χ по матрицам (TO-CODE 17z), None — окно не заполнилось
+        _chi = {(_o.names[i] if i < len(_o.names) else str(i)): {"chi": round(float(sorted(v)[len(v) // 2]), 3), "m": int(min(_o.mats[i].shape[0], _o.mats[i].shape[1])), "opt": ("muon" if sorted(v)[len(v) // 2] >= 4.0 else ("adam" if sorted(v)[len(v) // 2] < 2.0 else "muon_lt"))} for i, v in _ch.items() if v and i < len(_o.mats)}  # медиана χ по окнам и рекомендация оптимизатора: ≥ 4 — Muon, < 2 — Adam/SGD дешевле, между — Muon с меньшим числом итераций
+        _N_par = int(sum(q.numel() for q in _o.mats + _o.vecs)); _D_tp = float(batch) * float(seq_len) * max(1, int(total_steps)) / max(1, _N_par)  # параметров и токенов на параметр за прогон (для законов шага и таймскейла)
+        _eta_law = 0.0985 * (_N_par ** -0.508) * (max(_D_tp, 1e-9) ** 0.238) if _N_par > 0 else None  # закон шага для N < 59M (TO-CODE 18e: η* = 0.0985·N^−0.508·D^0.238) — сверка с фактическим, НЕ замена (откалиброван для SGD/Adam, Muon — другой масштаб)
+        _law = {"step_law_eta": (None if _eta_law is None else float(f"{_eta_law:.3e}")), "step_law_batch": float(f"{3.6e-4 * max(_D_tp, 1e-9) ** 0.931:.3g}"), "eta_muon_used": float(f"{_o.lr_muon:.3e}"), "eta_adam_used": float(f"{_o.lr_adam:.3e}"), "N": _N_par, "tokens_per_param": round(_D_tp, 4),  # прогноз закона шага и фактические шаги
+                "adamw_tau": (float(f"{_D_tp / (max(1e-300, _o.lr_adam) * max(1e-300, _o.wd) * _D_tp * _D_tp):.3g}") if _o.wd > 0 else None)}  # таймскейл AdamW τ = B/(η·λ·D) (TO-CODE 18d): B токенов = batch·seq_len = η·λ·D²·τ ⇒ должен быть ≈ const по прогонам
+        return {"beta2": _bt, "chi_spec": _chi, "laws": _law, "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0, "dual_trust_damps": int(getattr(opt, "dual_trust_damps", 0)), "dual_trust_beta_sum": float(getattr(opt, "dual_trust_beta_sum", 0.0)), "lr_clipped": int(getattr(opt, "lr_clipped", 0))}  # доля нулей на прокинутом входе за доводку
