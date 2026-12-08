@@ -153,6 +153,7 @@ MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас �
 MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
 DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
 DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
+LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
@@ -1202,7 +1203,7 @@ class HagiOptimalLM:
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0; self._spike_zeros_t = t.zeros((), dtype=t.long, device=self.device)  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
             self.spike_off = step < SPIKE_START * total_steps  # последние 20% шагов — со спайкингом (доводка STE)
-            opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))))  # разогрев, затем косинусный отжиг
+            opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else ((_ms + (1.0 - _ms) * (1.0 - (step - warmup) / max(1, total_steps - warmup))) if LR_DECAY == "linear" else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup))))))  # разогрев, затем косинусный отжиг
             if state_carry:  # поток: подряд идущие чанки, состояние переносится
                 starts = stream_pos  # старты потоков
                 state = {k: v for k, v in carry.items()}  # состояние с предыдущего шага
