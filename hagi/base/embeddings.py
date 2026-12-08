@@ -68,17 +68,17 @@ class GemmaEmbedder:
         import torch  # библиотека работы с тензорами
 
         if len(texts) > 8:  # крупные пакеты — порциями по 8 (gemma на 512 токенах выделяет ~24 ГБ на сотню страниц; OOM в цикле, 12-08)
-            return torch.cat([self.embed(texts[i:i + 8]) for i in range(0, len(texts), 8)], dim=0)
+            return torch.cat([self.embed(texts[i:i + 8]) for i in range(0, len(texts), 8)], dim=0)  # порции по 8, конкатенация по строкам
         b = self.tok(texts, return_tensors="pt", padding=True, truncation=True)  # словарь тензоров input_ids и attention_mask; короткие тексты дополнены, длинные обрезаны
         device = next(self.model.parameters()).device  # устройство (процессор или GPU), где лежит первый параметр модели
         b = {k: v.to(device) for k, v in b.items()}  # каждый тензор входа перенести на устройство модели
         with torch.no_grad():  # без вычисления градиентов (только прямой проход)
             dev_h = out_dev = None  # устройство, где реально посчитано (None — исходное device)
-            try: out = self.model(**b)
+            try: out = self.model(**b)  # прямой проход на исходном устройстве
             except torch.OutOfMemoryError:  # памяти GPU нет (фрагментация после обучения): освободить кэш и повторить на процессоре
-                torch.cuda.empty_cache()
-                dev_h = torch.device("cpu"); mdl = self.model.to(dev_h); bb = {k: v.to(dev_h) for k, v in b.items()}
-                try: out = mdl(**bb)
+                torch.cuda.empty_cache()  # освободить кэш аллокатора
+                dev_h = torch.device("cpu"); mdl = self.model.to(dev_h); bb = {k: v.to(dev_h) for k, v in b.items()}  # модель и входы — на процессор
+                try: out = mdl(**bb)  # прямой проход на процессоре
                 finally: self.model = mdl.to(device)  # вернуть модель на прежнее устройство
                 out_dev = dev_h; b = bb  # маска дальше должна быть на том же устройстве
   # прогнать модель; out.last_hidden_state — скрытые состояния h формы (N, T, 768)
