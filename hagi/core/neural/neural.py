@@ -4,11 +4,14 @@
 """
 
 import math  # импорт стандартной библиотеки, нужный этой части
+import os  # HAGI_LR_DECAY — расписание шага
 from dataclasses import dataclass  # импорт стандартной библиотеки, нужный этой части
 from typing import TYPE_CHECKING, Any, Optional, Sequence  # импорт стандартной библиотеки, нужный этой части
 import numpy as np  # импорт стандартной библиотеки, нужный этой части
 from hagi.base.gpu import GpuGpmMixin  # примесь диспетчеризации на графический ускоритель: база ContinualGPMMemory
 from hagi.core.neural.certified_ce import newton_schulz_orthogonalize  # импорт ортогонализации Ньютона–Шульца из модуля сертифицированной кросс-энтропии
+
+_LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага Muon: linear (умолчание, TO-CODE 18b) | cosine (прежнее)
 from hagi.core.synthesis.venv_anf import (  # открыть явный импорт из предыдущей части: имена venv_anf
     block_hadamard_rotate,  # block_hadamard_rotate — имя из предыдущей части
     block_hadamard_unrotate,  # block_hadamard_unrotate — имя из предыдущей части
@@ -552,8 +555,9 @@ class FactorizedSharedCore:
             единицах y / sy, vx: (M, d) проверочные аргументы, sx: масштаб входа,
             hidden: ширина скрытого слоя, steps: число шагов, seed: зерно генератора.
             W1 обновляется методом MUON (момент, ортогонализация Ньютона–Шульца,
-            шаг 0.7·lr), W2, b1, b2 — Adam. Шаг lr затухает по косинусу:
-            lr_t = lr0·0.5·(1 + cos(π·t/steps)), lr0 = 0.04. Хранится лучший по MSE
+            шаг 0.7·lr·max(1, hidden/din)^0.5, TO-CODE 17x), W2, b1, b2 — Adam. Шаг lr затухает линейно (TO-CODE 18b):
+            lr_t = lr0·(1 − (t−1)/steps), lr0 = 0.04 (HAGI_LR_DECAY=cosine — прежний косинус);
+            weight decay W1 — decoupled: W1 ← (1 − lr·2e-4)·W1 до шага (TO-CODE 17y). Хранится лучший по MSE
             набор весов. В конце все веса слитно поворачиваются Адамаром, квантуются
             dyadic5 и разворачиваются обратно. Возвращает (pred_train, pred_val,
             словарь квантованных весов и упакованных байтов)."""
@@ -576,7 +580,8 @@ class FactorizedSharedCore:
         best = (float(np.mean(yn**2)), W1.copy(), b1.copy(), W2.copy(), b2.copy())  # старт: MSE при нулевом прогнозе = mean(yn^2) и нулевые веса
         lr0 = 0.04  # начальная скорость обучения lr0
         for t in range(1, steps + 1):  # по шагам t = 1..steps
-            cos_lr = lr0 * 0.5 * (1.0 + math.cos(math.pi * t / steps))  # косинусное затухание: cos_lr = lr0·0.5·(1 + cos(π·t/steps))
+            cos_lr = lr0 * (1.0 - (t - 1) / steps)  # линейное затухание шага (TO-CODE 18b: вариационный член <= 2T/(T+1), Defazio et al. 2310.07831; linDecay); HAGI_LR_DECAY=cosine возвращает косинус
+            if _LR_DECAY == "cosine": cos_lr = lr0 * 0.5 * (1.0 + math.cos(math.pi * t / steps))  # косинусное затухание: cos_lr = lr0·0.5·(1 + cos(π·t/steps))
             h = np.tanh(Xin @ W1 + b1)  # скрытый слой: h = tanh(Xin·W1 + b1)
             pred = h @ W2 + b2  # прогноз: pred = h·W2 + b2
             err = pred - yn  # ошибка: err = pred − yn
@@ -587,10 +592,15 @@ class FactorizedSharedCore:
             gW2 = h.T @ dp + 2e-4 * W2  # градиент W2: hᵀ·dp + 2e-4·W2 (L2-регуляризация)
             gb2 = np.sum(dp, axis=0, keepdims=True)  # градиент b2: Σ_n dp_n
             dh = (dp @ W2.T) * (1.0 - h * h)  # градиент по h: dp·W2ᵀ, умножённый на производную tanh 1 − h^2
-            gW1 = Xin.T @ dh + 2e-4 * W1  # градиент W1: Xinᵀ·dh + 2e-4·W1
+            gW1 = Xin.T @ dh  # градиент W1: Xinᵀ·dh (L2 для W1 — decoupled, ниже; TO-CODE 17y)
             gb1 = np.sum(dh, axis=0, keepdims=True)  # градиент b1: Σ_n dh_n
             m1 = 0.85 * m1 + 0.15 * gW1  # момент MUON: m1 = 0.85·m1 + 0.15·gW1
-            W1 -= (cos_lr * 0.7) * newton_schulz_orthogonalize(m1, iters=3)  # W1 -= 0.7·cos_lr·orth(m1), orth — ортогонализация Ньютона–Шульца (3 итерации)
+            # weight decay W1 — decoupled (TO-CODE 17y): связанный 2e-4·W1 внутри orth(m1) не даёт
+            # затухания (ортогонализация отбрасывает масштаб); W ← (1 − lr·λ)·W − lr·orth(m),
+            # норма притягивается к b/λ (weight_decay_bounds_norm)
+            W1 *= (1.0 - cos_lr * 2e-4)  # затухание нормы: W1 ← (1 − lr·λ)·W1, λ = 2e-4
+            _muon_scale = max(1.0, W1.shape[1] / W1.shape[0]) ** 0.5  # Moonlight-скейлинг (TO-CODE 17x): W1 (din, hidden), x·W1 — fan-in = строки; при hidden > din RMS² обновления orth(m) = 1/hidden против He 1/din — занижен в hidden/din раз, множитель √(hidden/din)
+            W1 -= (cos_lr * 0.7 * _muon_scale) * newton_schulz_orthogonalize(m1, iters=3)  # W1 -= 0.7·cos_lr·orth(m1), orth — ортогонализация Ньютона–Шульца (3 итерации)
             m2 = 0.9 * m2 + 0.1 * gW2  # метод Adam: m2 = 0.9·m2 + 0.1·gW2
             v2 = 0.999 * v2 + 0.001 * (gW2 * gW2)  # метод Adam: v2 = 0.999·v2 + 0.001·gW2^2
             W2 -= cos_lr * (m2 / (1 - 0.9**t)) / (np.sqrt(v2 / (1 - 0.999**t)) + 1e-8)  # метод Adam: W2 -= cos_lr·(m2/(1−0.9^t)) / (√(v2/(1−0.999^t)) + 1e-8)

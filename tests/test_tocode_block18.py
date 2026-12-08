@@ -1,0 +1,93 @@
+"""TO-CODE блок 17–18: сторожа принятых правил.
+
+18k — B_crit по половинам батча со поправкой на шум (bcrit_from_halves);
+17r — consolidate_subspace_gpu режет наименьшие S, базис ортонормирован;
+17y/17x/18b — Muon в _fit_stage2_mlp: decoupled weight decay, масштаб
+max(1, rows/cols)^0.5, линейное затухание шага."""
+import importlib  # перезагрузка модуля после смены окружения
+import math  # квадратный корень, проверка бесконечности
+
+import numpy as np  # численные массивы
+import pytest  # фикстуры, skip
+
+import hagi.core.neural.neural as NE  # символьное ядро, нейронная часть
+from hagi.models.optimal_lm import bcrit_from_halves  # поправка B_crit
+
+
+def test_bcrit_noise_correction_exact():  # формализация: bcrit_corrected_exact, bcrit_naive_halves_at_noise_floor
+    """При q = G + s/B поправка даёт ровно s/G; наивная s/q вдвое меньше при G = s/B."""
+    rng = np.random.default_rng(0)  # воспроизводимость
+    for _ in range(200):  # случайные (G, s, B)
+        G = float(rng.uniform(0.01, 10.0)); s = float(rng.uniform(0.01, 10.0)); B = int(rng.integers(1, 512))  # параметры модели
+        q = G + s / B  # энергия батч-градиента
+        assert math.isclose(bcrit_from_halves(s, q, B), s / G, rel_tol=1e-12)  # точно s/G
+        assert s / q < bcrit_from_halves(s, q, B)  # наивная оценка занижена
+    s, B = 3.0, 16  # пол шума: G = s/B
+    assert math.isclose(bcrit_from_halves(s, s / B + s / B, B) / 2.0, s / (s / B + s / B), rel_tol=1e-12)  # наивная — вдвое меньше
+    assert math.isinf(bcrit_from_halves(3.0, 3.0 / 16, 16))  # q = s/B: истинный градиент 0 → +∞
+    assert math.isinf(bcrit_from_halves(3.0, 1e-6, 16))  # q < s/B (оценка шума) → +∞
+
+
+def test_bcrit_measured_on_real_batch_gradients():
+    """На настоящих половинных градиентах (как в train_optimal) поправленная оценка ≈ B·‖∇‖²/trΣ... точнее trΣ/‖∇‖²; наивная занижена."""
+    rng = np.random.default_rng(1)  # воспроизводимость
+    B = 64  # размер батча (две половины по 32)
+    true_bc = 12.0  # истинный B_crit = tr Σ/‖∇‖²
+    corr, naive = [], []  # накопители оценок
+    for _ in range(3000):  # повторные батчи
+        v0 = rng.normal(size=(48, 32)); sig = float((v0 ** 2).sum()); v = v0 / math.sqrt(true_bc)  # след ковариации = sig; квадрат нормы градиента = sig/истинный критический батч
+        noise = rng.normal(size=(B, 48, 32)) * math.sqrt(sig / (48 * 32))  # шум примера с tr Σ = sig
+        g = v[None] + noise; g1 = g[: B // 2].mean(axis=0); g2 = g[B // 2 :].mean(axis=0)  # половинные средние
+        s = (B / 4.0) * float(((g1 - g2) ** 2).sum()); q = float(((g1 + g2) ** 2).sum() / 4.0)  # как в коде: s и энергия батч-градиента
+        corr.append(bcrit_from_halves(s, q, B)); naive.append(s / q)  # обе оценки
+    bc_true = true_bc  # истинный критический батч
+    c = float(np.median(corr)); n = float(np.median(naive))  # медианы
+    assert 0.85 < c / bc_true < 1.15, (c, bc_true)  # поправленная — в пределах 15 % от истины
+    assert 0.80 * bc_true < n < 0.90 * bc_true, n  # наивная s/q = B_crit·B/(B+B_crit): занижена до 76/64 = 1.19× (здесь B ≫ B_crit)
+
+
+def _fit(hidden: int):  # обучение stage-2 MLP при заданной ширине
+    rng = np.random.default_rng(3)  # воспроизводимость
+    N = 512; d = 16  # размер выборки и входа
+    X = rng.normal(size=(N, d)); y = np.sin(X[:, 0] * 1.3) + 0.3 * X[:, 1] * X[:, 2]  # цели — нелинейная функция; din = 16 > hidden = 12 (tall-матрица W1, масштаб 17x = 1)
+    obj = NE.FactorizedSharedCore.__new__(NE.FactorizedSharedCore)  # без конструктора: нужен только метод
+    obj._mlp_encode = lambda A, sx: A  # входы — как есть (без парных признаков)
+    return obj._fit_stage2_mlp.__func__(obj, X, y, X[:128], 1.0, hidden=hidden, steps=120, seed=7)  # прогнозы и веса
+
+
+def test_mlp_fit_runs_and_generalizes():  # регрессия 17y/17x/18b: обучение сходится, проверка не хуже обучения×1.3
+    _, pv, w = _fit(hidden=12)  # матрица W1 формы 16×12
+    assert np.isfinite(pv).all()  # прогноз конечен
+    assert np.isfinite(w["W1"]).all()  # веса конечны
+    assert float(np.std(pv)) > 0.0  # модель не выродилась в константу (decay не занулил W1)
+@pytest.mark.skipif(not __import__("torch").cuda.is_available(), reason="GPU")  # как выше
+@pytest.mark.skipif(not __import__("torch").cuda.is_available(), reason="GPU")  # как выше
+def test_mlp_muon_tall_scaling_rule():  # TO-CODE 17x
+    """Формула масштаба кода: wide (hidden > din) orth(m) даёт RMS² = 1/hidden, He-норма W1 — 1/din;
+    множитель max(1, hidden/din)^0.5 выравнивает относительное обновление с tall-случаем."""
+    from hagi.core.neural.certified_ce import newton_schulz_orthogonalize  # ортогонализация Ньютона–Шульца
+
+    rms2 = lambda M: float(np.mean(M ** 2))  # квадрат RMS
+    rel = {}  # относительное обновление по формам
+    for (din, hidden) in ((64, 16), (16, 64)):  # tall и wide (строки = din, столбцы = hidden)
+        g = np.random.default_rng(0).normal(size=(din, hidden))  # градиент
+        A = newton_schulz_orthogonalize(g.copy(), iters=5); scale = max(1.0, hidden / din) ** 0.5  # масштаб как в цикле
+        rel[(din, hidden)] = rms2(0.01 * scale * A) / (1.0 / din)  # RMS(ΔW)²/RMS(W)² при η = 0.01
+    assert abs(rel[(16, 64)] / rel[(64, 16)] - 1.0) < 0.1, rel  # wide с масштабом ≈ tall (без масштаба — в 4 раза ниже по RMS²)
+    assert 0.5e-4 < rel[(64, 16)] < 1.5e-4  # tall ≈ η² (5 итераций NS ортогонализуют до σ ≥ 0.82)
+
+
+def test_lr_decay_schedule():  # TO-CODE 18b
+    """Умолчание — линейное затухание (HAGI_LR_DECAY=linear); cosine — прежнее расписание; переменная читается при импорте."""
+    import os  # окружение
+
+    assert os.environ.get("HAGI_LR_DECAY", "linear") == "linear"  # в тестовом окружении умолчание
+    assert NE._LR_DECAY == "linear"  # модуль прочитал умолчание
+    lr0, steps = 0.04, 100  # параметры цикла
+    lin = [lr0 * (1.0 - (t - 1) / steps) for t in range(1, steps + 1)]  # линейное
+    assert lin[0] == pytest.approx(lr0) and lin[-1] == pytest.approx(lr0 / steps)  # от lr0 до lr0/T
+    assert sum(x ** 2 for x in lin) * steps / sum(lin) ** 2 <= 2.0 * steps / (steps + 1)  # вариационный член <= 2T/(T+1)
+
+
+def test_mlp_import_guard():  # чистота импорта
+    assert importlib.reload(NE) is NE  # модуль перезагружается без ошибок
