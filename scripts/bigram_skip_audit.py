@@ -7,6 +7,7 @@
   - H1 plug-in и KT (kt_plugin_gap), доля редких контекстов (count < 16) в holdout, дефицит на частых и редких.
 """
 import json  # отчёт
+import math  # квадратный корень
 import numpy as np  # массивы
 from pathlib import Path  # пути
 from hagi.selfdev.unified import Unified  # книга доменов (чтение)
@@ -46,6 +47,24 @@ def bigram_rank_ce(a_tr: np.ndarray, a_ho: np.ndarray, r: int) -> tuple[float, f
     return ce_tr, ce_ho  # пара
 
 
+def pmi_rowwise(a_tr: np.ndarray, r: int, eps: float = 0.01) -> dict:  # построчный критерий ранга низкорангового скипа (TO-CODE 17q)
+    """Постовая проверка ранга r логит-матрицы биграммы (KL ≥ ½ Σ_x p(x)·TV_x²):
+    wsum = Σ p(x)·TV_x² ≤ 2ε — допуск на приближение в целом; тяжёлые ряды
+    (p(x) ≥ w_min = 1/(4·|X|)) — каждый TV_x ≤ √(2ε/w_min); иначе этим рядам нужен full-rank."""
+    cnt = np.zeros((256, 256), dtype=np.int64); np.add.at(cnt, (a_tr[:-1], a_tr[1:]), 1)  # биграммы train
+    cx = cnt.sum(1); n = max(1, cnt.sum())  # счётчики контекстов и сумма
+    p = (cnt + 0.5) / (cx + 128.0)[:, None]  # сглаженные условные p(y|x)
+    p = p / p.sum(1, keepdims=True)  # нормировка в распределение
+    U, S, Vt = np.linalg.svd(np.log(p), full_matrices=False)  # логит-матрица
+    lo = (U[:, :r] * S[:r]) @ Vt[:r]; lo = lo - np.log(np.exp(lo).sum(1, keepdims=True))  # приближение ранга r, нормированное
+    tv = 0.5 * np.abs(p - np.exp(lo)).sum(1)  # TV_x по рядам
+    px = cx / n  # маргинал контекста
+    w_min = 1.0 / (4.0 * 256.0); tau = 2.0 * math.sqrt(eps)  # тяжёлый ряд и допуск для него (√(2ε/w_min) = √(2048ε))
+    heavy = px >= w_min  # тяжёлые ряды
+    wsum = float((px * tv * tv).sum())  # взвешенная сумма
+    return {"r": int(r), "wsum": round(wsum, 6), "ok": bool(wsum <= 2.0 * eps), "heavy": int(heavy.sum()), "heavy_max_tv": (round(float(tv[heavy].max()), 4) if heavy.any() else None), "heavy_bad": int((tv[heavy] > tau).sum()) if heavy.any() else 0}  # итог
+
+
 def h1_plugin_kt(a_tr: np.ndarray, a_ho: np.ndarray) -> dict:  # H1 plug-in vs KT, редкие контексты
     cnt = np.zeros((256, 256), dtype=np.int64); np.add.at(cnt, (a_tr[:-1], a_tr[1:]), 1)  # биграммы train
     cx = cnt.sum(1)  # счётчики контекстов в train
@@ -71,6 +90,7 @@ def audit(n_domains: int = 8, max_bytes: int = 262144, out_path: Path | None = N
         _pm = pmi_sigma_tail(tr); _r, _tl = rank_select(_pm["tail"], EPS_TARGET)  # хвост и DERIVED ранг
         rec = {"name": nm, "bytes": int(len(a)), "pmi": _pm, "rank_derived": _r, "tail_at_rank": round(_tl, 4), "h1": h1_plugin_kt(tr, ho)}  # запись
         rec["rank_ce"] = {str(r): dict(zip(("train", "holdout"), bigram_rank_ce(tr, ho, r))) for r in (4, 8, 16, 256)}  # CE по рангам
+        rec["rowwise"] = pmi_rowwise(tr, _r)  # построчная проверка DERIVED ранга: Σ p(x)·TV_x² ≤ 2ε и тяжёлые ряды (TO-CODE 17q)
         out["domains"].append(rec)  # добавить
     rs = [d["rank_derived"] for d in out["domains"]]; out["rank_derived_median"] = int(np.median(rs)); out["rank_derived_max"] = int(max(rs))  # итог по книге
     if out_path is not None: out_path.write_bytes(json.dumps(out, ensure_ascii=False, indent=1).encode("utf-8"))  # отчёт в файл

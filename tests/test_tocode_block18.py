@@ -166,3 +166,16 @@ def test_momentum_effective_batch():  # TO-CODE 18a: momentum_variance_ratio —
     ratio = float(np.var(xs[2000:]))  # Var(m) при σ² = 1
     assert abs(ratio - (1 - mu) / (1 + mu)) < 0.01, ratio  # фактор подавления шума 0.075
     assert 11.0 < 1.0 / ratio < 13.0  # эффективный батч момента ≈ 12.3·B
+
+
+def test_pmi_rowwise():  # TO-CODE 17q: heavy_row_tv_le, bad_rows_mass_le
+    """Постовый критерий ранга: при r = 255 (полный) ошибка 0; низкий ранг — взвешенная сумма TV² растёт, тяжёлые ряды нарушают допуск."""
+    from scripts.bigram_skip_audit import pmi_rowwise  # построчная проверка
+
+    rng = np.random.default_rng(0)  # воспроизводимость
+    a = rng.integers(0, 256, 60000)  # случайные байты
+    full = pmi_rowwise(a, 255)  # полный ранг
+    assert full["wsum"] < 1e-6 and full["heavy_bad"] == 0 and full["ok"]  # приближение точное
+    low = pmi_rowwise(a, 4)  # низкий ранг
+    assert low["wsum"] > full["wsum"] and not low["ok"]  # ошибка заметна
+    assert low["heavy_max_tv"] >= full["heavy_max_tv"]  # наихудший тяжёлый ряд не лучше
