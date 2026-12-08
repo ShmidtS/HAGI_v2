@@ -1239,7 +1239,7 @@ class Unified:
                 "params": sum(q.numel() for q in self.model.params())}  # ... и число параметров Σ_q numel(q)
 
 
-    @staticmethod
+    @staticmethod  # статический метод (без self)
     def _gpm_protect_candidates(recent: list[str], cert: dict[str, float], tol: float) -> list[str]:  # домены для защиты GPM при откате
         """Кого защищать из наихудших последних приёмов (TO-CODE 17j): только домены с сертифицированным
         приростом mean_r − radius_r > tol; без замера (имени нет в cert) — защищаем, как прежде:
