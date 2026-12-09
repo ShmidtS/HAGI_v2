@@ -8,7 +8,6 @@ import numpy as np  # массивы
 import torch as t  # тензоры
 from hagi.selfdev.sandbox import Sandbox  # песочница с копией чекпоинтов
 from hagi.selfdev import unified as U  # цикл
-from hagi.base.util import CKPT_DIR  # каталог (живой — только чтение предложения)
 from hagi.base.trunk_ops import paired_margin_eb_clipped  # сертифицированный радиус
 
 

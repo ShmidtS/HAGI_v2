@@ -22,7 +22,6 @@
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 import time  # статистика, параметры интерпретатора и monotonic-часы
 from typing import TYPE_CHECKING, Callable, Optional, Sequence  # аннотации типов
-import sys as _sys  # доступ к загруженным модулям: алиас подпакета
 import numpy as np  # численные массивы
 from hagi.core.synthesis.prefilter import (  # открыть импорт из модуля предварительной фильтрации
     Optional,  # тип «значение или None» (имя пере-экспортируется модулем prefilter)

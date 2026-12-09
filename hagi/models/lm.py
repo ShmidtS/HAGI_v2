@@ -40,7 +40,10 @@ ROPE_DYADIC_Q = int(os.environ.get("HAGI_ROPE_DYADIC_Q", "0"))  # диадиче
 if 0 < ROPE_DYADIC_Q < 12: print(f"Предупреждение: HAGI_ROPE_DYADIC_Q={ROPE_DYADIC_Q} < 12 — ошибка блока 2π/2^{ROPE_DYADIC_Q + 1} выходит за бюджет TO-CODE 42а (ниже BF16-округления только при q >= 12)", file=__import__("sys").stderr, flush=True)  # ТО-КОД 43: бюджет только при q >= 12
 import json  # чтение и запись JSON
 from pathlib import Path  # пути к файлам
-from typing import Any  # тип Any для аннотаций
+from typing import TYPE_CHECKING, Any  # тип Any для аннотаций; TYPE_CHECKING — импорт ради типов
+
+if TYPE_CHECKING:  # только для аннотаций (импорт torch на этапе проверки типов, не при выполнении)
+    import torch  # нейросетевая библиотека — тип тензора в аннотации
 
 import numpy as np  # численные массивы
 
@@ -1149,7 +1152,6 @@ class RopeAttentionByteLM:  # байтовая модель с RoPE-вниман
         with t.no_grad():  # без графа
             # A/B могут быть numpy (свежие) или тензором (из сохранённого
             # состояния) — записать обратно как numpy
-            import numpy as _np2  # численные массивы
             ad.A = At.detach().cpu().numpy()  # сохранить A
             ad.B = Bt.detach().cpu().numpy()  # сохранить B
 

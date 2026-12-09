@@ -7,7 +7,6 @@
 алфавит, y = x XOR 1.
 """
 import os  # пути и каталоги
-import sys  # доступ к интерпретатору
 
 INBOX = os.path.join(os.path.dirname(os.path.dirname(  # каталог ящика: <корень проекта>/checkpoints/inbox
     os.path.abspath(__file__))), "checkpoints", "inbox")  # продолжение пути

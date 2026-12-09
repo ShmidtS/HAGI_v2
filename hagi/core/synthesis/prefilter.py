@@ -89,8 +89,6 @@ candidate_programs = candidate_programs  # candidate_programs — перечен
 ответ не выдаётся. Зависимости: Python >=3.10, NumPy (PyTorch по желанию).
 """
 
-from concurrent.futures import ProcessPoolExecutor  # пул процессов для параллельных вычислений
-from typing import Iterator  # типы для аннотаций
 
 
 SIEVE_SIZE = 5  # число пробных точек для быстрой отбраковки

@@ -15,7 +15,6 @@
 
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 from typing import Sequence  # аннотации типов
-import numpy as np  # численные массивы
 from hagi.core.synthesis.prefilter import (  # открыть импорт из модуля предварительной фильтрации
     Sequence  # тип последовательности (имя пере-экспортируется модулем prefilter)
 )  # конец импорта из prefilter

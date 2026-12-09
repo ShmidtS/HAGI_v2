@@ -28,9 +28,9 @@ from pathlib import Path  # пути
 sys.path.insert( 0, str(Path(__file__).resolve().parent.parent) )  # добавить корень проекта в путь импорта
 from hagi.data import fabric  # эмуляция и проверка логических схем
 from hagi.selfdev import unified  # объединённая модель
-from hagi.selfdev.cycle import ( compose_adder2, commit, derive_tasks, fusion_fastpath, weave_task, )  # сборка нейросимвольных задач цикла
+from hagi.selfdev.cycle import compose_adder2, commit, derive_tasks, weave_task  # сборка нейросимвольных задач цикла
 from hagi.base.util import CKPT_DIR  # каталог контрольных точек
-from scripts.feed_all_c import ( CHUNK_TARGET, SKIP_DIRS, iter_files, load_state, save_state, sample_bytes, )  # загрузчик потока данных и его настройки
+from scripts.feed_all_c import CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes  # загрузчик потока данных и его настройки
 
 
 # Число эпох обучения на приём куска. Замер на копии рабочей модели, три одинаковых новых домена:

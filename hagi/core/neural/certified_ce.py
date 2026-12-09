@@ -18,13 +18,9 @@
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 import math  # модули стандартной библиотеки для разбора, сортировки, перебора, JSON, математики, окружения и случайности
 from dataclasses import dataclass  # декоратор класса-записи и поле по умолчанию
-from typing import Any, Optional, Sequence  # аннотации типов
+from typing import Any, Sequence  # аннотации типов
 import numpy as np  # численные массивы
-from hagi.core.synthesis.prefilter import (  # открыть импорт из модуля предварительной фильтрации
-    Any,  # тип «любой» (имя пере-экспортируется модулем prefilter)
-    Optional,  # тип «значение или None» (имя пере-экспортируется модулем prefilter)
-    Sequence  # тип последовательности (имя пере-экспортируется модулем prefilter)
-)  # конец импорта из prefilter
+from hagi.core.synthesis.prefilter import Any, Sequence  # открыть импорт из модуля предварительной фильтрации
 from hagi.core.memory.aliases import DYADIC_LEVELS  # имена из «aliases» (модуль, где они определены)
 
 # ==============================================================================  # разделитель

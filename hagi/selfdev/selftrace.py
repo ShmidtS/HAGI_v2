@@ -16,7 +16,6 @@
 from __future__ import annotations  # аннотации типов не вычисляются на импорте
 
 import ast  # разбор кода
-import io  # буфер профиля
 import json  # отчёт
 import os  # окружение
 import pstats  # статистика профиля

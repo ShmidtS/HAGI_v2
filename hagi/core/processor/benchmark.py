@@ -27,7 +27,6 @@ from hagi.core.tasks.stored_tasks import (  # импорт из модуля о�
     make_task_suite  # построение полного набора задач
 )  # конец импорта
 from concurrent.futures import ProcessPoolExecutor  # имена из «futures» (модуль, где они определены)
-from hagi.core.synthesis.prefilter import _sys  # имена из «prefilter» (модуль, где они определены)
 from hagi.core.language.code_length import (  # импорт из модуля оценки длины кода
     _program_description_bits  # длина описания программы в битах
 )  # конец импорта
@@ -370,7 +369,6 @@ def main() -> None:  # точка входа командной строки
 """
 
 
-import sys as _sys  # псевдоним модуля sys
 from hagi.base.config import STATE_FORMAT  # единая метка формата состояния и перечень прежних меток
 
 

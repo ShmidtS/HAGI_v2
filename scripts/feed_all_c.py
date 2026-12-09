@@ -231,7 +231,6 @@ if __name__ == "__main__":  # запуск файла как скрипта
   # наивного варианта по измерениям.
 
 import numpy as _np  # численные массивы
-import math as _math  # модуль math (в этом файле не используется)
 
 
 def _byte_hist( data: bytes, bins: int = 64 ) -> "_np.ndarray":  # гистограмма байтов на 64 интервала

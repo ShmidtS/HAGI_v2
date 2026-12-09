@@ -2,7 +2,7 @@
 Старт с тождества (B=0): old+z == old. Метрика — CE следующего байта на holdout (5 невидимых доменов книги).  # вычисление
 Результат (замер): old 3.539 -> old+z 3.508 (3000 шагов) / 3.518 (10000): вклад латента мал —  # вычисление
 блоки за пределами окна k=64 мало говорят о следующем байте на этих данных. Запуск: HAGI_DEVICE=cuda python scripts/plane_latent_ab.py"""  # вычисление
-import sys, time, pathlib, numpy as np, torch as t, torch.nn.functional as F  # MVP: блок -> латент z (энкодер-плоскость) -> причинная old + кросс-адаптер
+import sys, time, numpy as np, torch as t, torch.nn.functional as F  # MVP: блок -> латент z (энкодер-плоскость) -> причинная old + кросс-адаптер
 sys.path.insert(0, '.'); from hagi.selfdev.sandbox import Sandbox; sb = Sandbox(copy_ckpts=True)  # пути и песочница
 from hagi.selfdev import unified as U; from hagi.models.plane_lm import HagiPlaneLM  # импорт моделей
 u = U.Unified.load(); old = u.model; old.sync_device(); dev = old.device; k = old.k; d = old.dim  # учитель и устройство

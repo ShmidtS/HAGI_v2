@@ -9,7 +9,6 @@ HagiPlaneLM — block-causal: внутри блока внимание двун�
 метки для новой (KL при температуре), знания переносятся без исходных данных (teacher_forcing)."""  # вычисление
 from __future__ import annotations  # отложенные аннотации
 from typing import Any  # типы
-import math  # квадратный корень
 import torch as t  # тензоры
 import torch.nn as nn  # слои
 import torch.nn.functional as F  # функции

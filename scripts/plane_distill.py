@@ -4,7 +4,7 @@
 причинная модель не может). Данные — вся книга (копия в песочнице). Чекпоинты и журнал — в checkpoints/plane/.  # вычисление
 Переключение на plane в основном цикле — только после CE(plane) <= CE(old) на обоих протоколах (журнал)."""  # вычисление
 from __future__ import annotations  # отложенные аннотации
-import argparse, json, os, pathlib, sys, time  # стандарт
+import argparse, json, pathlib, sys, time  # стандарт
 import numpy as np, torch as t, torch.nn.functional as F  # тензоры
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # корень
 from hagi.selfdev.sandbox import Sandbox  # песочница (копия книги)
