@@ -627,11 +627,12 @@ class HagiOptimalLM:
                 q_sym = None  # символьная смесь на этой позиции
                 if sym is not None:  # смесь с потоковым символом: p = (1 − w)·p_нейро + w·q_симв (аудит 19e/19f: символ лучше нейрона на 84–98 % позиций своих доменов)
                     q_sym = sym.predict_probs(); q_sym = np.maximum(q_sym, 1e-12); q_sym = q_sym / q_sym.sum()  # полный носитель
-                    pr = (1.0 - w_sym) * pr.double() + w_sym * t.as_tensor(q_sym, dtype=t.float64, device=pr.device)  # смешать
+                    _wi = w_sym * float(np.sqrt(q_sym.max())) * (0.0 if rep >= 3 else 1.0)  # пер-позиционный вес символа = w·√(уверенность символа): неуверенный символ уступает нейрону (лучшее из четырёх правил на 3/3 доменах); три повтора подряд — символ петлит, вес 0
+                    pr = (1.0 - _wi) * pr.double() + _wi * t.as_tensor(q_sym, dtype=t.float64, device=pr.device)  # смешать
                 b = int(pr.argmax()) if temp <= 1e-6 else int(t.multinomial(pr, 1, generator=g))  # выбрать
                 pmax = float(pr[b])  # уверенность
                 out.append(b); buf = buf[1:] + [b]  # добавить и сдвинуть окно
-                if sym is not None: sym.update(b)  # символ учится сгенерированному байту (декодер повторяет кодер — без потерь)
+                if sym is not None: sym.update(b)  # символ учится сгенерированному байту
                 rep = rep + 1 if b == last else 1; last = b  # повторы
                 low = low + 1 if pmax < 1.2 / 256 else 0  # низкая уверенность подряд
                 sentence_low = sentence_low + 1 if (b in (10, 46, 33, 63) and pmax < 0.3) else 0  # конец предложения при неуверенности
@@ -646,16 +647,28 @@ class HagiOptimalLM:
             prompt = b" " * (self.k - len(prompt)) + prompt  # дополнить пробелами слева
         buf = list(prompt[-self.k:])  # окно
         out = bytearray()  # результат
+        w_sym = float(os.environ.get("HAGI_GEN_SYM", "0.9"))  # вес символьной смеси вывода (как в generate_stream; 0 — только нейрон)
+        sym = MirrorHedgeStreamPredictor(None) if w_sym > 0.0 else None  # потоковый символьный предиктор
+        _rep = 0; _last = None  # счётчик повторов и прошлый байт (защита от петли символа)
+        if sym is not None:  # обучить символ промпту
+            for c in prompt:  # по байтам промпта
+                sym.predict_probs(); sym.update(int(c))  # обновить экспертов фактическим байтом
         with t.no_grad():  # без графа
             g = t.Generator(device=self.device).manual_seed(int(seed))  # генератор на устройстве модели (сэмплирование на GPU требует генератор GPU)
             for _ in range(int(n_bytes)):  # по байтам
                 lg = self.forward_seq(t.as_tensor(buf, dtype=t.long)[None])[:, -1, :][0]  # логиты последней позиции
+                if sym is not None:  # смесь с потоковым символом (аудит 19e/19f): логарифм смеси — жадный выбор и температура по смеси
+                    q_sym = sym.predict_probs(); q_sym = np.maximum(q_sym, 1e-12); q_sym = q_sym / q_sym.sum()  # символьная смесь, полный носитель
+                    _wi = w_sym * float(np.sqrt(q_sym.max())) * (0.0 if _rep >= 3 else 1.0)  # пер-позиционный вес символа = w·√(уверенность символа), как в generate_stream; три повтора — символ петлит, вес 0
+                    lg = t.log((1.0 - _wi) * t.softmax(lg.double(), dim=-1) + _wi * t.as_tensor(q_sym, dtype=t.float64, device=lg.device))  # логарифм смеси
                 if temp <= 1e-6:  # жадно
                     b = int(lg.argmax())  # байт с максимальным логитом
                 else:  # выбор по температуре
                     pr = t.softmax(lg / float(temp), dim=-1)  # вероятности
                     b = int(t.multinomial(pr, 1, generator=g))  # выбрать
                 out.append(b); buf = buf[1:] + [b]  # добавить и сдвинуть
+                _rep = _rep + 1 if b == _last else 1; _last = b  # повторы
+                if sym is not None: sym.update(b)  # символ учится сгенерированному байту
         return bytes(out)  # байты
 
     def train_certified(self, data: bytes, epochs: int = 60, holdout: float = 0.15, batch: int | None = None,  # обучение, совместимое с Unified
