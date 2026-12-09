@@ -27,6 +27,7 @@ from typing import Any  # тип для аннотаций
 
 import numpy as np  # генератор случайных массивов для сравнения устройств
 
+LAST_TAIL_ENERGY = 0.0  # доля энергии базиса, отброшенная при последнем усечении до max_basis (0 — ранг уложился в предел)
 _DEVICE: str | None = None          # выбранное устройство: "cpu" | "cuda"; None — ещё не выбрано
 _BENCH: dict[str, float] | None = None  # зарезервированное место для измерений времени (не используется)
 
@@ -219,11 +220,13 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
         _Uq, _Sq, _ = t.linalg.svd(new_dirs, full_matrices=False)  # _Uq — ортонормированные направления в порядке убывания _Sq
         _keep_q = _Sq > 1e-12  # линейно независимые направления
         out = _Uq[:, _keep_q]  # новый базис — левые сингулярные векторы (по убыванию веса)
+        _w_before_cut = (S[:k] ** 2)[_keep_q.cpu().numpy()] if int(_keep_q.sum()) == k else (_Sq[_keep_q] ** 2)  # энергия направлений до усечения — квадраты сингулярных чисел ОСТАТКА (сами направления ортонормированы)
     else:  # прежний базис есть
         combined = t.cat([Ut, new_dirs], dim=1)  # объединить U и новые направления по столбцам
         Us, ss, _ = t.linalg.svd(combined, full_matrices=False)  # SVD объединённой матрицы
         keep = ss > 1e-9  # оставить компоненты с сингулярным числом больше 1e-9
         out = Us[:, keep]  # новый базис — соответствующие левые сингулярные векторы
+        _w_before_cut = ss[keep] ** 2  # энергия направлений до усечения
     if max_basis is None:  # предел не задан
         max_basis = X.shape[1]  # предел = число столбцов X
     # Держится ПОЛНЫЙ охват до max_basis: прежний запас «max_basis − 2» всегда
@@ -236,6 +239,9 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
         if float((_g - t.eye(_g.shape[0], device=_g.device, dtype=_g.dtype)).abs().max()) > 1e-6:  # базис не ортонормирован
             out = t.linalg.qr(out)[0]  # ре-ортогонализация
         out = out[:, :max_basis]  # обрезать до первых max_basis столбцов (в SVD-ветке — по убыванию сингулярного числа; в QR — по убыванию S самих направлений)
+        # энергия отброшенного хвоста (tail_energy_zero_iff_rank_le): 0 ⇔ ранг не превышает max_basis; доля > 1e-3 — режется новое направление
+        global LAST_TAIL_ENERGY  # диагностика последнего усечения (доля энергии хвоста)
+        LAST_TAIL_ENERGY = (float(_w_before_cut[max_basis:].sum() / max(1e-300, float(_w_before_cut.sum()))) if _w_before_cut.numel() > max_basis else 0.0)  # доля хвоста
     return out.cpu().numpy()  # вернуть новый базис в numpy
 
 

@@ -689,6 +689,8 @@ class Unified:
                     _wd = self._domain_bytes(_wn, self.domains.get(_wn, {})) if _wn in self.domains else None  # байты домена
                     if not _wd or len(_wd) < self.model.k + 64: continue  # нет данных
                     update_gpm_bases(self.model, _wd, self.model.gpm_left)  # добавить направления входов хрупкого домена (объединение через QR, предел max_rank_frac)
+                    from hagi.base import gpu as _gpu_mod  # доля энергии, отрезанной при усечении базиса (tail_energy)
+                    if _gpu_mod.LAST_TAIL_ENERGY > 1e-3: print(f"    GPM protect: усечение базиса {_wn} отбросило {_gpu_mod.LAST_TAIL_ENERGY:.4f} энергии (rank_eff > max_basis)", flush=True)  # режется новое направление: поднять предел или слить со старыми
                     _protected.append(_wn)  # защищён
                 if _protected: self.model.sync_device(); print("    GPM protect: " + ", ".join(_protected), flush=True)  # перенос базисов на устройство и печать
         entry["regression"] = bool(regression)  # записать флаг регрессии
