@@ -200,3 +200,43 @@ def test_train_optimal_reports_split_bcrit():  # регрессия: слова�
     for k in ("bcrit", "bcrit_inf", "beff", "beta2_theory", "beta2_used", "batch", "beff_mom", "mu"):  # все ключи отчёта
         assert k in bt, k  # ключ присутствует
     assert bt["batch"] == 4 and 0.9 <= bt["beta2_theory"] <= 1.0 and bt["beff_mom"] > bt["batch"]  # фактический батч, теория в [0.9, 1), батч момента больше батча
+
+
+def test_replay_widen_plan():  # RepairLoop (модель 19): replay_widen_cost_lower, replay_widen_opt_exists, replay_widen_recipe, _clamped
+    """k·T ≥ C при цене c_w·k + c_r·T: оптимум 2·√(c_w·c_r·C) в k* = √(c_r·C/c_w); целые m, n дают допуск и надбавку < c_w + c_r."""
+    from hagi.selfdev.repair_plan import replay_widen_plan, tol_uniform, widen_cost  # рецепт «реплей или расширение»
+
+    rng = np.random.default_rng(0)  # воспроизводимость
+    for _ in range(300):  # случайные цены и требования
+        cw, cr, C = (float(rng.uniform(0.01, 10.0)) for _ in range(3))  # цена направления, цена реплея, требование
+        pl = replay_widen_plan(cw, cr, C)  # план
+        assert pl["tol_ok"] and pl["m"] * pl["n"] >= C  # допуск m·n ≥ C выполнен
+        assert pl["price"] >= pl["price_opt"] - 1e-9  # цена не ниже AM-GM границы
+        assert pl["rounding_overhead"] <= cw * (pl["m"] - pl["k_star"]) + cr * (pl["n"] - C / pl["m"]) + 1e-9  # и не выше оптимума плюс надбавка округления
+        assert abs(pl["k_star"] * pl["t_star"] - C) < 1e-9  # произведение оптимумов равно требованию
+        assert widen_cost(cw, cr, C, pl["k_star"]) == pytest.approx(pl["price_opt"], rel=1e-9)  # минимум цены в k*
+        for k in (pl["k_star"] / 2.0, pl["k_star"] * 2.0):  # по обе стороны от оптимума
+            assert widen_cost(cw, cr, C, k) >= pl["price_opt"] - 1e-9  # анти монотонность ниже k*: цена убывает к k*, выше — растёт
+    pl = replay_widen_plan(1.0, 4.0, 9.0)  # оптимум: шесть направлений, полтора такта
+    assert pl["k_star"] == pytest.approx(6.0) and pl["t_star"] == pytest.approx(1.5) and (pl["m"], pl["n"]) == (6, 2)  # целые m = 6, n = ⌈1.5⌉
+    capped = replay_widen_plan(1.0, 4.0, 9.0, k_mem=3.0)  # потолок памяти ниже k*
+    assert capped["memory_bound"] and capped["m"] == 3 and capped["n"] == 3 and capped["tol_ok"]  # k = k_mem, период T = C/k = 3
+    assert capped["price"] >= pl["price"]  # потолок памяти не делает дешевле оптимума без потолка
+    assert tol_uniform(2.0, 0.1) == pytest.approx(0.05) and tol_uniform(2.0, 0.2) > tol_uniform(2.0, 0.1)  # допуск ε/L растёт с бюджетом
+    assert tol_uniform(4.0, 0.1) < tol_uniform(2.0, 0.1)  # и падает с чувствительностью
+    for bad in ((0.0, 1.0, 1.0), (1.0, 1.0, 0.0)):  # вырожденные параметры
+        with pytest.raises(ValueError):  # отказ
+            replay_widen_plan(*bad)  # модель определена только для положительных
+
+
+def test_protect_rank_report():  # интеграция: отчёт ремонта несёт ранг защиты и период реплея
+    import hagi.selfdev.unified as U  # единая модель
+
+    u = U.Unified.__new__(U.Unified)  # без конструктора
+    u.model = type("M", (), {"gpm_left": {}})()  # модель без базисов
+    assert u._protect_rank() == {"bases": 0, "k_total": 0, "k_frac": 0.0, "replay_period": 1}  # пустая защита
+    import torch as t  # тензоры
+
+    u.model.gpm_left = {"W1": t.zeros(8, 2), "W2": t.zeros(4, 1)}  # два базиса: 2 + 1 столбец на (8 + 4) входов
+    r = u._protect_rank()  # замер
+    assert r["bases"] == 2 and r["k_total"] == 3 and r["k_frac"] == pytest.approx(0.25) and r["replay_period"] == 1  # ранг и доля

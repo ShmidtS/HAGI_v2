@@ -1121,9 +1121,11 @@ class Unified:
                 rounds[-1]["per_domain"] = self._repair_yield(sample, post_vec, new_vec, pre_vec, quotas)  # отдача по доменам: прирост до/после раунда и квота (для решения по водонапорнению, RepairShare)
                 if getattr(self, "_wf_c_hat", None) is not None: rounds[-1]["c_hat"], rounds[-1]["c_used"] = self._wf_c_hat  # калибровка c водонапорения по измеренной отдаче (TO-CODE 52); c_used = 1 (доли не зависят от c, Σ share = 1 задаёт r*)
                 post, post_vec = new, new_vec  # новое состояние становится текущим: post = new
-            return {"rounds": rounds, "mode": "replay", "why": "ran" if rounds else "none",  # итог: раунды, режим replay, "ran", если был хоть один раунд ...
+            res = {"rounds": rounds, "mode": "replay", "why": "ran" if rounds else "none",  # итог: раунды, режим replay, "ran", если был хоть один раунд ...
                     "forgot": None if post is None else round(post - pre, 4),  # ... забывание post − pre с 4 знаками
                     "worst": None if worst is None else round(worst, 4)}  # ... забывание наихудшего домена после последнего раунда (нат); None — срезов по доменам нет
+            res.update(protect=self._protect_rank())  # ранг защиты и период реплея — оси модели «реплей или расширение» (RepairLoop)
+            return res  # итог режима replay
         why = ("no_post" if post is None else  # причина: нет замера после роста ...
                "cap" if (self.MAX_BLOCKS and len(getattr(m, "blocks", [])) >= self.MAX_BLOCKS) else  # ... лимит блоков исчерпан (0 — без потолка) ...
                "none" if post <= pre + self.FORGET_TOL else "ran")  # ... забывания нет (post <= pre + FORGET_TOL), иначе "ran"
@@ -1238,6 +1240,17 @@ class Unified:
         return {"d": [d0, d1], "h": [m.hidden, h_new],  # вернуть старую/новую dim и hidden ...
                 "params": sum(q.numel() for q in self.model.params())}  # ... и число параметров Σ_q numel(q)
 
+
+    def _protect_rank(self) -> dict[str, Any]:
+        """Ранг защиты от забывания по весам (модель «реплей или расширение», RepairLoop):
+        k — сумма столбцов базисов GPM, доля от входной ширины; период реплея T — приёмов
+        на раунд ремонта (ремонт идёт в каждом приёме, где есть забывание). Только замер."""
+        left = getattr(self.model, "gpm_left", None) or {}  # левые базисы: имя веса -> (d_in, k)
+        cols = [int(u.shape[1]) for u in left.values() if hasattr(u, "shape") and u.ndim == 2]  # столбцы по базисам
+        rows = [int(u.shape[0]) for u in left.values() if hasattr(u, "shape") and u.ndim == 2]  # входная ширина по базисам
+        return {"bases": len(cols), "k_total": int(sum(cols)),  # число базисов и суммарный ранг защиты
+                "k_frac": (round(float(sum(cols)) / float(sum(rows)), 4) if rows else 0.0),  # доля защищённых направлений
+                "replay_period": 1}  # период реплея: раунд ремонта на каждый приём с забыванием
 
     @staticmethod  # статический метод (без self)
     def _gpm_protect_candidates(recent: list[str], cert: dict[str, float], tol: float) -> list[str]:  # домены для защиты GPM при откате
