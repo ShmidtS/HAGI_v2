@@ -122,7 +122,10 @@ def test_train_optimal_reports_laws():  # TO-CODE 17z/18d/18e: журнал χ, 
     r = m.train_optimal(data, epochs=1, batch=8, log_every=0)  # короткий прогон
     law = r["laws"]  # сводка законов
     assert law["N"] == sum(q.numel() for q in m.params())  # параметров столько же
-    assert law["step_law_eta"] is not None and law["step_law_eta"] > 0.0  # прогноз закона шага
+    if law["step_law_applicable"]:  # закон откалиброван при D >= 4 токенов на параметр
+        assert law["step_law_eta"] is not None and law["step_law_eta"] > 0.0  # прогноз закона шага
+    else:  # короткий прогон: закон неприменим — честный пустой прогноз, а не число из формулы
+        assert law["step_law_eta"] is None and law["step_law_batch"] is None  # и по батчу тоже
     assert law["tokens_per_param"] > 0.0  # токенов на параметр
     assert law["vocab"] == 256 and law["vocab_star"] > 0.0  # словарь байтов и его оптимум по формуле (V* = N₀/(2d) при β = 0.5)
     assert isinstance(r["chi_spec"], dict)  # χ по матрицам (пусто, если окно 64 шага не заполнилось)
@@ -179,3 +182,21 @@ def test_pmi_rowwise():  # TO-CODE 17q: heavy_row_tv_le, bad_rows_mass_le
     low = pmi_rowwise(a, 4)  # низкий ранг
     assert low["wsum"] > full["wsum"] and not low["ok"]  # ошибка заметна
     assert low["heavy_max_tv"] >= full["heavy_max_tv"]  # наихудший тяжёлый ряд не лучше
+
+
+def test_train_optimal_reports_split_bcrit():  # регрессия: словарь отчёта β₂ был проглочен комментарием — ветка "split" возвращала None
+    """Прогон >= 65 шагов: замер B_crit по половинам батча есть ⇒ отчёт beta2 приходит из ветки "split" со всеми ключами."""
+    import torch as t  # тензоры
+
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+
+    t.manual_seed(0)  # воспроизводимость
+    m = HagiOptimalLM()  # свежая модель
+    data = (bytes(range(32, 127)) * 400)[:40000]  # текст: хватит на > 65 шагов
+    r = m.train_optimal(data, epochs=1, batch=4, seq_len=64, lr_muon=0.01, lr_adam=1e-3, momentum=0.9, warmup_frac=0.1, beta2=0.99, log_every=0)  # прогон
+    bt = r["beta2"]  # отчёт β₂
+    assert bt is not None and bt["src"] == "split", bt  # прямая оценка по половинам — а не None и не запасная
+    assert (bt["bcrit"] is None) == bt["bcrit_inf"]  # бесконечный критический батч (сигнал ниже шума) записан явно, а не проглочен
+    for k in ("bcrit", "bcrit_inf", "beff", "beta2_theory", "beta2_used", "batch", "beff_mom", "mu"):  # все ключи отчёта
+        assert k in bt, k  # ключ присутствует
+    assert bt["batch"] == 4 and 0.9 <= bt["beta2_theory"] <= 1.0 and bt["beff_mom"] > bt["batch"]  # фактический батч, теория в [0.9, 1), батч момента больше батча
