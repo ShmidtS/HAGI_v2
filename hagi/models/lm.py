@@ -1666,6 +1666,7 @@ class CertifiedStepLM:
         # наивный s = 0.2·‖m‖_∞ при выбросе зануляет все прочие координаты (ошибка 0.79 против 0.07–0.25).
         _mi_all = t.cat([mi.reshape(-1) for mi in m])  # все m одним вектором
         self._ef21_s, self._ef21_k = ef21_scale_support(_mi_all.abs())  # (s*, k*) по всем |m|
+        self._ef21_loss = ef21_error_decomp(_mi_all, self._ef21_k, self._ef21_s)  # две раздельные потери сжатия: доля хвоста и потеря от одного масштаба (диагностика, TO-CODE 20b)
         _thr = float(t.kthvalue(_mi_all.abs().flatten(), max(1, _mi_all.numel() - self._ef21_k + 1)).values) if self._ef21_k < _mi_all.numel() else -1.0  # порог поддержки: |m| < k-я по величине координата — вне top-k*
         self._ef21_thr = _thr  # порог (диагностика)
         d = []  # квантованные направления по параметрам
