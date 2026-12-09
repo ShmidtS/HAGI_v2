@@ -1572,6 +1572,7 @@ class Unified:
         for j in _common:  # по общим
             _i0 = _anchor_names.index(_pn[j]); _b0 = _lv_save[2] if isinstance(_lv_save[2], (list, tuple)) else None; _lo0, _hi0 = ((_b0[_i0], _b0[_i0 + 1]) if (_b0 is not None and len(_b0) > _i0 + 1) else (None, None))  # границы «до»
             if _lo0 is None or _hi0 - _lo0 < 1 or _pb[j + 1] - _pb[j] < 1: continue  # нет границ либо пустой сегмент (Mean of empty slice -> NaN)
+            if _hi0 > len(_anchor_pre) or _pb[j + 1] > len(_anchor_post): continue  # вектор короче своих границ (несогласованный замер): NaN в max давал ложный veto (live-цикл 09.12: 2 предупреждения)
             _aw.append(float(_anchor_post[_pb[j]:_pb[j + 1]].mean() - _anchor_pre[_lo0:_hi0].mean()))  # рост среднего CE домена
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
