@@ -107,6 +107,23 @@ def ef21_scale_support(a: "torch.Tensor") -> tuple[float, int]:
     return float(_cs[_kstar - 1]) / _kstar, _kstar  # масштаб s* и поддержка k*
 
 
+def ef21_error_decomp(a: "torch.Tensor", k: int, scale: float) -> dict[str, float]:
+    """Две раздельные потери сжатия top-k со средним масштабом (msTop_error_decomp, TO-CODE 20b):
+    ‖a − C‖² = ‖хвост‖² + Σ_S (|a_i| − s)², где S — поддержка (top-k), s — масштаб.
+    Возвращает tail_frac = ‖хвост‖²/‖a‖² и spread_frac = k·Var_S(|a|)/‖a‖² (потерю от одного
+    масштаба на поддержке); при s = mean_S вторая равна k·Var_S — оптимум по s на фиксированной поддержке."""
+    import torch  # нейросетевая библиотека (локальный импорт)
+    _a, _ = torch.sort(a.detach().flatten().abs(), descending=True)  # |a| по убыванию (модули: знак не важен, C = s·sign(a))
+    n = int(_a.numel()); k = max(1, min(int(k), n))  # поддержка
+    tot = float((_a * _a).sum())  # полная энергия вектора
+    if tot <= 0.0:  # нулевой вектор
+        return {"tail_frac": 0.0, "spread_frac": 0.0}  # потерь нет
+    top = _a[:k]  # поддержка
+    tail = float((_a[k:] * _a[k:]).sum()) if k < n else 0.0  # ‖хвост‖²
+    spread = float(((top - float(scale)) ** 2).sum())  # сумма квадратов отклонений модулей на поддержке от масштаба
+    return {"tail_frac": tail / tot, "spread_frac": spread / tot}  # доли полной энергии
+
+
 class SemanticDistillHead:
     """Голова семантического выравнивания: при обучении модель приближает
     свои скрытые признаки к векторам учителя.

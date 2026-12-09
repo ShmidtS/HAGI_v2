@@ -346,3 +346,27 @@ def test_replay_plan_atp_and_spectral():  # RepairLoop 19v/19w: энергети
     with pytest.raises(ValueError):  # меньше двух положительных значений
         spectral_params([1.0])  # отказ
 
+
+
+def test_ef21_error_decomposition():  # TO-CODE 20b: msTop_error_decomp, msTop_optimal_scale
+    """Разложение ошибки top-k точно; масштаб — среднее по поддержке оптимален (любой другой хуже ровно на k·(s − m)²)."""
+    import torch as t  # тензоры
+
+    from hagi.models.lm import ef21_error_decomp, ef21_scale_support  # разложение и масштаб
+
+    rng = np.random.default_rng(0)  # воспроизводимость
+    for _ in range(100):  # случайные векторы
+        n = int(rng.integers(4, 400))  # размер
+        a = t.as_tensor(rng.normal(size=n), dtype=t.float64)  # вектор
+        s, k = ef21_scale_support(a.abs())  # оптимальный масштаб и ЕГО поддержка (масштаб соответствует переданному k)
+        d = ef21_error_decomp(a, k, s)  # разложение
+        recon = np.where(np.arange(n) < k, 0.0, 0.0)  # заглушка для восстановленного C
+        C = np.zeros(n); idx = np.argsort(-np.abs(a.numpy()))[:k]; C[idx] = s * np.sign(a.numpy()[idx])  # C: s·sign на поддержке
+        exact = float(((a.numpy() - C) ** 2).sum()) / float((a.numpy() ** 2).sum())  # точная относительная ошибка
+        assert math.isclose(d["tail_frac"] + d["spread_frac"], exact, rel_tol=1e-9, abs_tol=1e-12), (d, exact)  # ‖a − C‖² = хвост + разброс
+        assert d["tail_frac"] >= 0.0 and d["spread_frac"] >= 0.0  # обе потери неотрицательны
+    assert ef21_error_decomp(t.zeros(5), 2, 0.0) == {"tail_frac": 0.0, "spread_frac": 0.0}  # нулевой вектор
+    a = t.as_tensor([3.0, 1.0, 0.5, 0.2])  # пример
+    s, k = ef21_scale_support(a)  # масштаб и поддержка
+    best = ef21_error_decomp(a, k, s)["spread_frac"]  # при оптимальном масштабе
+    assert all(ef21_error_decomp(a, k, s + dv)["spread_frac"] > best for dv in (-0.3, 0.3))  # любой другой масштаб хуже
