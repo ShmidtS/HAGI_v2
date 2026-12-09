@@ -688,10 +688,12 @@ class Unified:
                 for _wn in _cand:  # до трёх наихудших
                     _wd = self._domain_bytes(_wn, self.domains.get(_wn, {})) if _wn in self.domains else None  # байты домена
                     if not _wd or len(_wd) < self.model.k + 64: continue  # нет данных
+                    _t0c = time.perf_counter()  # время консолидации: цена одного защищённого направления c_w = t_p(k)/k (19u)
                     update_gpm_bases(self.model, _wd, self.model.gpm_left)  # добавить направления входов хрупкого домена (объединение через QR, предел max_rank_frac)
                     from hagi.base import gpu as _gpu_mod  # доля энергии, отрезанной при усечении базиса (tail_energy)
                     if _gpu_mod.LAST_TAIL_ENERGY > 1e-3: print(f"    GPM protect: усечение базиса {_wn} отбросило {_gpu_mod.LAST_TAIL_ENERGY:.4f} энергии (rank_eff > max_basis)", flush=True)  # режется новое направление: поднять предел или слить со старыми
                     _protected.append(_wn)  # защищён
+                    self.REPAIR_CONSOLIDATE_SEC = time.perf_counter() - _t0c  # время консолидации последнего защищённого домена (для c_w в отчёте ремонта)
                 if _protected: self.model.sync_device(); print("    GPM protect: " + ", ".join(_protected), flush=True)  # перенос базисов на устройство и печать
         entry["regression"] = bool(regression)  # записать флаг регрессии
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
@@ -1250,9 +1252,18 @@ class Unified:
         left = getattr(self.model, "gpm_left", None) or {}  # левые базисы: имя веса -> (d_in, k)
         cols = [int(u.shape[1]) for u in left.values() if hasattr(u, "shape") and u.ndim == 2]  # столбцы по базисам
         rows = [int(u.shape[0]) for u in left.values() if hasattr(u, "shape") and u.ndim == 2]  # входная ширина по базисам
-        return {"bases": len(cols), "k_total": int(sum(cols)),  # число базисов и суммарный ранг защиты
+        _out = {"bases": len(cols), "k_total": int(sum(cols)),  # число базисов и суммарный ранг защиты
                 "k_frac": (round(float(sum(cols)) / float(sum(rows)), 4) if rows else 0.0),  # доля защищённых направлений
                 "replay_period": 1}  # период реплея: раунд ремонта на каждый приём с забыванием
+        from hagi.base import gpu as _g  # спектр остатка последней консолидации (19v)
+        from hagi.selfdev.repair_plan import spectral_params as _sp  # доля хвоста спектра и наклон
+        _ev = getattr(_g, "LAST_EV", None)  # собственные значения или None (консолидация шла на процессоре)
+        try:  # спектра может не быть (мало положительных направлений)
+            _out["spectral"] = (_sp(_ev) if _ev is not None else None)  # расчёт
+        except ValueError:  # меньше двух положительных значений
+            _out["spectral"] = None  # без спектра
+        _out["c_w_est"] = (round(self.REPAIR_CONSOLIDATE_SEC / max(1, int(sum(cols))), 6) if getattr(self, "REPAIR_CONSOLIDATE_SEC", None) is not None and cols else None)  # цена направления: время консолидации на такт / k (19u)
+        return _out  # замер
 
     @staticmethod  # статический метод (без self)
     def _gpm_protect_candidates(recent: list[str], cert: dict[str, float], tol: float) -> list[str]:  # домены для защиты GPM при откате

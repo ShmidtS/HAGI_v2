@@ -265,7 +265,8 @@ def test_protect_rank_report():  # интеграция: отчёт ремонт
 
     u = U.Unified.__new__(U.Unified)  # без конструктора
     u.model = type("M", (), {"gpm_left": {}})()  # модель без базисов
-    assert u._protect_rank() == {"bases": 0, "k_total": 0, "k_frac": 0.0, "replay_period": 1}  # пустая защита
+    r0 = u._protect_rank()  # пустая защита
+    assert (r0["bases"], r0["k_total"], r0["k_frac"], r0["replay_period"], r0["c_w_est"]) == (0, 0, 0.0, 1, None)  # без базисов и без цены направления
     import torch as t  # тензоры
 
     u.model.gpm_left = {"W1": t.zeros(8, 2), "W2": t.zeros(4, 1)}  # два базиса: 2 + 1 столбец на (8 + 4) входов
@@ -321,3 +322,23 @@ def test_generate_mixture_beats_neuron_on_repetitive_text():  # выигрыш �
     prompt = (b"abcabcabc" * 20) + b"ab"  # периодический текст
     a = m.generate_stream(prompt, max_bytes=12, temp=0.5, seed=3, sym_mix=0.9)  # со смесью
     assert a.startswith(b"cabc")  # символ продолжил период (нейрон необученной модели этого не умеет)
+
+
+def test_replay_plan_atp_and_spectral():  # RepairLoop 19v/19w: энергетический потолок и спектральные параметры
+    from hagi.selfdev.repair_plan import replay_widen_plan, spectral_params  # рецепт и спектр
+
+    ok = replay_widen_plan(1.0, 4.0, 9.0, atp=20.0)  # бюджет такта больше оптимума 12
+    assert ok["feasible"] and ok["atp_pressure"] == pytest.approx(0.6)  # план осуществим, давление < 1
+    assert ok["need_C_max"] == pytest.approx(25.0) and ok["axis_caps"] == {"k": pytest.approx(20.0), "n": pytest.approx(5.0)}  # максимально допустимая интерференция и потолки осей
+    hungry = replay_widen_plan(1.0, 4.0, 9.0, atp=5.0)  # бюджета не хватает даже на оптимум
+    assert not hungry["feasible"] and hungry["atp_pressure"] == pytest.approx(2.4) and hungry["need_C_max"] == pytest.approx(25.0 / 16.0)  # «голодание»
+    assert replay_widen_plan(1.0, 4.0, 9.0)["feasible"] and replay_widen_plan(1.0, 4.0, 9.0)["atp_pressure"] is None  # без бюджета — без давления
+    with pytest.raises(ValueError):  # неположительный бюджет
+        replay_widen_plan(1.0, 4.0, 9.0, atp=0.0)  # отказ
+    ev = [float(v) for v in 9.0 / np.arange(1, 30) ** 2]  # спектр σ_i² ∝ 1/i² ⇒ α ≈ 2
+    sp = spectral_params(ev)  # параметры
+    assert sp["rho0"] == pytest.approx(1.0 - ev[0] / sum(ev), abs=1e-5)  # доля хвоста после первого направления
+    assert sp["rho_lost"][1] == pytest.approx(sp["rho_lost"][0] - ev[1] / sum(ev), abs=2e-5)  # каждый добавленный вектор срезает ровно одно собственное значение
+    assert 1.5 < sp["alpha_fit"] < 2.2, sp["alpha_fit"]  # наклон log ρ_lost по log k ≈ 2 — рецепт k* = √(c_r·C/c_w) применим
+    with pytest.raises(ValueError):  # меньше двух положительных значений
+        spectral_params([1.0])  # отказ
