@@ -244,6 +244,20 @@ def test_replay_widen_plan():  # RepairLoop (модель 19): replay_widen_cost
     for bad in ((0.0, 1.0, 1.0), (1.0, 1.0, 0.0)):  # вырожденные параметры
         with pytest.raises(ValueError):  # отказ
             replay_widen_plan(*bad)  # модель определена только для положительных
+    from hagi.selfdev.repair_plan import schedule_periods  # расписание чередования доменов
+
+    T = schedule_periods([4.0, 1.0], 10.0)  # чувствительный и устойчивый домен
+    assert T[0] == pytest.approx(2.0) and T[1] == pytest.approx(8.0) and sum(T) == pytest.approx(10.0)  # T_j ∝ 1/L_j, сумма сохранена
+    rng2 = np.random.default_rng(5)  # воспроизводимость
+    for _ in range(100):  # случайные чувствительности: цена расписания не ниже границы Коши–Буняковского
+        L = [float(v) for v in rng2.uniform(0.1, 10.0, 6)]  # чувствительности
+        Tj = schedule_periods(L, 7.0)  # оптимальное расписание
+        price = sum(l * t * t for l, t in zip(L, Tj)); bound = 7.0 ** 2 / sum(1.0 / l for l in L)  # цена и минимум T²/Σ(1/L)
+        assert price == pytest.approx(bound, rel=1e-9)  # оптимум достигается
+        for t_bad in (Tj[::-1], [7.0 / 6.0] * 6):  # перестановка и равномерное расписание не лучше
+            assert sum(l * t * t for l, t in zip(L, t_bad)) >= price - 1e-9  # граница
+    with pytest.raises(ValueError):  # нулевая чувствительность
+        schedule_periods([1.0, 0.0], 1.0)  # отказ
 
 
 def test_protect_rank_report():  # интеграция: отчёт ремонта несёт ранг защиты и период реплея

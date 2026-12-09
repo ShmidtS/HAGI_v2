@@ -56,6 +56,20 @@ def widen_cost(c_w: float, c_r: float, C: float, k: float) -> float:
     return c_w * k + c_r * C / k  # цена при периоде T = C/k
 
 
+def schedule_periods(loss: list[float], total: float) -> list[float]:
+    """Периоды чередования доменов: T_j = T·(1/L_j)/Σ(1/L_i) — чувствительные домены чаще.
+
+    Ущерб домена за период растёт квадратично (L_j·T_j²), сумма периодов фиксирована (Σ T_j = T);
+    по Коши–Буняковскому `(Σ T_j)² ≤ (Σ L_j·T_j²)·(Σ 1/L_j)`, минимум цены равен T²/Σ(1/L_j)
+    и достигается на T_j ∝ 1/L_j (schedule_cost_lower, schedule_opt_exists).
+    loss — чувствительность L_j (> 0), total — суммарный период T (> 0)."""
+    if not loss or not (total > 0.0) or not all(float(v) > 0.0 for v in loss):  # вырожденный вход
+        raise ValueError("нужны положительные чувствительности и положительный суммарный период")  # отказ
+    inv = [1.0 / float(v) for v in loss]  # обратные чувствительности
+    z = sum(inv)  # нормировка Σ 1/L_j
+    return [total * v / z for v in inv]  # периоды: сумма ровно total
+
+
 def tol_uniform(loss: float, eps: float) -> float:
     """Равномерный допуск на долю забывания каждого домена: δ_j ≤ ε/L (tol_uniform_suffices).
 

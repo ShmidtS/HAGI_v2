@@ -39,7 +39,7 @@ python -m hagi.cli ingest path/to/data.csv      # извлечь точные п
 python -m hagi.cli lm train README.md           # обучить байтовую модель
 python -m hagi.cli lm generate "HAGI — " --n 120
 # вывод: символьно-нейронная смесь (потоковые PPM/LZP + нейрон, HAGI_GEN_SYM=0.9;
-# замер teacher-forcing на 4 доменах книги: 1.74/3.62/1.92/2.51 ната против нейрона 5.0/6.5/5.1/6.0)
+# замер teacher-forcing на 4 доменах книги: 0.67/1.23/2.34/2.42 ната против нейрона 3.64/3.81/4.63/4.20)
 ```
 
 Приём данных единой моделью из Python:
