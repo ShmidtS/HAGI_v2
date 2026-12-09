@@ -1221,7 +1221,7 @@ class HagiOptimalLM:
                     else: a_ = x1_  # F(x₁) > F(x₂): минимум в [x₁, b] — нужно строго меньше, границы не пересекаются
                 mix_star[0] = (a_ + b_) / 2  # вес нейрона — точный минимум на контроле
                 mix_star[1] = float(-np.log(np.maximum(pne_np, 1e-12)).mean())  # CE ТОЛЬКО нейрона на тех же логитах (без нового прохода)
-                _mix_extra.update(ce_sym=float(-np.log(np.maximum(q, 1e-12)).mean()), ce_per_pos_floor=float(-np.log(np.maximum(np.minimum(pne_np, q), 1e-12)).mean()))  # CE символа и нижняя оценка пер-позиционной смеси Σ min(p, q)/N (mixsumBest): резерв пер-позиционного веса = CE_нейрона − оценка
+                _mix_extra.update(ce_sym=float(-np.log(np.maximum(q, 1e-12)).mean()), ce_per_pos_floor=float(-np.log(np.maximum(np.maximum(pne_np, q), 1e-12)).mean()))  # CE символа и нижняя оценка пер-позиционного выбора −log max(p, q) (лучший из двух на каждой позиции, mixsumBest): резерв пер-позиционного веса = CE_нейрона − оценка
                 vec_n[:] = (-np.log(np.maximum(pne_np, 1e-12))).reshape(vy.shape[0], -1).mean(axis=1); vec_m[:] = (-np.log(np.maximum(mix_star[0] * pne_np + (1.0 - mix_star[0]) * q, 1e-12))).reshape(vy.shape[0], -1).mean(axis=1)  # потери ПО ОКНАМ: нейрон и смесь (для парного радиуса)
                 return fW(mix_star[0])  # ошибка смеси в точке минимума
         def better(ce_n: float, ce_m: float) -> bool:  # кандидат лучше текущего лучшего: ДВА условия сразу
