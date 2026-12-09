@@ -215,18 +215,17 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
         k = min(len(S), int(t.searchsorted(cum, t.as_tensor(energy_thresh, device=cum.device))) + 1)  # k = min(len(S), i + 1), i — позиция вставки порога в cum
     new_dirs = Vh[:k].T  # новые направления: первые k строк Vh как столбцы
     if U_basis.shape[1] == 0:  # прежний базис пуст
-        # TO-CODE 17r: усечение до max_basis должно резать наименьшие S (Eckart–Young),
-        # а не последние столбцы; порядок QR произвольный — поэтому SVD самих направлений
-        _Uq, _Sq, _ = t.linalg.svd(new_dirs, full_matrices=False)  # _Uq — ортонормированные направления в порядке убывания _Sq
-        _keep_q = _Sq > 1e-12  # линейно независимые направления
-        out = _Uq[:, _keep_q]  # новый базис — левые сингулярные векторы (по убыванию веса)
-        _w_before_cut = (S[:k] ** 2)[_keep_q.cpu().numpy()] if int(_keep_q.sum()) == k else (_Sq[_keep_q] ** 2)  # энергия направлений до усечения — квадраты сингулярных чисел ОСТАТКА (сами направления ортонормированы)
+        # TO-CODE 17r: усечение до max_basis должно резать наименьшие S (Eckart–Young), а не последние столбцы.
+        # Правые сингулярные векторы остатка уже ортонормированы и упорядочены по убыванию S: QR/SVD
+        # самих направлений теряли этот порядок (все сингулярные числа равны 1) — базис берётся напрямую.
+        out = new_dirs  # новый базис — направления по убыванию веса
+        _w_before_cut = (S[:k] ** 2).cpu().numpy()  # энергия направлений до усечения (квадраты сингулярных чисел остатка), массив
     else:  # прежний базис есть
         combined = t.cat([Ut, new_dirs], dim=1)  # объединить U и новые направления по столбцам
         Us, ss, _ = t.linalg.svd(combined, full_matrices=False)  # SVD объединённой матрицы
         keep = ss > 1e-9  # оставить компоненты с сингулярным числом больше 1e-9
         out = Us[:, keep]  # новый базис — соответствующие левые сингулярные векторы
-        _w_before_cut = ss[keep] ** 2  # энергия направлений до усечения
+        _w_before_cut = (ss[keep] ** 2).cpu().numpy()  # энергия направлений до усечения, массив
     if max_basis is None:  # предел не задан
         max_basis = X.shape[1]  # предел = число столбцов X
     # Держится ПОЛНЫЙ охват до max_basis: прежний запас «max_basis − 2» всегда
@@ -241,7 +240,7 @@ def consolidate_subspace_gpu(X: np.ndarray, U_basis: np.ndarray,  # новые �
         out = out[:, :max_basis]  # обрезать до первых max_basis столбцов (в SVD-ветке — по убыванию сингулярного числа; в QR — по убыванию S самих направлений)
         # энергия отброшенного хвоста (tail_energy_zero_iff_rank_le): 0 ⇔ ранг не превышает max_basis; доля > 1e-3 — режется новое направление
         global LAST_TAIL_ENERGY  # диагностика последнего усечения (доля энергии хвоста)
-        LAST_TAIL_ENERGY = (float(_w_before_cut[max_basis:].sum() / max(1e-300, float(_w_before_cut.sum()))) if _w_before_cut.numel() > max_basis else 0.0)  # доля хвоста
+        LAST_TAIL_ENERGY = (float(_w_before_cut[max_basis:].sum() / max(1e-300, float(_w_before_cut.sum()))) if len(_w_before_cut) > max_basis else 0.0)  # доля хвоста
     return out.cpu().numpy()  # вернуть новый базис в numpy
 
 

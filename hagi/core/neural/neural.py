@@ -236,10 +236,9 @@ class ContinualGPMMemory(GpuGpmMixin):
             k = min(len(S), int(np.searchsorted(cum, energy_thresh)) + 1)  # k = min(len(S), первый индекс cum ≥ порог + 1)
         new_dirs = Vt[:k].T  # новые направления — первые k правых сингулярных векторов как столбцы
         if self.U_basis.shape[1] == 0:  # базис пуст
-            # порядок QR произвольный: для усечения по значимости направления упорядочены по S
-            # самих new_dirs (убывание) — как в GPU-версии (TO-CODE 17r)
-            Uq, Sq, _ = np.linalg.svd(new_dirs, full_matrices=False)  # левые сингулярные векторы направлений
-            self.U_basis = Uq[:, Sq > 1e-12]  # базис — ортонормированные направления по убыванию веса
+            # TO-CODE 17r: правые сингулярные векторы остатка уже ортонормированы и упорядочены по убыванию S;
+            # QR/SVD самих направлений теряли этот порядок (все сингулярные числа равны 1) — базис берётся напрямую
+            self.U_basis = new_dirs  # базис — направления по убыванию веса
         else:  # иначе
             combined = np.hstack([self.U_basis, new_dirs])  # объединить старый базис с новыми направлениями
             U_svd, s_svd, _ = np.linalg.svd(combined, full_matrices=False)  # SVD объединённой матрицы

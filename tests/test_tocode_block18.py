@@ -46,6 +46,23 @@ def test_bcrit_measured_on_real_batch_gradients():
     assert 0.80 * bc_true < n < 0.90 * bc_true, n  # наивная s/q = B_crit·B/(B+B_crit): занижена до 76/64 = 1.19× (здесь B ≫ B_crit)
 
 
+@pytest.mark.skipif(not __import__("torch").cuda.is_available(), reason="consolidate_subspace_gpu — только GPU (ROCm)")  # GPU-путь
+def test_consolidate_cuts_smallest_and_orthonormal():  # TO-CODE 17r, 19g
+    """При max_basis пустой базис удерживает главные направления (а не первые столбцы QR); базис ортонормирован; хвост усечения логируется."""
+    import hagi.base.gpu as G  # GPU-реализация
+
+    rng = np.random.default_rng(0)  # воспроизводимость
+    A = rng.normal(size=(200, 16)) * np.array([6.0] * 3 + [1.0] * 5 + [0.0] * 8)  # 8 значимых направлений, 3 главных
+    U = G.consolidate_subspace_gpu(A, np.zeros((16, 0)), energy_thresh=1.0, max_basis=8)  # полный охват 8 значимых направлений
+    assert U.shape == (16, 8) and G.LAST_TAIL_ENERGY < 1e-3  # ранг уложился — хвост нулевой
+    assert np.abs(U.T @ U - np.eye(8)).max() < 1e-10  # ортонормирован
+    assert np.linalg.norm(A @ U) ** 2 / np.linalg.norm(A) ** 2 > 1 - 1e-9  # энергия сохранена
+    U2 = G.consolidate_subspace_gpu(A, np.zeros((16, 0)), energy_thresh=1.0, max_basis=3)  # усечение до 3 из 8
+    e2 = np.linalg.norm(A @ U2) ** 2 / np.linalg.norm(A) ** 2  # доля энергии в 3 направлениях
+    assert e2 > 0.95 and 0.0 < G.LAST_TAIL_ENERGY < 0.06  # ЭККАРТ–ЯНГ: главные 3 несут почти всю энергию; хвост мал, но ненулевой
+    assert np.abs(U2.T @ U2 - np.eye(3)).max() < 1e-6  # после усечения ортонормирован
+
+
 def _fit(hidden: int):  # обучение stage-2 MLP при заданной ширине
     rng = np.random.default_rng(3)  # воспроизводимость
     N = 512; d = 16  # размер выборки и входа
