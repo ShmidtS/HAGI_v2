@@ -345,3 +345,4 @@ def test_replay_plan_atp_and_spectral():  # RepairLoop 19v/19w: энергети
     assert 1.5 < sp["alpha_fit"] < 2.2, sp["alpha_fit"]  # наклон log ρ_lost по log k ≈ 2 — рецепт k* = √(c_r·C/c_w) применим
     with pytest.raises(ValueError):  # меньше двух положительных значений
         spectral_params([1.0])  # отказ
+
