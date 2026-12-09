@@ -138,6 +138,9 @@ def test_train_optimal_reports_laws():  # TO-CODE 17z/18d/18e: журнал χ, 
     data = (bytes(range(32, 127)) * 400)[:6000]  # текст
     r = m.train_optimal(data, epochs=1, batch=8, log_every=0)  # короткий прогон
     law = r["laws"]  # сводка законов
+    mx = r["mix"]  # диагностика смеси контроля
+    assert mx is not None and set(mx) == {"ce_neuro", "w_global", "ce_sym", "ce_per_pos_floor"}  # все ключи отчёта смеси
+    assert mx["ce_per_pos_floor"] <= min(mx["ce_neuro"], mx["ce_sym"]) + 1e-9  # Σ min(p, q)/N — нижняя оценка и глобального веса, и чистых экспертов (mixsumBest_le)
     assert law["N"] == sum(q.numel() for q in m.params())  # параметров столько же
     if law["step_law_applicable"]:  # закон откалиброван при D >= 4 токенов на параметр
         assert law["step_law_eta"] is not None and law["step_law_eta"] > 0.0  # прогноз закона шага
