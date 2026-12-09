@@ -240,3 +240,25 @@ def test_protect_rank_report():  # интеграция: отчёт ремонт
     u.model.gpm_left = {"W1": t.zeros(8, 2), "W2": t.zeros(4, 1)}  # два базиса: 2 + 1 столбец на (8 + 4) входов
     r = u._protect_rank()  # замер
     assert r["bases"] == 2 and r["k_total"] == 3 and r["k_frac"] == pytest.approx(0.25) and r["replay_period"] == 1  # ранг и доля
+
+
+def test_forward_seq_clip_is_relative():  # инференс-клип логитов: зазор до максимума строки, а не модуль
+    """На книге со сдвинутыми b_out (до −270 нат) абсолютный клип ±30 вырождал вывод (CE 190 нат при 2.9 у logits)."""
+    import torch as t  # тензоры
+
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+
+    t.manual_seed(0)  # воспроизводимость
+    m = HagiOptimalLM()  # свежая модель
+    with t.no_grad():  # без градиентов
+        m.b_out.fill_(-200.0)  # сильный сдвиг всех логитов (softmax не меняется)
+    X = t.randint(0, 256, (4, 64), generator=t.manual_seed(1))  # контексты
+    y = t.randint(0, 256, (4,), generator=t.manual_seed(2))  # цели
+    with t.no_grad():  # без градиентов
+        ce_logits = float(t.nn.functional.cross_entropy(m.logits(X), y))  # путь логитов (без клипа)
+        ce_seq = float(t.nn.functional.cross_entropy(m.forward_seq(X)[:, -1], y))  # путь вывода (с клипом)
+        m._in_train = True; ce_train = float(t.nn.functional.cross_entropy(m.forward_seq(X)[:, -1], y)); m._in_train = False  # без клипа
+    assert ce_seq == pytest.approx(ce_logits, abs=1e-3) and ce_train == pytest.approx(ce_logits, abs=1e-3), (ce_logits, ce_seq, ce_train)  # сдвиг строки не влияет на вывод
+    with t.no_grad():  # катастрофический логит верного байта ограничен: −log p <= клип
+        lg = m.forward_seq(X)[:, -1]  # логиты вывода с относительным клипом
+    assert float((lg.max(dim=-1).values[:, None] - lg).max()) <= float(__import__("hagi.models.optimal_lm", fromlist=["LOGIT_CLIP"]).LOGIT_CLIP) + 1e-4  # зазор верного байта до максимума строки не больше клипа ⇒ −log p <= клип

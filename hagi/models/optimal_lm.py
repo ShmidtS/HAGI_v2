@@ -135,7 +135,7 @@ EMB_ROWS2 = os.environ.get("HAGI_EMB_ROWS2", "0").strip().lower()  # строк 
 STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк второй стадии квантования на каждую матрицу, кроме словаря (PROPOSAL 29d; на книге: штраф 4 бит 0.61 -> 0.52 ната за +6% байт); 0 — выключена
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA_MAX = min(float(os.environ.get("HAGI_GDN_BETA_MAX", "1.9")), 1.999)  # снизу — env, сверху жёстко < 2: нестационарность забывания ||(I − βkkᵀ)y|| <= ||y|| доказана только для β ∈ [0, 2] (gdn2_forget_nonexpansive, TO-CODE 14e); при β = 2 — отражение Хаусхолдера, состояние не забывается, стационарной границы нет;  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
-LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок модуля логитов (нат): защита от катастрофических CE
+LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок ЗАЗОРА логита до максимума строки (нат): −log p(верного) <= клип — защита от катастрофической CE без искажения softmax (абсолютный клип ломал вывод при смещениях b_out до −270)
 GROW_EPS = float(os.environ.get("HAGI_GROW_EPS", "1e-3"))  # ε-старт W_down нового блока: d = ε ≠ 0 (Lu–Shin–Su 2020; GaugeBalance.asym_step_output_quad: градиент W_up = −ε·x·y ненулевой, вывод меняется на O(ε²); при d = 0 градиент W_up тождественно нуль — dead_loss_const); 1e-3 ≈ 1 % типичной нормы
 _cp_table: dict = {}  # кэш Clopper–Pearson по (k, n, δ)
 
@@ -1082,10 +1082,11 @@ class HagiOptimalLM:
         if capture is not None: capture[-1] = h_out.detach().reshape(-1, self.dim)  # вход softmax-головы emb (правое подпространство)
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
         cert_check(LOGIT_CLIP >= 20.0, "logit.clip_ge_20", f"clip={LOGIT_CLIP}")  # клип выше рабочего диапазона логитов
-        self._clip_hits = getattr(self, "_clip_hits", 0) + int(((lg.detach().abs() >= LOGIT_CLIP - 1e-6)).sum()); self._clip_total = getattr(self, "_clip_total", 0) + int(lg.detach().numel())  # счётчик срабатываний клипа за приём (рост при тех же данных — β у границы)
-        if lg.numel():  # калибровка ширины: доля позиций, где МАКСИМАЛЬНЫЙ логит > 12 (уверенный прогноз) — норма для выученной модели; аномалия — только реальные клипы (счётчик выше)
-            cert_check(float((lg.detach().max(dim=-1).values > LOGIT_CLIP - 1.0).float().mean()) < 1e-3, "logit.clip_rate", f"доля позиций у потолка {LOGIT_CLIP}: {float((lg.detach().max(dim=-1).values > LOGIT_CLIP - 1.0).float().mean()):.5f}")  # редкость срабатываний клипа
-        if not getattr(self, "_in_train", False): lg = lg.clamp(-LOGIT_CLIP, LOGIT_CLIP)  # потолок |логита| только на инференсе: при обучении клип обнулял градиент на 70 % позиций с широкими логитами (A/B ns_0795: old CE 2.35 с клипом vs 2.045 без, worst 0.73 vs 0.47)
+        # Клип — ОТНОСИТЕЛЬНЫЙ: ограничивается зазор до максимума строки (lg_max − lg <= LOGIT_CLIP), а не модуль логита.
+        # Абсолютный клип ±C ломал вывод на рабочей книге: смещения b_out достигают −272 нат (PriorInit + обучение),
+        # все логиты строки лежали ниже −C и после клипа распределение вырождалось — CE вывода 190 нат против 2.9
+        # без клипа (замер 09.12 на копии книги: ns_0107 2.88 / 190.5 / 2.88). Softmax инвариантен к сдвигу строки,
+        # поэтому зазор клипуется без искажения: −log p(верного) <= LOGIT_CLIP, катастрофическая CE по-прежнему невозможна.
         if self.use_bigram_logit_skip:  # скип биграмм в логиты
             lg = lg + self.B_u[x_seq] @ self.B_v  # аддитивно
         if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход включён
@@ -1093,6 +1094,14 @@ class HagiOptimalLM:
         if self.active_adapter is not None:  # доменный адаптер
             A, B_adp, sc = self.active_adapter  # (d, r), (r, 256), масштаб
             lg = lg + ((h_out @ A) @ B_adp) * sc  # низкоранговая добавка
+        # Клип — последний шаг (по ИТОГОВЫМ логитам): прежде он шёл до скипа биграмм, и скип после клипа
+        # снова разрывал зазор строки (CE вывода 176 нать).
+        _mx = lg.detach().max(dim=-1, keepdim=True).values  # максимум строки (без градиента: сдвиг строки на softmax не влияет)
+        _gap = _mx - lg.detach()  # зазор до максимума строки (>= 0)
+        self._clip_hits = getattr(self, "_clip_hits", 0) + int((_gap >= LOGIT_CLIP - 1e-6).sum()); self._clip_total = getattr(self, "_clip_total", 0) + int(lg.detach().numel())  # счётчик срабатываний клипа за приём
+        if lg.numel():  # калибровка ширины
+            cert_check(float((lg.detach().max(dim=-1).values - lg.detach().min(dim=-1).values > LOGIT_CLIP).float().mean()) < 0.5, "logit.clip_rate", f"доля позиций с размахом больше {LOGIT_CLIP}: {float((lg.detach().max(dim=-1).values - lg.detach().min(dim=-1).values > LOGIT_CLIP).float().mean()):.5f}")  # размах строки больше клипа — клип реально работает (не ошибка: редкие байты с b_out −270)
+        if not getattr(self, "_in_train", False): lg = _mx + (lg - _mx).clamp(min=-LOGIT_CLIP)  # потолок зазора до максимума строки (дифференцируемо: градиент 1 внутри зазора, 0 за клипом); softmax строки не меняется, пока зазор < клипа
         return lg  # логиты
 
     def _mix_control(self, tr_arr: np.ndarray, va_arr: np.ndarray, v_starts: np.ndarray, seq_len: int) -> tuple[np.ndarray, np.ndarray] | None:  # вероятности PPM и LZP на контрольных позициях: [окно, позиция, байт]
