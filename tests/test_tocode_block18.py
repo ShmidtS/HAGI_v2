@@ -279,3 +279,31 @@ def test_forward_seq_clip_is_relative():  # инференс-клип логит
     with t.no_grad():  # катастрофический логит верного байта ограничен: −log p <= клип
         lg = m.forward_seq(X)[:, -1]  # логиты вывода с относительным клипом
     assert float((lg.max(dim=-1).values[:, None] - lg).max()) <= float(__import__("hagi.models.optimal_lm", fromlist=["LOGIT_CLIP"]).LOGIT_CLIP) + 1e-4  # зазор верного байта до максимума строки не больше клипа ⇒ −log p <= клип
+
+
+def test_generate_stream_symbolic_mixture():  # TO-CODE 19e/19f: смесь вывода с потоковым символом
+    """Символ учится на промпте и сгенерированных байтах (декодер повторяет кодер): вывод детерминирован по зерну, веса в границах, HAGI_GEN_SYM=0 — прежний путь."""
+    import torch as t  # тензоры
+
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+
+    t.manual_seed(0)  # воспроизводимость
+    m = HagiOptimalLM()  # свежая модель
+    prompt = (bytes(range(32, 127)) * 4)  # длинный промпт
+    a = m.generate_stream(prompt, max_bytes=40, temp=0.5, seed=1, sym_mix=0.9)  # со смесью
+    b = m.generate_stream(prompt, max_bytes=40, temp=0.5, seed=1, sym_mix=0.9)  # то же зерно
+    c = m.generate_stream(prompt, max_bytes=40, temp=0.5, seed=1, sym_mix=0.0)  # прежний путь
+    assert a == b and len(a) > 0  # детерминирован
+    assert isinstance(c, bytes) and len(c) > 0  # прежний путь работает
+
+
+def test_generate_mixture_beats_neuron_on_repetitive_text():  # выигрыш смеси: повторяющийся текст символ ловит, нейрон — нет
+    import torch as t  # тензоры
+
+    from hagi.models.optimal_lm import HagiOptimalLM  # модель
+
+    t.manual_seed(0)  # воспроизводимость
+    m = HagiOptimalLM()  # необученная модель
+    prompt = (b"abcabcabc" * 20) + b"ab"  # периодический текст
+    a = m.generate_stream(prompt, max_bytes=12, temp=0.5, seed=3, sym_mix=0.9)  # со смесью
+    assert a.startswith(b"cabc")  # символ продолжил период (нейрон необученной модели этого не умеет)

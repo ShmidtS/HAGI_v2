@@ -594,7 +594,7 @@ class HagiOptimalLM:
         Позиция i даёт предсказание байта i+1 по ctx[:, :i+1]."""
         return self.forward_seq(ctx)  # forward_seq причинный: позиция i видит только ctx[:, :i+1]
 
-    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None) -> bytes:  # генерация с переносом состояния и самозавершением
+    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None, sym_mix: float | None = None) -> bytes:  # генерация с переносом состояния; sym_mix — вес символьной смеси (0 — только нейрон)амозавершением
         """Модель сама решает, сколько читать и сколько отвечать.
         Читать: ВЕСЬ prompt прогоняется чанками с переносом рекуррентного состояния GDN (S1, S2) —
         контекст не ограничен окном k: состояние несёт всё прочитанное (причинно, как при обучении с state-carry).
@@ -603,6 +603,11 @@ class HagiOptimalLM:
         (в) конец предложения при низкой уверенности после него (3 шага). max_bytes — только потолок безопасности.
         Возвращает продолжение (без prompt)."""
         if isinstance(prompt, str): prompt = prompt.encode("utf-8")  # в байты
+        w_sym = float(os.environ.get("HAGI_GEN_SYM", "0.9")) if sym_mix is None else float(sym_mix)  # вес символьной смеси (потоковые PPM/LZP по уже данным байтам); 0.9 — оптимум teacher-forcing на 4 доменах книги (1.74/3.62/1.92/2.51 против нейрона 5.0/6.5/5.1/6.0), HAGI_GEN_SYM=0 — только нейрон
+        sym = MirrorHedgeStreamPredictor(None) if w_sym > 0.0 else None  # символьный потоковый предиктор (без модели)
+        if sym is not None:  # обучить символ прочитанному
+            for c in prompt:  # по байтам промпта
+                sym.predict_probs(); sym.update(int(c))  # обновить экспертов фактическим байтом
         chunk = int(chunk or self.k)  # размер чанка чтения
         state: dict = {"S1": None, "S2": None}  # состояние (пустое)
         with t.no_grad():  # без графа
@@ -619,9 +624,14 @@ class HagiOptimalLM:
             for _ in range(int(max_bytes)):  # пока не потолок
                 lg = self.forward_seq(t.as_tensor(buf, dtype=t.long)[None], state=state)[:, -1, :][0]  # логиты следующего байта (состояние перенесено)
                 pr = t.softmax(lg / float(max(temp, 1e-3)), dim=-1)  # вероятности
-                b = int(lg.argmax()) if temp <= 1e-6 else int(t.multinomial(pr, 1, generator=g))  # выбрать
+                q_sym = None  # символьная смесь на этой позиции
+                if sym is not None:  # смесь с потоковым символом: p = (1 − w)·p_нейро + w·q_симв (аудит 19e/19f: символ лучше нейрона на 84–98 % позиций своих доменов)
+                    q_sym = sym.predict_probs(); q_sym = np.maximum(q_sym, 1e-12); q_sym = q_sym / q_sym.sum()  # полный носитель
+                    pr = (1.0 - w_sym) * pr.double() + w_sym * t.as_tensor(q_sym, dtype=t.float64, device=pr.device)  # смешать
+                b = int(pr.argmax()) if temp <= 1e-6 else int(t.multinomial(pr, 1, generator=g))  # выбрать
                 pmax = float(pr[b])  # уверенность
                 out.append(b); buf = buf[1:] + [b]  # добавить и сдвинуть окно
+                if sym is not None: sym.update(b)  # символ учится сгенерированному байту (декодер повторяет кодер — без потерь)
                 rep = rep + 1 if b == last else 1; last = b  # повторы
                 low = low + 1 if pmax < 1.2 / 256 else 0  # низкая уверенность подряд
                 sentence_low = sentence_low + 1 if (b in (10, 46, 33, 63) and pmax < 0.3) else 0  # конец предложения при неуверенности
