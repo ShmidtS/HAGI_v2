@@ -50,9 +50,10 @@ def audit(n_domains: int = 12, seq_len: int = 64, n_win: int = 256) -> dict:  # 
         qtrue = sym_mix(m, pc.reshape(-1, 256), pl.reshape(-1, 256), y.ravel())  # символьная смесь
         ce_n = float(-np.log(np.maximum(ptrue, 1e-12)).mean()); ce_s = float(-np.log(np.maximum(qtrue, 1e-12)).mean())  # CE нейрона и символа
         best = np.where(qtrue > ptrue, qtrue, ptrue)  # оракул по позиции: лучший из двух
+        mix = {str(w): round(float(-np.log(np.maximum(w * ptrue + (1.0 - w) * qtrue, 1e-12)).mean()), 4) for w in (0.1, 0.25, 0.5, 0.75, 0.9)}  # CE линейной смеси при весе нейрона W
         d_half = float(np.mean((qtrue - ptrue) / np.maximum(1e-300, (ptrue + qtrue) / 2.0)))  # D(½): ≤ 0 — оптимум на стороне нейрона
         rows.append({"name": nm, "bytes": int(len(arr)), "ce_neuro": round(ce_n, 4), "ce_sym": round(ce_s, 4), "ce_oracle": round(float(-np.log(best).mean()), 4),  # CE: нейрон, символ, пер-позиционный оракул
-                     "sym_better_frac": round(float((qtrue > ptrue).mean()), 4), "gain_per_pos": round(ce_n - float(-np.log(best).mean()), 4), "d_half": round(d_half, 4)})  # доля позиций, где символ лучше; выигрыш пер-позиционного веса; сторона оптимума
+                     "mix": mix, "sym_better_frac": round(float((qtrue > ptrue).mean()), 4), "gain_per_pos": round(ce_n - float(-np.log(best).mean()), 4), "d_half": round(d_half, 4)})  # доля позиций, где символ лучше; выигрыш пер-позиционного веса; сторона оптимума
     g = np.array([r["gain_per_pos"] for r in rows]) if rows else np.zeros(1)  # выигрыши по доменам
     return {"domains": rows, "n": len(rows), "gain_median": round(float(np.median(g)), 4), "gain_max": round(float(g.max()), 4), "ce_neuro_median": (round(float(np.median([r["ce_neuro"] for r in rows])), 4) if rows else None)}  # итог
 
@@ -63,7 +64,7 @@ def main(argv: list[str] | None = None) -> None:  # вход
     r = audit(n_domains=n)  # аудит
     print(json.dumps({k: v for k, v in r.items() if k != "domains"}, ensure_ascii=False))  # сводка
     for row in r["domains"]:  # по доменам
-        print(row)  # строка
+        print({k: v for k, v in row.items() if k in ("name", "ce_neuro", "ce_sym", "mix", "ce_oracle")})  # строка
 
 
 if __name__ == "__main__":  # запуск из командной строки
