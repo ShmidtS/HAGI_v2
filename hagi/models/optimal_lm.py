@@ -1288,8 +1288,8 @@ class HagiOptimalLM:
                             else: _g2[_q] = _g2[_q] - (_ps[_q].grad.detach().float() if _ps[_q].grad is not None else t.zeros_like(_g2[_q]))  # вторая: g₁ − g₂
                     opt.zero_grad()  # стереть половинные градиенты
                     for _q, _a in enumerate(_ps): _ps[_q].grad = _g1[_q]  # восстановить полный градиент (шаг — как без диагностики)
-                    _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум s = (B/4)·‖g₁ − g₂‖² и энергия батч-градиента q = ‖ḡ_B‖² — по матричным параметрам (Adam-таблицы считаются отдельно)
-                    _bc_k = bcrit_from_halves(_tr, _gn / float(batch) ** 2, batch) if _gn > 0.0 else math.inf  # B_crit = s/(q − s/B) (TO-CODE 18k: наивная s/q занижена на tr Σ/B)
+                    _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум s = (B/4)·‖g₁ − g₂‖² (половинные градиенты — средние по половине) и энергия батч-градиента q = ‖ḡ_B‖² — по матричным параметрам (Adam-таблицы считаются отдельно)
+                    _bc_k = bcrit_from_halves(_tr, _gn, batch) if _gn > 0.0 else math.inf  # B_crit = s/(q − s/B): _gn = ‖ḡ_B‖² уже в шкале q (потеря — среднее по батчу; деление на B² занижало q и давало ложный +∞ — исправление 18k)
                     opt._bn_hist = getattr(opt, "_bn_hist", []) + [_bc_k]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16 (q ≤ s/B — запас +∞: истинный градиент ниже шума, батч далеко за пределом)
                 if math.isfinite(float(loss.detach())): opt.step()  # шаг — только при конечной потере
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
