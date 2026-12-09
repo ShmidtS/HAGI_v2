@@ -185,6 +185,7 @@ def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
 # Прежний перебор «0.25–0.35 плато» шёл с повтором хвостом, когда контроль измерял
 # СТАРЫЙ домен. Переменная HAGI_REPLAY_FRAC переопределяет значение.
 REPLAY_FRAC = float(os.environ.get("HAGI_REPLAY_FRAC", "1.0"))  # доля повтора
+REPLAY_TAIL = float(os.environ.get("HAGI_REPLAY_TAIL", "0.7"))  # доля бюджета повтора доменам с наибольшим сдвигом CE от опоры (0 — равная раскладка)
 
 
 def _param_name(model, q) -> str:  # имя параметра q модели по его объекту (id), иначе позиционный запасной вариант
@@ -377,12 +378,17 @@ class Unified:
         # незаметно вырождалось в «повтор домена №1».
         per_domain = (max(replay_budget // n_past, 0)  # доля на домен: max(replay_budget // n_past, 0)
                       if replay_budget else None)  # бюджета нет -> None
+        # Повтор — в ХВОСТ: доменам с наибольшим сдвигом CE от опоры (gate_ce − gate_anchor по последнему
+        # замеру вектора) — большую долю, остальным — поровну. При равной раскладке на 1546 домена
+        # приходится ~175 байт на домен: не спасает никого, и worst-гейт откатывает 93 % приёмов.
+        _pd = self._replay_quotas(replay_budget, fresh_name)  # квоты повтора по домену (пусто — равная раскладка)
         for name, e in self.domains.items():  # по всем доменам книги
             if name == fresh_name:  # новый домен уже включён
                 continue  # пропустить его
             d = self._domain_bytes(name, e)  # байты старого домена
             if not d:  # байтов нет
                 continue  # пропустить домен
+            per_domain = _pd.get(name, per_domain)  # квота домена (хвост — своя, иначе равная)
             if per_domain is not None and len(d) > per_domain:  # бюджет есть и домен длиннее своей доли
                 # равномерное НЕПРЕРЫВНОЕ покрытие: несколько блоков, расставленных
                 # равномерно (отбор каждого m-го байта делал текст нечитаемым и уносил
@@ -1847,6 +1853,29 @@ class Unified:
         return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r), "gain": round(float(_d.mean()), 5), "lower": round(float(_d.mean()) - _r, 5), "alpha": _alpha}  # COMMIT через волокно (сертифицированная нижняя граница)
 
 
+    def _replay_quotas(self, replay_budget: int | None, fresh_name: str) -> dict[str, int]:
+        """Квоты повтора при приёме. Равная раскладка на 1546 домена даёт ~175 байт на домен — не
+        защищает никого, и worst-гейт откатывает 93 % приёмов. Поэтому доля REPLAY_TAIL бюджета идёт
+        доменам с наибольшим сдвигом CE от опоры (gate_ce − gate_anchor по последнему замеру вектора),
+        пропорционально сдвигу; остаток — поровну всем. Сигнал сдвига появляется после первого замера
+        вектора; пока его нет — равная раскладка."""
+        _pd: dict[str, int] = {}  # квоты по домену
+        if replay_budget and REPLAY_TAIL > 0.0:  # бюджет есть и хвост включён
+            _cst = {}  # сдвиг CE от опоры по доменам
+            for name, e in self.domains.items():  # по всем доменам книги
+                if name != fresh_name and e.get("gate_ce") is not None and e.get("gate_anchor") is not None and not e.get("rolled_back"):  # сдвиг известен: есть замер и опора, домен в модели
+                    _c = float(e["gate_ce"]) - float(e["gate_anchor"])  # сдвиг от опоры
+                    if _c > 0.0: _cst[name] = _c  # защищать только сдвинувшиеся
+            _sc = sum(_cst.values())  # суммарный сдвиг — для нормировки
+            if _cst and _sc > 0.0:  # есть сдвинувшиеся домены
+                _n_all = sum(1 for name, e in self.domains.items() if name != fresh_name)  # число старых доменов
+                for name, e in self.domains.items():  # раскладка бюджета по доменам
+                    if name == fresh_name: continue  # новый домен не повторяем
+                    _q = (1.0 - REPLAY_TAIL) * replay_budget / max(1, _n_all)  # равная часть
+                    if name in _cst: _q += REPLAY_TAIL * replay_budget * _cst[name] / _sc  # плюс доля хвоста пропорционально сдвигу
+                    _pd[name] = max(int(_q), 0)  # квота домена
+        return _pd  # пустой словарь — равная раскладка
+
     def _old_domains_ce_vec(self, exclude: str, max_domains: int | None = None, extra: list[str] | None = None):
         """CE по окнам на ФИКСИРОВАННЫХ окнах старых доменов (вектор).
 
@@ -1921,6 +1950,9 @@ class Unified:
                 _a, _b = bounds[_i], bounds[_i + 1]; _dev = getattr(self.model, "device", "cpu")  # срез домена и устройство
                 _all[_a:_b] = self._adapter_val_ce(_bank._adapters[_nm], t.as_tensor(Xs[_i], dtype=t.long, device=_dev), t.as_tensor(ys[_i][:_b - _a], dtype=t.long, device=_dev)).astype(np.float64)  # CE с волокном (той же длины, что срез)
         self._last_vec_trunk = _all_tr  # вектор ствола (тот же проход) — для _trunk_only_ce
+        for _i2, _nm2 in enumerate(names_in):  # по вошедшим в вектор доменам  # текущая CE домена на сетке гейта — сигнал хвоста для повтора при следующем приёме
+            _e2 = self.domains.get(_nm2)  # запись домена
+            if _e2 is not None and int(bounds[_i2 + 1]) > int(bounds[_i2]): _e2["gate_ce"] = round(float(_all[int(bounds[_i2]):int(bounds[_i2 + 1])].mean()), 5)  # средняя CE на сетке гейта
         return list(self._vec_names), _all  # имена доменов (реально вошедших) и вектор с волокнами (баг: прежде возвращалась склейка vec — правка волокон терялась)
 
     def _tail_ce(self, data: bytes, n: int = 8192) -> float | None:  # CE на хвосте байтов (последние n)
