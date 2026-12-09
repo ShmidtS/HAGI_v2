@@ -2137,11 +2137,11 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         if kind == "block" and isinstance(cont, list):  # optimal: список → обратно в кортеж
             model.blocks[model.blocks.index(cont)] = tuple(cont)  # вернуть кортеж
     B = X.shape[0]  # число образцов
-    pr = t.softmax(logits_fn(X), dim=-1)  # вероятности (B, V)
+    pr = t.softmax(logits_fn(X).detach(), dim=-1)  # вероятности (B, V): остаток и направление — числа, не часть графа
     r = pr - t.nn.functional.one_hot(y, pr.shape[-1]).to(pr.dtype)  # остаток (B, V)
     a_b = (r * JD).sum(dim=-1)  # dirAction по образцам: ⟨r_b, JD_b⟩, (B,)
     R_b = JD.max(dim=-1).values - JD.min(dim=-1).values  # dirLogitRange по образцам: sup_v JD − inf_v JD (острый диапазон; при V = 256 в ~72 раза меньше 2·Σ|JD|), (B,)
-    a_sum = float(a_b.sum()); R2_sum = float((R_b ** 2).sum())  # Σ_b a_b и Σ_b R_b² (мажоризатор — сумма по пакету)
+    a_sum = float(a_b.detach().sum()); R2_sum = float((R_b.detach() ** 2).sum())  # Σ_b a_b и Σ_b R_b² (мажоризатор — сумма по пакету)
     if R2_sum <= 0.0 or a_sum >= 0.0:  # направление не уменьшает CE (сумма dirAction ≥ 0) или смещения нет
         return none  # шага нет
     eta = -4.0 * a_sum / R2_sum  # η* = argmin параболы η·Σa + η²·ΣR²/8
