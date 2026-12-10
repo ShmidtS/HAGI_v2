@@ -72,3 +72,21 @@ def test_replay_quotas_go_to_tail():  # повтор — в хвост: доме
     u.domains["a"].pop("gate_ce"); u.domains["b"].pop("gate_ce")  # сигнала сдвига нет ни у одного домена
     assert u._replay_quotas(B, "new") == {}  # равная раскладка
     assert u._replay_quotas(0, "new") == {} and u._replay_quotas(None, "new") == {}  # без бюджета — тоже
+
+
+def test_repair_round_harm_detects_focused_damage():  # сосредоточенный вред не должен проходить через клип-гейт
+    """Клип с c = 1 обрезает вред «половина окон +10, половина 0» (средний вред 5 нат): проверка по доле окон
+    с вредом больше 2 нат должна его ловить; чистый шум — не ловить."""
+    from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # клип-радиус
+
+    nD = 590  # число сравниваемых доменов
+    def harm(d):  # d = «до раунда − после» (> 0 — помог): обе проверки, как в раунде ремонта
+        _rr, _tt = _pmc(-d, c=1.0, n_states=nD, delta=0.05)  # радиус и хвост
+        h = float(np.clip(-d, -1.0, 1.0).mean()) - _tt - _rr  # вред по клипу
+        sq = d[d < -2.0].size / max(1, int(d.size))  # доля окон с вредом больше 2 нат
+        return h, sq - float(np.sqrt(np.log(2.0 * nD / 0.05) / (2.0 * max(1, int(d.size)))))  # вред по клипу и по доле окон
+    focused = np.concatenate([np.full(100, -10.0), np.zeros(100)])  # половина окон +10 нат
+    h, q = harm(focused)  # сосредоточенный вред
+    assert not (h > 0.25) and q > 0.25, (h, q)  # клип пропускает, доля окон ловит
+    h, q = harm(np.abs(np.random.default_rng(0).normal(0, 0.3, 200)))  # чистый шум
+    assert not (h > 0.25) and not (q > 0.25), (h, q)  # шум не ловится
