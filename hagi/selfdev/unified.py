@@ -567,6 +567,9 @@ class Unified:
                 else:  # окон нет (откатанные и подобные)
                     _cnt[why] = _cnt.get(why, 0) + 1  # учесть в счётчике причины
             worst_info["gate_unprotected"] = _cnt  # отчёт: свёртка причин; молчаливый пропуск не скрыт
+            _an = self.domains.get("_anchor_rev") or {}; _tot = max(1, sum(1 for n_ in self.domains if n_.startswith("ns_")))  # запись последнего сброса опор и число доменов книги
+            worst_info["gate_protection"] = {"protected_frac": round(sum(1 for n_, e_ in self.domains.items() if isinstance(e_, dict) and e_.get("gate_anchor") is not None and not e_.get("rolled_back")) / _tot, 4),  # доля книги под защитой якорного гейта
+                                             "anchor_resets": int(_an.get("resets", 0)), "since_reset": int(_tot - int(_an.get("domains", _tot)))}  # сколько раз сбрасывались опоры и сколько доменов принято с последнего сброса
             if _flag:  # есть молчащие при измеримых окнах
                 worst_info["gate_unprotected_flagged"] = _flag  # поимённый список
         _cd = getattr(self, "_catoni_diag", None)  # расхождение радиусов Бернстайна и Катони на старых доменах (заполняет _anchor_exceeds)
@@ -759,6 +762,7 @@ class Unified:
             ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # энергия после приёма
             int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # добавленные и полные параметры
             worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None))  # риск
+        entry["code_rev"] = _code_rev(); entry["steps"] = int((reps[-1] or {}).get("steps", 0) if reps else 0); entry["params"] = int(sum(q.numel() for q in self.model.params()))  # отпечаток кода, число шагов обучения и размер модели (разделение причин роста цены приёма)
         entry["ce_trained"] = ce  # обученный CE нового домена независимо от исхода приёма (у откатанного ce = tail_ce откатанной модели — путать нельзя)
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
