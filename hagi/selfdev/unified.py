@@ -1044,6 +1044,7 @@ class Unified:
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
+    ANCHOR_REANCHOR = int(os.environ.get("HAGI_ANCHOR_REANCHOR", "3"))  # после стольких приёмов с катастрофой от опоры на одном домене его опора переносится на текущую CE (домен признан невосстановимым повтором; один раз); 0 — никогда
     WORST_MIN_HARM_DOMAINS = int(os.environ.get("HAGI_WORST_MIN_HARM", "2"))  # столько доменов с доказанным вредом блокируют приём  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
     REPAIR_HURT_FRAC = float(os.environ.get("HAGI_REPAIR_HURT_FRAC", "0"))  # доля доменов с заметным вредом, до которой раунд с выигрышем ещё продолжается квотами; 0 — всегда стоп (по журналу ремонта: из 414 раундов, сделанных после такого отката с поправленными квотами, приняты 0, откатованы 414 — квоты по вреду не лечат; прежние 0.3 тратили впустую 16 % работы ремонта)
     REPAIR_HURT_BETA = float(os.environ.get("HAGI_REPAIR_HURT_BETA", "0.5"))  # затухание накопленного вреда по домену между раундами ремонта (hurt_decay_bound: hurt ≤ Δmax/(1−β) = 2·Δmax)
@@ -2232,7 +2233,13 @@ class Unified:
                     from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
                     _r_c, _t_c = _pmc(-_pd, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd > self.WORST_CAT_D))  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
                     scored = max(scored, _h_c - _r_c)  # строгое из двух
-                    if _cat_c > self.WORST_CAT_FRAC: scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # катастрофа — откат
+                    if _cat_c > self.WORST_CAT_FRAC:  # катастрофа — доля окон с приростом от опоры больше WORST_CAT_D выше порога
+                        _e_ = self.domains.get(nm) or {}; _e_["anchor_stuck"] = int(_e_.get("anchor_stuck", 0)) + 1  # счётчик катастроф от опоры на этом домене
+                        if self.ANCHOR_REANCHOR and int(_e_["anchor_stuck"]) >= self.ANCHOR_REANCHOR and not _e_.get("gate_anchor_reanchored"):  # застрял надолго (повтор не возвращает) и ещё не пере-опирался
+                            _e_["gate_anchor_reanchored"] = _e_.get("gate_anchor"); _e_["gate_anchor"] = float(seg.mean()); _e_["gate_anchor_vec"] = None; _e_["anchor_stuck"] = 0; scored = -float("inf"); self._anchor_reanchored = (nm, round(float(seg.mean()) - float(_e_["gate_anchor_reanchored"]), 4))  # пере-опора: опора = текущая CE (утрата признана), домен больше не блокирует
+                        else:  # катастрофа остаётся блокирующей
+                            scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # откат
+
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
             else:  # прежний запас
@@ -2268,6 +2275,8 @@ class Unified:
             self._catoni_diag = {"domains": len(_cat), "sigma2": round(_s2, 4), "catoni_radius_median": round(float(np.median(_r_cat)), 4), "eb_radius_median": round(float(np.median([c[3] for c in _cat])), 4),  # доменов, дисперсия, медианные радиусы
                                 "eb_blind": int(sum(1 for c in _cat if c[3] > self.WORST_TOL_ROLLBACK)), "eb_flagged": int(sum(1 for c in _cat if c[0] - c[3] > self.WORST_TOL_ROLLBACK)),  # Бернстайн: слепых доменов и помеченных
                                 "catoni_flagged": len(_flag), "catoni_top": sorted(_flag, reverse=True)[:5]}  # Катони: число помеченных и крупнейшие дрейфы
+        self._anchor_hits = _n_hit; self._anchor_reanchored = getattr(self, "_anchor_reanchored", None)  # диагностика: сколько доменов с доказанным дрейфом и пере-опора этого вызова
+        if _cat_hit: return True, (None if worst_name is None else worst), worst_name  # катастрофа от опоры на каком-либо домене — блокирует всегда
         self._anchor_hits = _n_hit  # диагностика: сколько доменов с доказанным дрейфом
         if _n_cmp >= 16 and self.WORST_LONE and _n_hit < self.WORST_MIN_HARM_DOMAINS and not _cat_hit: self._anchor_lone = (worst, worst_name); return False, (None if worst_name is None else worst), worst_name  # одиночный дрейф от опоры в большой книге приём не блокирует (максимум по ~600 доменам без поправки на их число); жертва — в защиту
         return (worst > self.WORST_TOL_ROLLBACK), (None if worst_name is None else worst), worst_name  # превышение, величина, домен

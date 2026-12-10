@@ -70,3 +70,19 @@ def test_anchor_lone_drift_in_large_book_does_not_block():  # одиночный
     assert not hit and drift > 0.25 and getattr(b, "_anchor_lone", None) is not None, (hit, drift, nm)  # не блокирует, помечено
     b, v = book([0, 1]); hit, drift, nm = b._anchor_exceeds(v)  # два домена
     assert hit, (hit, drift, nm)  # блокирует
+
+
+def test_anchor_reanchors_stuck_catastrophic_domain_once():  # застрявший домен с катастрофой от опоры пере-опирается один раз
+    """Три приёма подряд катастрофа от опоры на одном домене (окна дороже 10 нат от опоры больше порога): до третьего приём
+    блокируется, на третьем опора переносится на текущую CE и домен больше не блокирует; повторно — не пере-опирается."""
+    b = _Book(); b.ANCHOR_REANCHOR = 3; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02; b._h1 = lambda nm, e: (4.0, False)  # правило: три катастрофы
+    b.domains = {"d_a": {"gate_anchor": 2.0, "gate_anchor_vec": [2.0] * 64}}; b._vec_names = ["d_new", "d_a"]; b._vec_bounds = [0, 64, 128]  # один домен с парной опорой
+    b.model = type("M", (), {"k": 16})(); b._domain_bytes = lambda nm, e: bytes(1024); b._gate_window_positions = lambda n, w, k: (list(range(w)), w)  # окно и сетка: позиции 0..63 совпадают с вектором опоры
+    v = np.concatenate([np.full(64, 0.5), np.concatenate([np.full(10, 14.0), np.full(54, 2.1)])])  # 10 из 64 окон на +12 нат от опоры
+    hit1, _, _ = b._anchor_exceeds(v); hit2, _, _ = b._anchor_exceeds(v)  # два первых приёма
+    assert hit1 and hit2 and b.domains["d_a"]["gate_anchor"] == 2.0, (hit1, hit2, b.domains["d_a"])  # блокирует, опора прежняя
+    hit3, _, _ = b._anchor_exceeds(v)  # третий приём
+    assert hit3 is False and abs(b.domains["d_a"]["gate_anchor"] - float(v[64:].mean())) < 1e-9 and getattr(b, "_anchor_reanchored", None) is not None, (hit3, b.domains["d_a"])  # пере-опора: не блокирует
+    b.domains["d_a"]["gate_anchor_vec"] = [2.0] * 64; b.domains["d_a"]["anchor_stuck"] = 5  # парная опора восстановлена миграцией; счётчик снова высок
+    _r = getattr(b, "_anchor_reanchored"); hit4, _, _ = b._anchor_exceeds(v)  # снова катастрофа (окна всё ещё выше прежней парной опоры)
+    assert hit4 is True and getattr(b, "_anchor_reanchored") == _r and b.domains["d_a"]["gate_anchor_reanchored"] == 2.0, "повторная пере-опора не должна прощать домен второй раз"  # один раз
