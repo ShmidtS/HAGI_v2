@@ -345,3 +345,29 @@ def test_repair_bytes_extra_quota_follows_round_harm():
         out = []; u._repair_bytes(sample, post, pre, per_domain, out, extra); return len(out), int(out[0])  # всего и доля a
     _, q0 = quota(None); _, q1 = quota({"b": 0.5})  # без вреда и с вредом b (не a) — квота a должна упасть, b вырасти
     assert 0 <= q0 and q1 < q0, (q0, q1)  # при вреде b доля a меньше
+
+
+def test_lone_harm_in_large_book_does_not_block():  # один поломанный домен из большой книги не блокирует приём, два — блокируют
+    """Максимум по сотням доменов без поправки на их число превышает любой допуск: вред, доказанный у одного домена из 40,
+    приём не блокирует; у двух — блокирует; катастрофа у одного — блокирует."""
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    N, D = 200, 40  # окон на домен и доменов
+    rng = np.random.default_rng(3); pre = rng.normal(2.0, 1.0, N * D)  # «до»
+    def run(harmed, growth):
+        post = pre + rng.normal(0.0, 0.3, N * D)  # шум без вреда
+        for j in harmed: post[j * N:(j + 1) * N] += growth  # harmed доменов дорожают на growth
+        u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False  # гейт
+        u.WORST_GATE_BONF = 0; u.WORST_STRATIFY_BYPASS = False; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False  # без стратификации
+        u.WORST_LONE = True; u.WORST_MIN_HARM_DOMAINS = 2; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02  # правило одиночного вреда
+        names = [f"d{j}" for j in range(D)]  # имена доменов
+        u.domains = {n: {"bytes": 4096} for n in names}; u._h1 = lambda nm, e: (4.0, False)  # записи доменов
+        u._old_domains_ce_vec = lambda exclude=None: (1, post); u._vec_bounds = np.arange(0, N * D + 1, N); u._vec_names = names  # замер «после»
+        return u._worst_exceeds((pre, np.arange(0, N * D + 1, N), names), "new"), u._worst_decision  # вердикт и решение
+    ok, dec = run([0], 3.0)  # один домен +3 ната
+    assert ok is False and dec.get("lone_harm") is True and dec["harm_domains"] == 1, dec  # не блокирует, помечено
+    ok, dec = run([0, 1], 3.0)  # два домена +3 ната
+    assert ok is True and dec["harm_domains"] == 2, dec  # блокирует
+    ok, dec = run([0], 12.0)  # один домен — катастрофа
+
+    assert ok is True, dec  # блокирует

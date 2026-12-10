@@ -1009,7 +1009,9 @@ class Unified:
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
-    WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
+    WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
+    WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
+    WORST_MIN_HARM_DOMAINS = int(os.environ.get("HAGI_WORST_MIN_HARM", "2"))  # столько доменов с доказанным вредом блокируют приём  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
     REPAIR_HURT_FRAC = float(os.environ.get("HAGI_REPAIR_HURT_FRAC", "0"))  # доля доменов с заметным вредом, до которой раунд с выигрышем ещё продолжается квотами; 0 — всегда стоп (по журналу ремонта: из 414 раундов, сделанных после такого отката с поправленными квотами, приняты 0, откатованы 414 — квоты по вреду не лечат; прежние 0.3 тратили впустую 16 % работы ремонта)
     REPAIR_HURT_BETA = float(os.environ.get("HAGI_REPAIR_HURT_BETA", "0.5"))  # затухание накопленного вреда по домену между раундами ремонта (hurt_decay_bound: hurt ≤ Δmax/(1−β) = 2·Δmax)
     REPAIR_ROUNDS = int(os.environ.get("HAGI_REPAIR_ROUNDS", "6"))  # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
@@ -2346,6 +2348,24 @@ class Unified:
         beyond = bool(beyond or _cat_frac > self.WORST_CAT_FRAC or _tail > self.WORST_TOL_ROLLBACK)  # эвристика (FREE): катастрофа на достаточной доле окон ИЛИ хвост сверх D больше tol — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
         self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "delta_min": round(3.0 * float(np.std(_d_s)) * math.sqrt(2.0 * math.log(max(2.0, float(len(n_pre))) / 0.01) / max(1, int(len(_d_s)))), 4),  # нижний предел обнаружения вреда: меньший сдвиг наихудшего домена не отличить от шума (n окон, D доменов, объединение 0.01; c = 3·СКО разностей)
                                          "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+        if beyond and self.WORST_LONE and v_post is not None and len(v_post) == len(v_pre):  # вред доказан у наихудшего домена: один «поломанный» домен не должен блокировать книгу
+            from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc2  # клип-радиус по домену
+            _nD = sum(1 for q in range(len(n_pre)) if int(b_pre[q + 1]) - int(b_pre[q]) >= 32)  # сравниваемые домены (не меньше 32 окон)
+            _hn, _hw = [], []  # доказанный вред по доменам и сырой средний вред
+            for q in range(len(n_pre)):  # по всем доменам вектора
+                a2, b2 = int(b_pre[q]), int(b_pre[q + 1])  # срез окон домена
+                if b2 - a2 < 32: continue  # мало окон — радиус слеп
+                _dq2 = v_pre[a2:b2] - v_post[a2:b2]  # «до − после» (> 0 — помог)
+                _r2, _t2 = _pmc2(-_dq2, c=1.0, n_states=max(1, _nD), delta=0.05)  # радиус и отрицательный хвост
+                _h2 = float(np.clip(-_dq2, -1.0, 1.0).mean()) - _t2 - _r2  # вред по клипу
+                _sq2 = _dq2[_dq2 < -2.0].size / max(1, b2 - a2)  # доля окон с вредом больше 2 нат (сосредоточенный вред)
+                if _sq2 - math.sqrt(math.log(2.0 * _nD / 0.05) / (2.0 * max(1, b2 - a2))) > 0.25: _h2 = max(_h2, self.WORST_TOL_ROLLBACK + 1e-6)  # доказанная доля — вред без клипа
+                if _h2 > self.WORST_TOL_ROLLBACK: _hn.append(n_pre[q]); _hw.append(max(_h2, float(-_dq2.mean())))  # домен с доказанным вредом (для катастрофы — сырой средний прирост)
+            _mx_h = max(_hw) if _hw else 0.0  # наибольший доказанный вред
+            self._worst_decision["harm_domains"] = len(_hn); self._worst_decision["harm_top"] = _hn[:4]  # диагностика: сколько доменов с доказанным вредом
+            if _nD >= 16 and len(_hn) < self.WORST_MIN_HARM_DOMAINS and _mx_h < self.WORST_CAT_D:  # книга велика (не меньше 16 сравниваемых доменов), вред доказан меньше чем у двух доменов и не катастрофа
+                self._worst_decision["lone_harm"] = True; self._worst_decision["lone_name"] = str(_nm)  # единичный вред: приём не блокируется
+                return False  # один домен из ~600 не блокирует книгу (сырой максимум по сотням доменов без поправки на их число превышает любой допуск)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
