@@ -186,6 +186,10 @@ def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
 # СТАРЫЙ домен. Переменная HAGI_REPLAY_FRAC переопределяет значение.
 REPLAY_FRAC = float(os.environ.get("HAGI_REPLAY_FRAC", "1.0"))  # доля повтора
 REPLAY_TAIL = float(os.environ.get("HAGI_REPLAY_TAIL", "0.7"))  # доля бюджета повтора доменам с наибольшим сдвигом CE от опоры (0 — равная раскладка)
+REPLAY_KNAP = os.environ.get("HAGI_REPLAY_KNAP", "1") == "1"  # доля хвоста бюджета повтора — НЕДЕЛИМЫМИ блоками по точному 0/1-ранцу (пороговая защита: целый блок или ничего), а не пропорциональной размазанной долей
+REPLAY_UNIT = 2048  # размер блока повтора, байт (минимальный связный отрезок текста)
+REPLAY_KNAP_TOP = int(os.environ.get("HAGI_REPLAY_KNAP_TOP", "64"))  # сколько самых сдвинувшихся доменов участвуют в ранце (предел состояний DP)
+REPLAY_UNIT_MAX = int(os.environ.get("HAGI_REPLAY_UNIT_MAX", "12"))  # наибольшее число блоков на один домен
 
 
 def _param_name(model, q) -> str:  # имя параметра q модели по его объекту (id), иначе позиционный запасной вариант
@@ -1893,6 +1897,17 @@ class Unified:
                     _q = (1.0 - REPLAY_TAIL) * replay_budget / max(1, _n_all)  # равная часть
                     if name in _cst: _q += REPLAY_TAIL * replay_budget * _cst[name] / _sc  # плюс доля хвоста пропорционально сдвигу
                     _pd[name] = max(int(_q), 0)  # квота домена
+                if REPLAY_KNAP:  # пороговая защита: неделимые блоки по REPLAY_UNIT байт распределяются точным 0/1-ранцем
+                    from hagi.base.indivisible import best_feasible_plan  # точный целый план
+                    _B = int(REPLAY_TAIL * replay_budget) // REPLAY_UNIT  # бюджет в блоках
+                    _top = sorted(_cst.items(), key=lambda kv: -kv[1])[:REPLAY_KNAP_TOP]  # самые сдвинувшиеся домены
+                    if _B > 0 and _top:  # есть бюджет в блоках и кандидаты
+                        _var = [(j, k + 1) for j in range(len(_top)) for k in range(min(_B, REPLAY_UNIT_MAX))]  # варианты: домен j, k блоков
+                        _vals = [_top[j][1] * (1.0 - math.exp(-k / 3.0)) for j, k in _var]  # ценность: сдвиг × вогнутая отдача от числа блоков
+                        _plan = best_feasible_plan(_vals, [k for _, k in _var], _B)  # точный оптимум по целым блокам
+                        _got = {}  # число блоков по доменам
+                        for idx in _plan.indices: _got[_var[idx][0]] = max(_got.get(_var[idx][0], 0), _var[idx][1])  # вариант с наибольшим числом блоков
+                        for j, (name, _) in enumerate(_top): _pd[name] = _pd.get(name, 0) - int(REPLAY_TAIL * replay_budget * _cst[name] / _sc) + _got.get(j, 0) * REPLAY_UNIT  # пропорциональная доля заменяется целыми блоками
         return _pd  # пустой словарь — равная раскладка
 
     def _old_domains_ce_vec(self, exclude: str, max_domains: int | None = None, extra: list[str] | None = None):

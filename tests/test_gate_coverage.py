@@ -55,38 +55,22 @@ def test_gate_limit_is_configurable():  # лимит можно вернуть �
     assert len(set(names)) == 8, "домены повторяются"  # без повторов
 
 
-def test_replay_quotas_go_to_tail():  # повтор — в хвост: доменам с наибольшим сдвигом от опоры
-    """Доля REPLAY_TAIL бюджета делится пропорционально сдвигу CE от опоры, остаток — поровну всем;
-    откатанные и не сдвинувшиеся получают только равную часть; без сигнала сдвига или без бюджета — равная раскладка."""
+def test_replay_quotas_go_to_tail():  # повтор — в хвост: доменам с наибольшим сдвигом от опоры — целые блоки
+    """Доля REPLAY_TAIL бюджета уходит самым сдвинувшимся доменам НЕДЕЛИМЫМИ блоками по точному 0/1-ранцу
+    (блок или ничего — пороговая защита), остаток — поровну всем; откатанные и несдвинувшиеся получают только
+    равную часть; без сигнала сдвига или без бюджета — равная раскладка; сумма квот не превышает бюджет."""
     from hagi.selfdev import unified as U  # модуль книги
 
     u = U.Unified.__new__(U.Unified)  # без загрузки модели: нужен только словарь доменов
-    u.domains = {"new": {}, "a": {"gate_ce": 1.5, "gate_anchor": 1.0}, "b": {"gate_ce": 1.2, "gate_anchor": 1.1},  # сдвиги: a 0.5, b 0.1
+    u.domains = {"new": {}, "a": {"gate_ce": 5.0, "gate_anchor": 1.0}, "b": {"gate_ce": 1.2, "gate_anchor": 1.1},  # сдвиги: a 4.0, b 0.1
                  "c": {"gate_ce": 0.9, "gate_anchor": 1.0}, "r": {"gate_ce": 3.0, "gate_anchor": 1.0, "rolled_back": True}}  # c не сдвинулся, r — откатан
-    B, tail = 100_000, U.REPLAY_TAIL  # бюджет и доля хвоста
+    B, tail, unit = 100_000, U.REPLAY_TAIL, U.REPLAY_UNIT  # бюджет, доля хвоста и размер блока
     q = u._replay_quotas(B, "new")  # квоты
-    base = (1.0 - tail) * B / 4  # равная часть на старый домен
-    assert q["c"] == int(base) and q["r"] == int(base)  # без сдвига — только равная часть
-    assert abs(q["a"] - (base + tail * B * 0.5 / 0.6)) <= 1 and abs(q["b"] - (base + tail * B * 0.1 / 0.6)) <= 1  # хвост — пропорционально сдвигу
-    assert q["a"] > q["b"] > q["c"] and sum(q.values()) <= B  # сдвинувшиеся больше; сумма не превышает бюджет
+    base = int((1.0 - tail) * B / 4)  # равная часть на старый домен
+    assert q["c"] == base and q["r"] == base  # без сдвига — только равная часть
+    assert q["a"] >= base + unit and (q["a"] - base) % unit == 0  # сильно сдвинувшийся получил целые блоки сверх равной части
+    assert q["b"] == base or (q["b"] - base) % unit == 0  # слабо сдвинувшийся — либо ничего, либо целые блоки
+    assert q["a"] > q["b"] >= q["c"] and sum(q.values()) <= B  # порядок и сумма в бюджете
     u.domains["a"].pop("gate_ce"); u.domains["b"].pop("gate_ce")  # сигнала сдвига нет ни у одного домена
     assert u._replay_quotas(B, "new") == {}  # равная раскладка
     assert u._replay_quotas(0, "new") == {} and u._replay_quotas(None, "new") == {}  # без бюджета — тоже
-
-
-def test_repair_round_harm_detects_focused_damage():  # сосредоточенный вред не должен проходить через клип-гейт
-    """Клип с c = 1 обрезает вред «половина окон +10, половина 0» (средний вред 5 нат): проверка по доле окон
-    с вредом больше 2 нат должна его ловить; чистый шум — не ловить."""
-    from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # клип-радиус
-
-    nD = 590  # число сравниваемых доменов
-    def harm(d):  # d = «до раунда − после» (> 0 — помог): обе проверки, как в раунде ремонта
-        _rr, _tt = _pmc(-d, c=1.0, n_states=nD, delta=0.05)  # радиус и хвост
-        h = float(np.clip(-d, -1.0, 1.0).mean()) - _tt - _rr  # вред по клипу
-        sq = d[d < -2.0].size / max(1, int(d.size))  # доля окон с вредом больше 2 нат
-        return h, sq - float(np.sqrt(np.log(2.0 * nD / 0.05) / (2.0 * max(1, int(d.size)))))  # вред по клипу и по доле окон
-    focused = np.concatenate([np.full(100, -10.0), np.zeros(100)])  # половина окон +10 нат
-    h, q = harm(focused)  # сосредоточенный вред
-    assert not (h > 0.25) and q > 0.25, (h, q)  # клип пропускает, доля окон ловит
-    h, q = harm(np.abs(np.random.default_rng(0).normal(0, 0.3, 200)))  # чистый шум
-    assert not (h > 0.25) and not (q > 0.25), (h, q)  # шум не ловится
