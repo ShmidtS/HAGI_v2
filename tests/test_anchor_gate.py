@@ -61,7 +61,7 @@ def test_anchor_lone_drift_in_large_book_does_not_block():  # одиночный
     не блокирует (жертва помечается), у двух — блокирует. Правило требует не меньше 16 сравниваемых доменов."""
     D, N = 40, 64  # доменов с опорой и окон на домен
     def book(harmed: list[int]):  # книга: опора 2.0 у всех, harmed домена с текущей CE 5.0 (+3)
-        b = _Book(); b.WORST_LONE = True; b.WORST_MIN_HARM_DOMAINS = 2; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b._h1 = lambda nm, e: (4.0, False)  # правило одиночного вреда
+        b = _Book(); b.WORST_LONE = True; b.WORST_MIN_HARM_DOMAINS = 2; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02; b.ANCHOR_CAT_PROVEN = U.Unified.ANCHOR_CAT_PROVEN; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b._h1 = lambda nm, e: (4.0, False)  # правило одиночного вреда
         names = [f"d{j}" for j in range(D)]; b._vec_names = names; b._vec_bounds = list(np.arange(0, N * D + 1, N))  # раскладка
         b.domains = {n: {"gate_anchor": 2.0} for n in names}  # опоры
         v = np.concatenate([np.full(N, 5.0 if j in harmed else 2.0) + np.random.default_rng(j).normal(0, 0.05, N) for j in range(D)])  # текущая CE: у harmed +3
@@ -75,10 +75,10 @@ def test_anchor_lone_drift_in_large_book_does_not_block():  # одиночный
 def test_anchor_reanchors_stuck_catastrophic_domain_once():  # застрявший домен с катастрофой от опоры пере-опирается один раз
     """Три приёма подряд катастрофа от опоры на одном домене (окна дороже 10 нат от опоры больше порога): до третьего приём
     блокируется, на третьем опора переносится на текущую CE и домен больше не блокирует; повторно — не пере-опирается."""
-    b = _Book(); b.ANCHOR_REANCHOR = 3; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02; b._h1 = lambda nm, e: (4.0, False)  # правило: три катастрофы
+    b = _Book(); b.ANCHOR_CAT_PROVEN = U.Unified.ANCHOR_CAT_PROVEN; b.ANCHOR_REANCHOR = 3; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02; b._h1 = lambda nm, e: (4.0, False)  # правило: три катастрофы
     b.domains = {"d_a": {"gate_anchor": 2.0, "gate_anchor_vec": [2.0] * 64}}; b._vec_names = ["d_new", "d_a"]; b._vec_bounds = [0, 64, 128]  # один домен с парной опорой
     b.model = type("M", (), {"k": 16})(); b._domain_bytes = lambda nm, e: bytes(1024); b._gate_window_positions = lambda n, w, k: (list(range(w)), w)  # окно и сетка: позиции 0..63 совпадают с вектором опоры
-    v = np.concatenate([np.full(64, 0.5), np.concatenate([np.full(10, 14.0), np.full(54, 2.1)])])  # 10 из 64 окон на +12 нат от опоры
+    v = np.concatenate([np.full(64, 0.5), np.concatenate([np.full(40, 14.0), np.full(24, 2.1)])])  # 40 из 64 окон на +12 нат от опоры: доказанная доля
     hit1, _, _ = b._anchor_exceeds(v); hit2, _, _ = b._anchor_exceeds(v)  # два первых приёма
     assert hit1 and hit2 and b.domains["d_a"]["gate_anchor"] == 2.0, (hit1, hit2, b.domains["d_a"])  # блокирует, опора прежняя
     hit3, _, _ = b._anchor_exceeds(v)  # третий приём
@@ -91,7 +91,7 @@ def test_anchor_reanchors_stuck_catastrophic_domain_once():  # застрявш�
 def test_anchor_gate_decides_by_step_not_by_cumulative_drift():  # решение якорного гейта — по приросту за приём, а не по накопленному сдвигу
     """Домен давно подрейфовал от опоры на 2 ната (история модели), но данный приём его не трогает — не блокирует;
     тот же домен с приростом +2 ната именно за приём — блокирует."""
-    b = _Book(); b.ANCHOR_STEP = True; b.ANCHOR_REANCHOR = 0; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02  # без пере-опоры
+    b = _Book(); b.ANCHOR_STEP = True; b.ANCHOR_CAT_PROVEN = U.Unified.ANCHOR_CAT_PROVEN; b.ANCHOR_REANCHOR = 0; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02  # без пере-опоры
     b._h1 = lambda nm, e: (4.0, False)  # правило: нет исключений
     b.domains = {"d_a": {"gate_anchor": 2.0, "gate_anchor_vec": [2.0] * 64}}; b._vec_names = ["d_new", "d_a"]; b._vec_bounds = [0, 64, 128]  # домен с парной опорой
     b.model = type("M", (), {"k": 16})(); b._domain_bytes = lambda nm, e: bytes(1024); b._gate_window_positions = lambda n, w, k: (list(range(w)), w)  # сетка окон
@@ -102,3 +102,9 @@ def test_anchor_gate_decides_by_step_not_by_cumulative_drift():  # решени�
     post2 = pre.copy(); post2[64:] += 2.0  # за приём домен подорожал на 2 ната
     hit2, _, nm2 = b._anchor_exceeds(post2, pre)  # приём с вредом за приём
     assert hit2 is True and nm2 == "d_a", (hit2, nm2)  # вред за приём блокирует
+
+
+def test_retry_queue_returns_only_unretried_rolled_back_well_learned():  # очередь повторов: только откатанные, выученные, без предыдущего повтора
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.domains = {"a": {"rolled_back": True, "sha": "s1", "j3": {"l_new": 0.2}}, "b": {"rolled_back": True, "sha": "s2", "j3": {"l_new": 0.4}}, "c": {"rolled_back": True, "sha": "s3", "j3": {"l_new": 0.9}}, "d": {"rolled_back": False, "sha": "s4", "j3": {"l_new": 0.1}}, "e": {"rolled_back": True, "sha": "s5", "j3": {"l_new": 0.3}}, "f": {"rolled_back": False, "sha": "s9", "retry_of": "e", "retry_attempt": 1}}  # книга
+    assert u.retry_queue() == [("a", 0.2), ("b", 0.4)], u.retry_queue()  # c плохо выучен, d не откатан, e уже повторён (f)

@@ -845,6 +845,17 @@ class Unified:
             entry["h1"] = h; entry["entropic"] = bool(h >= frac * float(np.log(256)))  # запомнить оценку и решение (порог зависит от длины домена)
         return h  # энтропия
 
+    def retry_queue(self, max_ce: float = 0.5) -> list[tuple[str, float]]:  # очередь повторов: откатанные домены, хорошо выученные, ещё не повторявшиеся (TO-CODE 20bj)
+        """Откатанный приём с малым обученным CE — данные, которые модель умеет, но не хранит; возврат — один обычный приём
+        через те же гейты. Не более одного повтора на текст: по записи (retry_of) и по отпечатку."""
+        done = {(e.get("retry_of") or "") for e in self.domains.values() if isinstance(e, dict)} | {(e.get("sha") or "") for e in self.domains.values() if isinstance(e, dict) and e.get("retry_attempt")}  # уже повторенные
+        q = []  # кандидаты
+        for nm, e in self.domains.items():  # по книге
+            if not isinstance(e, dict) or not e.get("rolled_back") or nm.startswith("_") or (e.get("sha") or "") in done or nm in done: continue  # не откатан либо уже повторялся
+            ln = (e.get("j3") or {}).get("l_new")  # обученный CE первой попытки
+            if ln is not None and ln <= max_ce: q.append((nm, float(ln)))  # хорошо выучен
+        return sorted(q, key=lambda x: x[1])  # лучше выученные первыми
+
     def _domain_bytes(self, name: str, entry: dict) -> bytes:
         """Байты домена из дискового кэша <CKPT_DIR>/domains/<name>.bin.
 
@@ -1053,6 +1064,7 @@ class Unified:
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
+    ANCHOR_CAT_PROVEN = os.environ.get("HAGI_ANCHOR_CAT_PROVEN", "1") == "1"  # порог катастрофы якорного гейта — по доказанной доле окон (Хефдинг), а не сырой; 20bi
     ANCHOR_STEP = os.environ.get("HAGI_ANCHOR_STEP", "1") == "1"  # якорный гейт решает по парному приросту ЗА ПРИЁМ на тех же окнах (TO-CODE 20bh); накопленный сдвиг от опоры — только диагностика и приоритет ремонта
     ANCHOR_REANCHOR = int(os.environ.get("HAGI_ANCHOR_REANCHOR", "3"))  # после стольких приёмов с катастрофой от опоры на одном домене его опора переносится на текущую CE (домен признан невосстановимым повтором; один раз); 0 — никогда
     WORST_MIN_HARM_DOMAINS = int(os.environ.get("HAGI_WORST_MIN_HARM", "2"))  # столько доменов с доказанным вредом блокируют приём  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
@@ -2243,10 +2255,12 @@ class Unified:
                 if self.ANCHOR_CLIPPED:  # clipped-EB на парной разности (как в worst-гейте): при тяжёлом хвосте EB-радиус с b = max|d| слеп (замер: дрейф 2.1 при радиусе 1.12)
                     from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
                     _pd_c = (_pd if v_pre is None else np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float))  # разность для решения: накопленная от опоры либо за приём
-                    _r_c, _t_c = _pmc(-_pd_c, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd_c, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd_c > self.WORST_CAT_D))  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
+                    _r_c, _t_c = _pmc(-_pd_c, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd_c, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd_c > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_cat_c, 4), "n_windows": int(len(_pd_c)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_pd_c, -1.0, 1.0).mean()), 4)}  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
                     scored = max(scored, _h_c - _r_c)  # строгое из двух
                     self._anchor_step_worst = max(self._anchor_step_worst, _h_c - _r_c)  # наихудший прирост за приём по книге
-                    if _cat_c > self.WORST_CAT_FRAC:  # катастрофа — доля окон с приростом от опоры больше WORST_CAT_D выше порога
+                    if self.ANCHOR_CAT_PROVEN: _cat_c = _cat_c - math.sqrt(math.log(2.0 * _n_st / self.ANCHOR_ALPHA) / (2.0 * max(1, len(_pd_c))))  # доказанная доля: нижняя граница (Хефдинг с поправкой на число доменов)
+                    if _h_c <= 0.0: _cat_c = -1.0  # домен в среднем не пострадал за приём — катастрофой не считается
+                    if _cat_c > self.WORST_CAT_FRAC:  # катастрофа — доказанная доля окон с приростом за приём больше WORST_CAT_D выше порога
                         _e_ = self.domains.get(nm) or {}; _e_["anchor_stuck"] = int(_e_.get("anchor_stuck", 0)) + 1  # счётчик катастроф от опоры на этом домене
                         if self.ANCHOR_REANCHOR and int(_e_["anchor_stuck"]) >= self.ANCHOR_REANCHOR and not _e_.get("gate_anchor_reanchored"):  # застрял надолго (повтор не возвращает) и ещё не пере-опирался
                             _e_["gate_anchor_reanchored"] = _e_.get("gate_anchor"); _e_["gate_anchor"] = float(seg.mean()); _e_["gate_anchor_vec"] = None; _e_["anchor_stuck"] = 0; scored = -float("inf"); self._anchor_reanchored = (nm, round(float(seg.mean()) - float(_e_["gate_anchor_reanchored"]), 4))  # пере-опора: опора = текущая CE (утрата признана), домен больше не блокирует
@@ -2257,7 +2271,8 @@ class Unified:
                 scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
                     _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус
-                    if float(np.mean(_ps > self.WORST_CAT_D)) > self.WORST_CAT_FRAC: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # катастрофа за приём
+                    _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(scored + paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA), 4)}  # диагностика катастрофы
+                    if _sq_a - math.sqrt(math.log(2.0 * _n_st / self.ANCHOR_ALPHA) / (2.0 * max(1, len(_ps)))) > self.WORST_CAT_FRAC and float(np.clip(_ps, -1.0, 1.0).mean()) > 0.0: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём и средний вред положителен
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
             _dd = seg - anchor  # разность CE окон «текущая − опора» этого домена (для диагностики Катони)
@@ -2370,7 +2385,7 @@ class Unified:
             hit, drift, nm_a = self._anchor_exceeds(v_post, _vp_a)  # превышение опоры
             self._anchor_worst = (drift, nm_a)  # диагностика: наихудший дрейф от опоры и домен
             if hit:  # какой-то домен ушёл от опоры больше допуска
-                self._worst_decision = {"anchor_drift_cum": (None if drift is None else float(drift)), "anchor_drift_step": (None if self._anchor_step_worst == float("-inf") else float(self._anchor_step_worst)), "anchor_resets": int((self.domains.get("_anchor_rev") or {}).get("resets", 0))}  # накопленный сдвиг и прирост за приём — раздельно
+                self._worst_decision = {"anchor_cat": getattr(self, "_anchor_cat", None), "anchor_drift_cum": (None if drift is None else float(drift)), "anchor_drift_step": (None if self._anchor_step_worst == float("-inf") else float(self._anchor_step_worst)), "anchor_resets": int((self.domains.get("_anchor_rev") or {}).get("resets", 0))}  # накопленный сдвиг и прирост за приём — раздельно
                 self._worst_decision.update({"gate": "anchor", "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a, "growth": float(grow), "growth_name": str(_nm)})  # записать ПРИЧИНУ отката: по опоре (какой домен и на сколько), а не только прирост по среднему
                 return True  # откат (накопление недопустимо)
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
@@ -2422,9 +2437,10 @@ class Unified:
             beyond = bool(beyond or (_harm_all - _r_all) - self.WORST_TOL_ROLLBACK > 0.0)  # откат, если вред сертифицирован хотя бы на одной выборке
         _cat_frac = float(np.mean(-_d_s > self.WORST_CAT_D)) if len(_d_s) else 0.0  # доля катастрофических окон (вред > WORST_CAT_D nat): клип их прячет (цена clipped-границы)
         _tail = max(float(np.mean(np.maximum(-_d_s - self.WORST_CAT_D, 0.0))) if len(_d_s) else 0.0, float(np.mean(np.maximum(-_d - self.WORST_CAT_D, 0.0))) if _n_strat < len(_d) else 0.0)  # хвост — тоже по всем окнам  # вклад хвоста в средний вред: Σ(вред − D)₊/n (nat на окно); клип ±1 прячет 5 окон по 60 nat = 1 nat на среднее (ns_0993: рост 1.47 на ns_0333 принят при cat_frac 1.8 % < 2 %)
-        beyond = bool(beyond or _cat_frac > self.WORST_CAT_FRAC or _tail > self.WORST_TOL_ROLLBACK)  # эвристика (FREE): катастрофа на достаточной доле окон ИЛИ хвост сверх D больше tol — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
+        _cat_proven = _cat_frac - math.sqrt(math.log(2.0 * len(n_pre) / 0.05) / (2.0 * max(1, len(_d)))) if len(_d) else 0.0  # доказанная доля катастрофических окон (Хефдинг с поправкой на число доменов): одно окно из пятидесяти — не катастрофа
+        beyond = bool(beyond or _cat_proven > self.WORST_CAT_FRAC or _tail > self.WORST_TOL_ROLLBACK)  # эвристика (FREE): катастрофа на достаточной доле окон ИЛИ хвост сверх D больше tol — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
         self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "delta_min": round(3.0 * float(np.std(_d_s)) * math.sqrt(2.0 * math.log(max(2.0, float(len(n_pre))) / 0.01) / max(1, int(len(_d_s)))), 4),  # нижний предел обнаружения вреда: меньший сдвиг наихудшего домена не отличить от шума (n окон, D доменов, объединение 0.01; c = 3·СКО разностей)
-                                         "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+                                         "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "cat_frac": round(_cat_frac, 4), "cat_frac_proven": round(float(_cat_proven), 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         if beyond and self.WORST_LONE and v_post is not None and len(v_post) == len(v_pre):  # вред доказан у наихудшего домена: один «поломанный» домен не должен блокировать книгу
             from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc2  # клип-радиус по домену
             _nD = sum(1 for q in range(len(n_pre)) if int(b_pre[q + 1]) - int(b_pre[q]) >= 32)  # сравниваемые домены (не меньше 32 окон)

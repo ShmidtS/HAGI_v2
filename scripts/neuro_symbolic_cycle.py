@@ -38,6 +38,7 @@ from scripts.feed_all_c import CHUNK_TARGET, iter_files, load_state, save_state,
 # 4 эпохи — выигрыш 4.50, потеря старых 0.097 (-> 0.695), 677 с. Новое домены выучены одинаково,
 # забывание вдвое меньше; цена — +68% времени. HAGI_CYCLE_EPOCHS переопределяет.
 CYCLE_EPOCHS = int(__import__("os").environ.get("HAGI_CYCLE_EPOCHS", "4"))  # эпох на приём куска в цикле
+RETRY_EVERY = int(__import__("os").environ.get("HAGI_RETRY_EVERY", "3"))  # один повтор откатанного домена на столько новых приёмов; 0 — выключено
 TAPEOUT = ( CKPT_DIR / "processor_netlist.json" )  # путь списка схем процессора (в этом файле далее не используется)
 
   # ---------- ВЫВОД: задачи для схем ИЗ обученного тела ----------
@@ -150,6 +151,24 @@ def main() -> None:
             except Exception as _ce:  # ошибка самокритики
                 print( "    [self-critique] skipped: " + repr(_ce), flush=True, )  # печать причины пропуска # сразу сбросить вывод
         st["chunks"] += 1  # кусков: +1
+        # ---- очередь повторов (TO-CODE 20bj): один повтор откатанного, но хорошо выученного домена
+        # на каждые HAGI_RETRY_EVERY новых приёмов; под теми же гейтами, без послаблений ----
+        st["since_retry"] = int(st.get("since_retry", 0)) + 1  # новых приёмов с последнего повтора
+        if RETRY_EVERY > 0 and st["since_retry"] >= RETRY_EVERY:  # пора
+            _q = u.retry_queue()  # кандидаты: откатанные с обученным CE <= 0.5, не повторявшиеся
+            if _q:  # есть кого возвращать
+                _old, _ln = _q[0]; _ob = u._domain_bytes(_old, u.domains.get(_old) or {})  # байты первой попытки
+                while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains): st["chunks"] += 1  # свободный номер
+                _rid = f"ns_{st['chunks']:04d}"; (CKPT_DIR / "domains" / f"{_rid}.bin").write_bytes(_ob)  # файл повтора под новым именем
+                print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
+                try:  # повтор не должен обрывать цикл
+                    _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, )  # обычный приём: те же гейты
+                    if _rid in u.domains: u.domains[_rid]["retry_of"] = _old; u.domains[_rid]["retry_attempt"] = 1  # пометка повтора для аудита
+                    print( f"  [retry] итог: {'ПРИНЯТ' if not (u.domains.get(_rid) or {}).get('rolled_back') else 'откат'}", flush=True, )  # исход
+                except Exception as _re:  # ошибка повтора
+                    print( "    [retry] failed: " + repr(_re), flush=True, )  # печать причины
+                st["chunks"] += 1  # номер занят
+                st["since_retry"] = 0  # счётчик сброшен
         if r.get("new_ce_before") is not None and not r.get("skipped"):  # измерен перенос и приём выполнен (пропущенный кусок короче 4096 байт возвращает только skipped)
             print( f"  перенос: новый домен до обучения {r['new_ce_before']:.3f} -> после {r.get('holdout_ce', float('nan')):.3f}" + ( f" | хвост домена {r['tail_ce']:.3f}" if r.get("tail_ce") is not None else "" ) + ( f" | старые домены до приёма {r['old_ce_pre']:.3f}" if r.get("old_ce_pre") is not None else "" ), flush=True, )  # CE нового до/после # и CE старых (накопление)
         if isinstance(r.get("programs"), dict):  # модель писала программы в этом приёме
