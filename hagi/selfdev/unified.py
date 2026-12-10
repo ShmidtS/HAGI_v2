@@ -686,6 +686,10 @@ class Unified:
             if not regression and USE_GPM:  # домен принят и защита GPM включена (HAGI_GPM=1) — его входы защищаются при следующих приёмах
                 update_gpm_bases(self.model, data, self.model.gpm_left)  # SVD входов матриц, 90% энергии
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
+                _ln = (getattr(self, "_worst_decision", None) or {}).get("lone_name") if (getattr(self, "_worst_decision", None) or {}).get("lone_harm") else None  # жертва: единственный домен с доказанным вредом, не заблокировавший приём
+                if _ln and _ln in self.domains:  # защита жертвы: без неё вред накапливается по одному домену за приём
+                    _ld = self._domain_bytes(_ln, self.domains.get(_ln, {}))  # байты жертвы
+                    if _ld and len(_ld) >= self.model.k + 64: update_gpm_bases(self.model, _ld, self.model.gpm_left); print(f"    GPM protect (жертва): {_ln}", flush=True)  # входы жертвы — в защищённый базис
             if regression and USE_GPM and getattr(self, "_recent_worst", None):  # приём откатан по старым: хрупкие домены (наихудшие последних приёмов) — в память GPM (Gradient Projection Memory: task добавляется при забывании; ранние домены защищены в старых осях, новые оси после widen — нет)
                 _protected = []  # защищённые этим шагом
                 _cert = getattr(self, "_worst_cert", {}) or {}  # сертифицированные приросты по именам (TO-CODE 17j: защищать только домены с mean_r − radius_r > tol, иначе ёмкость GPM уходит на шум)
@@ -727,6 +731,7 @@ class Unified:
             ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # энергия после приёма
             int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # добавленные и полные параметры
             worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None))  # риск
+        entry["ce_trained"] = ce  # обученный CE нового домена независимо от исхода приёма (у откатанного ce = tail_ce откатанной модели — путать нельзя)
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
             entry["train"] = {k: reps[-1].get(k) for k in ("anytime_stopped", "anytime_sum", "anytime_checks", "anytime_kappa", "anytime_tkappa", "anytime_sigma2", "steps", "steps_done", "step_efficiency", "val_ce_before", "val_ce_after") if k in reps[-1]}  # по последнему повтору
