@@ -773,6 +773,7 @@ class Unified:
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
             entry["train"] = {k: reps[-1].get(k) for k in ("anytime_stopped", "anytime_sum", "anytime_checks", "anytime_kappa", "anytime_tkappa", "anytime_sigma2", "steps", "steps_done", "step_efficiency", "val_ce_before", "val_ce_after") if k in reps[-1]}  # по последнему повтору
         entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # записать время обучения
+        entry["panel"] = getattr(self, "_panel", None)  # панель CE одних доменов после приёма (разделение дрейфа и композиции)
         if growth.get("status") != "SKIP" or growth.get("reason") == "cap":  # блок прогрет (принят или снят) либо рост остановлен лимитом слотов
             entry["growth"] = growth  # записать итог роста: причину остановки лимитом видно по книге
         if repair["rounds"]:  # были раунды ремонта
@@ -2464,6 +2465,18 @@ class Unified:
                 return False  # один домен из ~600 не блокирует книгу (сырой максимум по сотням доменов без поправки на их число превышает любой допуск)
         return beyond  # сертифицированное превышение: прирост за вычетом шума
 
+    def _panel_of(self, v) -> dict | None:  # фиксированная панель для разделения дрейфа и композиции: три равные группы принятыx доменов
+        if v is None: return None  # вектора нет
+        names, bounds = list(getattr(self, "_vec_names", [])), list(getattr(self, "_vec_bounds", []))  # раскладка
+        ok = [(i, nm) for i, nm in enumerate(names) if i + 1 < len(bounds) and int(bounds[i + 1]) - int(bounds[i]) >= 32 and not (self.domains.get(nm) or {}).get("rolled_back")]  # принятые домены вектора с окнами
+        if len(ok) < 30: return None  # мало
+        g = len(ok) // 3  # размер группы
+        out = {}  # панель
+        for key, part in (("early", ok[:g]), ("mid", ok[g:2 * g]), ("late", ok[2 * g:])):  # ранние, средние, поздние
+            vals = [float(v[int(bounds[i]):int(bounds[i + 1])].mean()) for i, _ in part]  # средний CE каждого домена группы
+            out[key] = {"mean": round(float(np.mean(vals)), 4), "median": round(float(np.median(vals)), 4)}  # среднее и медиана
+        return out  # панель
+
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения
         претендент/действующий). None, если старых доменов нет.
@@ -2472,6 +2485,7 @@ class Unified:
             замер, обучения здесь нет."""
         _, v = self._old_domains_ce_vec(exclude, max_domains)  # вектор CE по окнам старых доменов
         self._last_vec = (exclude, max_domains, v)  # одноразовый кэш: worst-гейт сразу после этого не идёт по книге второй раз
+        self._panel = self._panel_of(v)  # фиксированная панель: CE одних и тех же ранних/средних/поздних доменов (TO-CODE 20ac)
         return None if v is None else float(v.mean())  # None либо mean_i CE_i
 
     def _trunk_only_ce(self, exclude: str, max_domains: int | None = None) -> float | None:  # CE ствола без словаря на тех же окнах, что и _old_domains_ce

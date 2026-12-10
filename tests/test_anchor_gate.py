@@ -108,3 +108,14 @@ def test_retry_queue_returns_only_unretried_rolled_back_well_learned():  # оч�
     from hagi.selfdev.unified import Unified  # класс
     u = Unified.__new__(Unified); u.domains = {"a": {"rolled_back": True, "sha": "s1", "j3": {"l_new": 0.2}}, "b": {"rolled_back": True, "sha": "s2", "j3": {"l_new": 0.4}}, "c": {"rolled_back": True, "sha": "s3", "j3": {"l_new": 0.9}}, "d": {"rolled_back": False, "sha": "s4", "j3": {"l_new": 0.1}}, "e": {"rolled_back": True, "sha": "s5", "j3": {"l_new": 0.3}}, "f": {"rolled_back": False, "sha": "s9", "retry_of": "e", "retry_attempt": 1}}  # книга
     assert u.retry_queue() == [("a", 0.2), ("b", 0.4)], u.retry_queue()  # c плохо выучен, d не откатан, e уже повторён (f)
+
+
+def test_panel_of_splits_accepted_domains_in_three_groups():  # панель: три равные группы принятых доменов, откатанные исключены
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    D, N = 36, 40  # доменов и окон
+    u = Unified.__new__(Unified); names = [f"d{j}" for j in range(D)]; u._vec_names = names; u._vec_bounds = [N * j for j in range(D + 1)]  # раскладка
+    u.domains = {n: {"rolled_back": (j == 4)} for j, n in enumerate(names)}  # один откатан
+    v = np.concatenate([np.full(N, float(j)) for j in range(D)])  # CE домена = его номер
+    p = u._panel_of(v); ok = [float(j) for j in range(D) if j != 4]; g = len(ok) // 3  # принятые без откатанного и размер группы
+    assert set(p) == {"early", "mid", "late"} and [p[k]["mean"] for k in ("early", "mid", "late")] == [round(float(np.mean(ok[:g])), 4), round(float(np.mean(ok[g:2 * g])), 4), round(float(np.mean(ok[2 * g:])), 4)], p  # три равные группы
