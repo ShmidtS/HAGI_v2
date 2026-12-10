@@ -1109,7 +1109,16 @@ class Unified:
                 _any = None  # наибольший прирост CE среди доменов, не бывших наихудшими до раунда (AnchorRelay: парная проверка ВСЕХ доменов)
                 if self.REPAIR_WORST and post_vec is not None and new_vec is not None and getattr(self, "_vec_bounds", None) is not None and len(self._vec_bounds) == len(self._vec_names) + 1 and len(post_vec) == len(new_vec):  # срезы согласованы
                     _b = self._vec_bounds; _any = max((float(new_vec[int(_b[q]):int(_b[q + 1])].mean() - post_vec[int(_b[q]):int(_b[q + 1])].mean()) for q in range(len(self._vec_names)) if int(_b[q + 1]) > int(_b[q])), default=None)  # наибольший прирост среди доменов
-                _worse = bool(self.REPAIR_WORST and ((_wb is not None and _wa is not None and _wa > _wb) or (_any is not None and _any > self.WORST_TOL_ROLLBACK)))  # наихудший домен ухудшился либо ЛЮБОЙ домен подорожал сверх tol (раньше — только argmax: раунд, «чинивший» худшего, мог жертвовать другими — якоря blake3 1.6→3.7)
+                    _any = None  # доказанный вред какого-либо домена (по парному радиусу, а не по сырому приросту)
+                    from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # радиус с клипом: тяжёлый хвост (размах до 24 нат) делает обычный Бернстайн слепым
+                    _nD = max(1, sum(1 for q in range(len(self._vec_names)) if int(_b[q + 1]) > int(_b[q])))  # число сравниваемых доменов — поправка на выбор наихудшего
+                    for q in range(len(self._vec_names)):  # по доменам
+                        if int(_b[q + 1]) - int(_b[q]) < 2: continue  # мало окон
+                        _dq = post_vec[int(_b[q]):int(_b[q + 1])] - new_vec[int(_b[q]):int(_b[q + 1])]  # разность «до раунда − после» (> 0 — раунд помог этому домену)
+                        _rr, _tt = _pmc(-_dq, c=1.0, n_states=_nD, delta=0.05)  # нижняя граница ВРЕДА домена: радиус и отрицательный хвост
+                        _harm_q = float(np.clip(-_dq, -1.0, 1.0).mean()) - _tt - _rr  # вред = средний клипнутый прирост − хвост − радиус
+                        if _harm_q > self.WORST_TOL_ROLLBACK: _any = max(_any or 0.0, _harm_q)  # вред доказан и больше допуска
+                _worse = bool(self.REPAIR_WORST and ((_wb is not None and _wa is not None and _wa > _wb) or (_any is not None and _any > self.WORST_TOL_ROLLBACK)))  # наихудший домен ухудшился либо вред какого-либо домена ДОКАЗАН (прирост минус парный клип-радиус с поправкой на число доменов больше допуска; прежнее правило — сырой прирост > 0.25 у любого из ~1600 доменов — при СКО окна ≈ 3 отбрасывало 12 % раундов, лучшие в книге: выигрыш 0.17–0.42 при границе 0.02) (раньше — только argmax: раунд, «чинивший» худшего, мог жертвовать другими — якоря blake3 1.6→3.7)
                 if gain is None or not (gain > margin) or _worse:  # выигрыш не превысил границу либо наихудший домен ухудшился
                     with _t.no_grad():  # без градиентов
                         for q, s0 in zip(m.params(), snap):  # по параметрам и снимку
