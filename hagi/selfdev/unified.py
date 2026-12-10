@@ -855,7 +855,7 @@ class Unified:
         for nm, e in self.domains.items():  # по книге
             if not isinstance(e, dict) or not e.get("rolled_back") or nm.startswith("_") or (e.get("sha") or "") in done or nm in done: continue  # не откатан либо уже повторялся
             ln = (e.get("j3") or {}).get("l_new")  # обученный CE первой попытки
-            if ln is not None and ln <= max_ce: q.append((nm, float(ln)))  # хорошо выучен
+            if ln is not None and ln <= max_ce and not e.get("degenerate") and self._not_degenerate(nm): q.append((nm, float(ln)))  # хорошо выучен и не вырожден
         return sorted(q, key=lambda x: x[1])  # лучше выученные первыми
 
     def _domain_bytes(self, name: str, entry: dict) -> bytes:
@@ -2477,6 +2477,13 @@ class Unified:
             vals = [float(v[int(bounds[i]):int(bounds[i + 1])].mean()) for i, _ in part]  # средний CE каждого домена группы
             out[key] = {"mean": round(float(np.mean(vals)), 4), "median": round(float(np.median(vals)), 4)}  # среднее и медиана
         return out  # панель
+
+    def _not_degenerate(self, name: str) -> bool:  # не вырожденный ли домен: энтропия порядка 0 и доля частого байта (как при приёме); вырожденный «выучен» до CE ~0 без пользы
+        b = self._domain_bytes(name, {})  # байты домена
+        if len(b) < 64: return False  # нечего проверять
+        a = np.bincount(np.frombuffer(b, dtype=np.uint8), minlength=256); p = a[a > 0] / len(b)  # частоты байтов
+        h0 = float(-(p * np.log(p)).sum())  # энтропия порядка 0
+        return bool(h0 >= self.DEGENERATE_H0 and a.max() / len(b) < self.DEGENERATE_TOP)  # текст, а не повтор одного байта
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения

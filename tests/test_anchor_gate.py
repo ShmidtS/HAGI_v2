@@ -107,7 +107,8 @@ def test_anchor_gate_decides_by_step_not_by_cumulative_drift():  # решени�
 def test_retry_queue_returns_only_unretried_rolled_back_well_learned():  # очередь повторов: только откатанные, выученные, без предыдущего повтора
     from hagi.selfdev.unified import Unified  # класс
     u = Unified.__new__(Unified); u.domains = {"a": {"rolled_back": True, "sha": "s1", "j3": {"l_new": 0.2}}, "b": {"rolled_back": True, "sha": "s2", "j3": {"l_new": 0.4}}, "c": {"rolled_back": True, "sha": "s3", "j3": {"l_new": 0.9}}, "d": {"rolled_back": False, "sha": "s4", "j3": {"l_new": 0.1}}, "e": {"rolled_back": True, "sha": "s5", "j3": {"l_new": 0.3}}, "f": {"rolled_back": False, "sha": "s9", "retry_of": "e", "retry_attempt": 1}}  # книга
-    assert u.retry_queue() == [("a", 0.2), ("b", 0.4)], u.retry_queue()  # c плохо выучен, d не откатан, e уже повторён (f)
+    u._not_degenerate = lambda nm: nm != "b"; u.DEGENERATE_H0 = 1.6; u.DEGENERATE_TOP = 0.8  # b — вырожденный текст (энтропия ниже порога)
+    assert u.retry_queue() == [("a", 0.2)], u.retry_queue()  # c плохо выучен, d не откатан, e уже повторён (f)
 
 
 def test_panel_of_splits_accepted_domains_in_three_groups():  # панель: три равные группы принятых доменов, откатанные исключены

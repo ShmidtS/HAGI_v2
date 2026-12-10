@@ -157,18 +157,22 @@ def main() -> None:
         if RETRY_EVERY > 0 and st["since_retry"] >= RETRY_EVERY:  # пора
             _q = u.retry_queue()  # кандидаты: откатанные с обученным CE <= 0.5, не повторявшиеся
             if _q:  # есть кого возвращать
-                _old, _ln = _q[0]; _ob = u._domain_bytes(_old, u.domains.get(_old) or {})  # байты первой попытки
-                while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains): st["chunks"] += 1  # свободный номер
-                _rid = f"ns_{st['chunks']:04d}"; (CKPT_DIR / "domains" / f"{_rid}.bin").write_bytes(_ob)  # файл повтора под новым именем
-                print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
-                try:  # повтор не должен обрывать цикл
-                    _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки
-                    if _rid in u.domains: u.domains[_rid]["retry_of"] = _old; u.domains[_rid]["retry_attempt"] = 1  # пометка повтора для аудита
-                    print( f"  [retry] итог: {'ПРИНЯТ' if not (u.domains.get(_rid) or {}).get('rolled_back') else 'откат'}", flush=True, )  # исход
-                except Exception as _re:  # ошибка повтора
-                    print( "    [retry] failed: " + repr(_re), flush=True, )  # печать причины
-                st["chunks"] += 1  # номер занят
-                st["since_retry"] = 0  # счётчик сброшен
+                _ob = None  # байты кандидата
+                for _old, _ln in _q[:4]:  # до четырёх кандидатов: вырожденный (пропуск при приёме) не должен съедать повтор
+                    _c = u._domain_bytes(_old, u.domains.get(_old) or {})  # байты первой попытки
+                    if _c: _ob = _c; break  # байты найдены
+                if _ob is not None:  # кандидат с байтами
+                    while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains): st["chunks"] += 1  # свободный номер
+                    _rid = f"ns_{st['chunks']:04d}"; (CKPT_DIR / "domains" / f"{_rid}.bin").write_bytes(_ob)  # файл повтора под новым именем
+                    print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
+                    try:  # повтор не должен обрывать цикл
+                        _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки
+                        if _rid in u.domains: u.domains[_rid]["retry_of"] = _old; u.domains[_rid]["retry_attempt"] = 1  # пометка повтора для аудита
+                        print( f"  [retry] итог: {'ПРИНЯТ' if not (u.domains.get(_rid) or {}).get('rolled_back') else 'откат'}", flush=True, )  # исход
+                    except Exception as _re:  # ошибка повтора
+                        print( "    [retry] failed: " + repr(_re), flush=True, )  # печать причины
+                    st["chunks"] += 1  # номер занят
+                    st["since_retry"] = 0  # счётчик сброшен
         if r.get("new_ce_before") is not None and not r.get("skipped"):  # измерен перенос и приём выполнен (пропущенный кусок короче 4096 байт возвращает только skipped)
             print( f"  перенос: новый домен до обучения {r['new_ce_before']:.3f} -> после {r.get('holdout_ce', float('nan')):.3f}" + ( f" | хвост домена {r['tail_ce']:.3f}" if r.get("tail_ce") is not None else "" ) + ( f" | старые домены до приёма {r['old_ce_pre']:.3f}" if r.get("old_ce_pre") is not None else "" ), flush=True, )  # CE нового до/после # и CE старых (накопление)
         if isinstance(r.get("programs"), dict):  # модель писала программы в этом приёме
