@@ -98,6 +98,11 @@ def _code_rev() -> str:  # отпечаток кода процедуры обу
     return h.hexdigest()[:10]  # короткий отпечаток
 
 
+def _dom_key(entry: dict, name: str) -> str:  # ключ домена-источника: один текст с разными суффиксами поколения — один ключ
+    import re as _re  # регулярные выражения
+    return str(entry.get("dup_of") or _re.sub(r"_g\d+$", "", str(name)))  # базовое имя без суффикса поколения (явный dup_of имеет приоритет)
+
+
 def _neg_key(data: bytes, epochs: int, holdout: float, repeat: int) -> str:  # ключ отрицательного сертификата
     return _sha(data) + f":{epochs}:{holdout:.2f}:{repeat}"  # данные + процедура (без семени разбиения)
 
@@ -2423,6 +2428,9 @@ class Unified:
                 _sq2 = _dq2[_dq2 < -2.0].size / max(1, b2 - a2)  # доля окон с вредом больше 2 нат (сосредоточенный вред)
                 if _sq2 - math.sqrt(math.log(2.0 * _nD / 0.05) / (2.0 * max(1, b2 - a2))) > 0.25: _h2 = max(_h2, self.WORST_TOL_ROLLBACK + 1e-6)  # доказанная доля — вред без клипа
                 if _h2 > self.WORST_TOL_ROLLBACK: _hn.append(n_pre[q]); _hw.append(max(_h2, float(-_dq2.mean())))  # домен с доказанным вредом (для катастрофы — сырой средний прирост)
+            _keys = {}  # дедупликация доменов-дублей: один текст с разными суффиксами поколения или один sha — одна единица вреда
+            for _nm2, _h3 in zip(_hn, _hw): _keys[_dom_key(self.domains.get(_nm2) or {}, _nm2)] = max(_keys.get(_dom_key(self.domains.get(_nm2) or {}, _nm2), 0.0), _h3)  # максимум по ключу
+            _hn, _hw = list(_keys.keys()), list(_keys.values())  # уникальные источники вреда
             _mx_h = max(_hw) if _hw else 0.0  # наибольший доказанный вред
             self._worst_decision["harm_domains"] = len(_hn); self._worst_decision["harm_top"] = _hn[:4]  # диагностика: сколько доменов с доказанным вредом
             if _nD >= 16 and len(_hn) < self.WORST_MIN_HARM_DOMAINS and _mx_h < self.WORST_CAT_D:  # книга велика (не меньше 16 сравниваемых доменов), вред доказан меньше чем у двух доменов и не катастрофа

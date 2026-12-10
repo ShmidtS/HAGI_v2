@@ -371,3 +371,24 @@ def test_lone_harm_in_large_book_does_not_block():  # один поломанн�
     ok, dec = run([0], 12.0)  # один домен — катастрофа
 
     assert ok is True, dec  # блокирует
+
+
+def test_lone_harm_counts_duplicate_domains_once():  # дубли одного текста считаются одним источником вреда
+    """Два домена с одним отпечатком байтов и два с одним базовым именем (разные суффиксы поколения):
+    доказанный вред у всех четырёх — это два источника, а не четыре."""
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified, _dom_key  # класс и ключ домена
+    N = 200  # окон на домен
+    names = ["n", "a_g468", "a_g472", "b_g1", "b_g2"]; bounds = [0] + [N * (j + 1) for j in range(5)]  # раскладка
+    u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False  # гейт
+    u.WORST_GATE_BONF = 0; u.WORST_STRATIFY_BYPASS = False; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_RANDOM = False  # без стратификации
+    u.WORST_LONE = True; u.WORST_MIN_HARM_DOMAINS = 2; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02; u.REPLAY_TAIL = 0.0  # правило одиночного вреда
+    u.domains = {"a_g468": {"sha": "s1"}, "a_g472": {"sha": "s2"}, "b_g1": {"sha": "s3"}, "b_g2": {"sha": "s4"}}; u._vec_names, u._vec_bounds = names, bounds  # книга
+    pre = np.zeros(N * 5); post = np.full(N * 5, 5.0); post[:N] = 0.1  # вред у всех четырёх старых доменов
+    u._vec_bounds = np.array(bounds); u._h1 = lambda nm, e: (4.0, False); u._old_domains_ce_vec = lambda exclude=None: (1, post)  # записи и замер «после»
+    ex = u._worst_exceeds((pre, np.array(bounds), names), "n"); info = u._worst_decision  # вердикт и решение
+    assert info["harm_domains"] == 2 and ex, info  # два источника — блокирует
+    u.domains["b_g2"]["dup_of"] = "c"  # явное указание: b_g2 — копия другого текста
+    ex = u._worst_exceeds((pre, np.array(bounds), names), "n"); info = u._worst_decision  # вердикт и решение
+    assert info["harm_domains"] == 3, info  # три источника: две группы по имени и явная копия
+    assert _dom_key({"dup_of": "z"}, "x_g12") == "z" and _dom_key({}, "x_g12") == "x"  # ключ: явный dup_of, иначе базовое имя
