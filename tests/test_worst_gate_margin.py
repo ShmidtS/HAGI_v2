@@ -354,7 +354,7 @@ def test_lone_harm_in_large_book_does_not_block():  # один поломанн�
     from hagi.selfdev.unified import Unified  # класс
     N, D = 200, 40  # окон на домен и доменов
     rng = np.random.default_rng(3); pre = rng.normal(2.0, 1.0, N * D)  # «до»
-    def run(harmed, growth):
+    def run(harmed, growth):  # приём с harm-доменами и вердикт
         post = pre + rng.normal(0.0, 0.3, N * D)  # шум без вреда
         for j in harmed: post[j * N:(j + 1) * N] += growth  # harmed доменов дорожают на growth
         u = Unified.__new__(Unified); u.WORST_GATE = True; u.WORST_GATE_MARGIN = 1; u.WORST_TOL_ROLLBACK = 0.25; u.ANCHOR_GATE = False  # гейт
