@@ -2164,6 +2164,7 @@ class Unified:
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
         from hagi.base.trunk_ops import paired_margin_eb  # радиус эмпирического Бернстайна (общий для решения и диагностики)
         worst, worst_name = float("-inf"), None  # наихудший прирост от опоры
+        _n_hit, _cat_hit, _n_cmp = 0, False, 0  # число доменов с доказанным дрейфом, катастрофа на ком-либо, число сравниваемых доменов
         unprotected: list = []  # домены, которых проверка по опоре НЕ защищает (сообщается в отчёт, а не пропускается молча)
         _cat: list = []  # диагностика Катони по доменам с опорой: (дрейф, число окон, сумма квадратов отклонений, радиус решения)
         _paired: list = []  # диагностика парной опоры: (домен, окна, дрейф, парный радиус, СКО разности)
@@ -2192,13 +2193,15 @@ class Unified:
                     from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
                     _r_c, _t_c = _pmc(-_pd, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd > self.WORST_CAT_D))  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
                     scored = max(scored, _h_c - _r_c)  # строгое из двух
-                    if _cat_c > self.WORST_CAT_FRAC: scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6)  # катастрофа — откат
+                    if _cat_c > self.WORST_CAT_FRAC: scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # катастрофа — откат
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
             _dd = seg - anchor  # разность CE окон «текущая − опора» этого домена (для диагностики Катони)
             _cat.append((drift, len(seg), float(((_dd - _dd.mean()) ** 2).sum()), max(0.0, drift - scored)))  # дрейф, окна, сумма квадратов, радиус решения = дрейф − запас
+            _n_cmp += 1  # сравниваемый домен
+            if scored > self.WORST_TOL_ROLLBACK: _n_hit += 1  # доказанный дрейф от опоры
             if scored > worst:  # хуже
                 worst, worst_name = scored, nm  # запомнить
         for _nm_, _n_, _dr_, _rad_, _sd_ in _paired:  # TO-CODE 86 п.3 (eb_radius_le_of_n): радиус больше допуска ⇒ гейт по опоре не видит вред такого размера — домен вне защиты
@@ -2226,6 +2229,8 @@ class Unified:
             self._catoni_diag = {"domains": len(_cat), "sigma2": round(_s2, 4), "catoni_radius_median": round(float(np.median(_r_cat)), 4), "eb_radius_median": round(float(np.median([c[3] for c in _cat])), 4),  # доменов, дисперсия, медианные радиусы
                                 "eb_blind": int(sum(1 for c in _cat if c[3] > self.WORST_TOL_ROLLBACK)), "eb_flagged": int(sum(1 for c in _cat if c[0] - c[3] > self.WORST_TOL_ROLLBACK)),  # Бернстайн: слепых доменов и помеченных
                                 "catoni_flagged": len(_flag), "catoni_top": sorted(_flag, reverse=True)[:5]}  # Катони: число помеченных и крупнейшие дрейфы
+        self._anchor_hits = _n_hit  # диагностика: сколько доменов с доказанным дрейфом
+        if _n_cmp >= 16 and self.WORST_LONE and _n_hit < self.WORST_MIN_HARM_DOMAINS and not _cat_hit: self._anchor_lone = (worst, worst_name); return False, (None if worst_name is None else worst), worst_name  # одиночный дрейф от опоры в большой книге приём не блокирует (максимум по ~600 доменам без поправки на их число); жертва — в защиту
         return (worst > self.WORST_TOL_ROLLBACK), (None if worst_name is None else worst), worst_name  # превышение, величина, домен
 
     def emb_row_weight(self) -> "np.ndarray | None":

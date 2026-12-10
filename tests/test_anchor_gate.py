@@ -54,3 +54,19 @@ def test_anchor_gate_noise_margin():  # шум не вызывает откат
         v = np.concatenate([np.full(64, 0.5), rng.normal(1.0, 1.6, 64), rng.normal(1.0, 1.6, 64)])  # истинный дрейф ноль, шум окна 1.6
         trips += b._anchor_exceeds(v)[0]  # учесть
     assert trips == 0, f"гейт по опоре сработал на шуме {trips} раз из 300"  # ни одного ложного
+
+
+def test_anchor_lone_drift_in_large_book_does_not_block():  # одиночный дрейф от опоры в большой книге приём не блокирует, дрейф у двух доменов — блокирует
+    """Максимум по ~600 доменам без поправки на их число превышает любой допуск: дрейф +3 у одного домена из 40
+    не блокирует (жертва помечается), у двух — блокирует. Правило требует не меньше 16 сравниваемых доменов."""
+    D, N = 40, 64  # доменов с опорой и окон на домен
+    def book(harmed: list[int]):  # книга: опора 2.0 у всех, harmed домена с текущей CE 5.0 (+3)
+        b = _Book(); b.WORST_LONE = True; b.WORST_MIN_HARM_DOMAINS = 2; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b._h1 = lambda nm, e: (4.0, False)  # правило одиночного вреда
+        names = [f"d{j}" for j in range(D)]; b._vec_names = names; b._vec_bounds = list(np.arange(0, N * D + 1, N))  # раскладка
+        b.domains = {n: {"gate_anchor": 2.0} for n in names}  # опоры
+        v = np.concatenate([np.full(N, 5.0 if j in harmed else 2.0) + np.random.default_rng(j).normal(0, 0.05, N) for j in range(D)])  # текущая CE: у harmed +3
+        return b, v  # книга и вектор
+    b, v = book([0]); hit, drift, nm = b._anchor_exceeds(v)  # один домен
+    assert not hit and drift > 0.25 and getattr(b, "_anchor_lone", None) is not None, (hit, drift, nm)  # не блокирует, помечено
+    b, v = book([0, 1]); hit, drift, nm = b._anchor_exceeds(v)  # два домена
+    assert hit, (hit, drift, nm)  # блокирует
