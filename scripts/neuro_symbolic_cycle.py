@@ -162,7 +162,7 @@ def main() -> None:
                 _rid = f"ns_{st['chunks']:04d}"; (CKPT_DIR / "domains" / f"{_rid}.bin").write_bytes(_ob)  # файл повтора под новым именем
                 print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
                 try:  # повтор не должен обрывать цикл
-                    _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, )  # обычный приём: те же гейты
+                    _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки
                     if _rid in u.domains: u.domains[_rid]["retry_of"] = _old; u.domains[_rid]["retry_attempt"] = 1  # пометка повтора для аудита
                     print( f"  [retry] итог: {'ПРИНЯТ' if not (u.domains.get(_rid) or {}).get('rolled_back') else 'откат'}", flush=True, )  # исход
                 except Exception as _re:  # ошибка повтора
