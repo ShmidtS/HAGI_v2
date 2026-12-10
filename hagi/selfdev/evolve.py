@@ -41,6 +41,7 @@ BUDGET_STEPS = int(_os.environ.get("HAGI_EVOLVE_STEPS", "40"))  # шагов о�
 SIGMA = float(_os.environ.get("HAGI_EVOLVE_SIGMA", "0.25"))  # исходная относительная ширина мутации
 COST_LAMBDA = float(_os.environ.get("HAGI_EVOLVE_COST", "0.03"))  # цена вычислений: наты штрафа за удвоение числа примеров на шаг (batch); 0 — качество любой ценой
 COST_REF = 16.0  # опорный пакет (его цена — ноль)
+RETAIN_W = float(_os.environ.get("HAGI_EVOLVE_RETAIN", "0.5"))  # вес удержания старого материала в фитнесе эволюции: CE на более старом чанке после шага обучения (0 — выключено)
 
 
 def _clip(k: str, v: float) -> float:  # вернуть значение в диапазон
@@ -101,14 +102,29 @@ def _clone(model):  # копия модели с теми же весами
     return m  # копия
 
 
-def fitness(model, genome: dict[str, Any], data: bytes) -> float:  # оценка генома
-    """Обучить КОПИЮ ствола на data бюджетом BUDGET_STEPS шагов; вернуть контрольную CE (меньше — лучше)."""
+def _ce_on(m: Any, data: bytes, n: int = 256) -> float:  # CE ствола на n равномерно взятых окнах данных (без обучения)
+    """Мера удержания: чему модель стоит шаг обучения на другом материале. Без словаря и буста — сравнение геномов по стволу."""
+    import numpy as _np  # массивы
+    import torch as _t  # тензоры
+    idx = _np.frombuffer(data[:262144], dtype=_np.uint8).astype(_np.int64)  # первые 256 КБ данных
+    if len(idx) < m.k + 2: return float("nan")  # мало данных
+    pos = _np.linspace(m.k, len(idx) - 1, num=min(n, len(idx) - m.k)).astype(_np.int64)  # равномерные позиции
+    X = _t.as_tensor(_np.stack([idx[p - m.k:p] for p in pos]), dtype=_t.long, device=m.device); y = _t.as_tensor(idx[pos], dtype=_t.long, device=m.device)  # окна и ответы
+    with _t.no_grad(): return float(_t.nn.functional.cross_entropy(m.logits(X), y))  # CE ствола с текущими весами
+
+
+def fitness(model, genome: dict[str, Any], data: bytes, retain: bytes | None = None) -> float:  # оценка генома
+    """Обучить КОПИЮ ствола на data бюджетом BUDGET_STEPS шагов; вернуть контрольную CE (меньше — лучше).
+    retain — более старый материал: к фитнесу прибавляется RETAIN_W·CE на нём ПОСЛЕ обучения (удержание старого;
+    без этого слагаемого эволюция выбирает самый дешёвый пакет по цене вычислений, а вред старым не видит)."""
     m = _clone(model)  # снимок ствола (ствол вызывающего не трогается)
     m.active_fiber = None; m.active_adapter = None  # без волокон и адаптеров — оцениваем ствол
     r = m.train_optimal(data, epochs=1, batch=int(genome["batch"]), seq_len=m.k, seed=7,  # обучение
                         lr_muon=float(genome["lr_muon"]), lr_adam=float(genome["lr_adam"]), momentum=float(genome["momentum"]),  # шаги, момент и пакет претендента
                         max_steps_per_epoch=BUDGET_STEPS, gpm_left={}, log_every=0)  # без GPM: сравниваем оптимизатор, а не защиту
-    return float(r["val_ce_after"]) + COST_LAMBDA * math.log2(max(1.0, float(genome["batch"])) / COST_REF)  # контроль после обучения плюс цена вычислений на шаг
+    f = float(r["val_ce_after"]) + COST_LAMBDA * math.log2(max(1.0, float(genome["batch"])) / COST_REF)  # контроль после обучения плюс цена вычислений на шаг
+    if RETAIN_W > 0.0 and retain is not None: f += RETAIN_W * _ce_on(m, retain)  # удержание старого материала после шага
+    return f  # фитнес (меньше — лучше)
 
 
 def evolve_step(model, chunks: list[bytes], seed: int | None = None) -> dict[str, Any]:  # одно поколение
@@ -124,13 +140,14 @@ def evolve_step(model, chunks: list[bytes], seed: int | None = None) -> dict[str
         parents = rng.sample(pop, min(2, len(pop)))  # два родителя из уже имеющихся
         child = _crossover(parents[0], parents[-1], rng) if len(parents) == 2 and rng.random() < 0.4 else _mutate(rng.choice(pop), rng, sigma)  # скрещивание или мутация
         pop.append(child)  # потомок
-    scored = sorted(((fitness(model, g, probe), i, g) for i, g in enumerate(pop)), key=lambda x: x[0])  # ранжирование по фитнесу
+    retain = chunks[0] if len(chunks) > 1 else None  # самый старый из поданных чанков — материал для проверки удержания
+    scored = sorted(((fitness(model, g, probe, retain), i, g) for i, g in enumerate(pop)), key=lambda x: x[0])  # ранжирование по фитнесу
     best_f, _, best = scored[0]  # лучший
     decision = "rejected"  # по умолчанию — отклонён
     gate: list[dict[str, float]] = []  # парные значения по чанкам
     if best != base and best_f < scored[[g for _, _, g in scored].index(base)][0]:  # кандидат не эталон и лучше на зонде
         for ch in chunks[-3:]:  # парный тест на последних чанках
-            fb, fc = fitness(model, base, ch), fitness(model, best, ch)  # эталон и кандидат
+            fb, fc = fitness(model, base, ch, retain), fitness(model, best, ch, retain)  # эталон и кандидат
             gate.append({"base": round(fb, 4), "cand": round(fc, 4)})  # записать
         ok = all(g["cand"] <= g["base"] + 1e-3 for g in gate) and sum(g["cand"] - g["base"] for g in gate) < 0  # не хуже на каждом, лучше в среднем
         if ok:  # прошёл
