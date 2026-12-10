@@ -86,3 +86,19 @@ def test_anchor_reanchors_stuck_catastrophic_domain_once():  # застрявш�
     b.domains["d_a"]["gate_anchor_vec"] = [2.0] * 64; b.domains["d_a"]["anchor_stuck"] = 5  # парная опора восстановлена миграцией; счётчик снова высок
     _r = getattr(b, "_anchor_reanchored"); hit4, _, _ = b._anchor_exceeds(v)  # снова катастрофа (окна всё ещё выше прежней парной опоры)
     assert hit4 is True and getattr(b, "_anchor_reanchored") == _r and b.domains["d_a"]["gate_anchor_reanchored"] == 2.0, "повторная пере-опора не должна прощать домен второй раз"  # один раз
+
+
+def test_anchor_gate_decides_by_step_not_by_cumulative_drift():  # решение якорного гейта — по приросту за приём, а не по накопленному сдвигу
+    """Домен давно подрейфовал от опоры на 2 ната (история модели), но данный приём его не трогает — не блокирует;
+    тот же домен с приростом +2 ната именно за приём — блокирует."""
+    b = _Book(); b.ANCHOR_STEP = True; b.ANCHOR_REANCHOR = 0; b.ANCHOR_CLIPPED = U.Unified.ANCHOR_CLIPPED; b.WORST_CAT_D = 10.0; b.WORST_CAT_FRAC = 0.02  # без пере-опоры
+    b._h1 = lambda nm, e: (4.0, False)  # правило: нет исключений
+    b.domains = {"d_a": {"gate_anchor": 2.0, "gate_anchor_vec": [2.0] * 64}}; b._vec_names = ["d_new", "d_a"]; b._vec_bounds = [0, 64, 128]  # домен с парной опорой
+    b.model = type("M", (), {"k": 16})(); b._domain_bytes = lambda nm, e: bytes(1024); b._gate_window_positions = lambda n, w, k: (list(range(w)), w)  # сетка окон
+    pre = np.concatenate([np.zeros(64), np.full(64, 4.0)])  # «до»: домен уже на +2 ната от опоры
+    post = pre + np.linspace(-0.2, 0.2, 128); post[64:] -= 0.1  # «после»: за приём изменений нет (симметричный шум)
+    hit, drift, nm = b._anchor_exceeds(post, pre)  # приём без вреда за приём
+    assert hit is False and abs(drift - 2.0) < 0.01, (hit, drift)  # накопленный сдвиг виден в диагностике, но не блокирует
+    post2 = pre.copy(); post2[64:] += 2.0  # за приём домен подорожал на 2 ната
+    hit2, _, nm2 = b._anchor_exceeds(post2, pre)  # приём с вредом за приём
+    assert hit2 is True and nm2 == "d_a", (hit2, nm2)  # вред за приём блокирует
