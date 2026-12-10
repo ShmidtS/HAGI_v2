@@ -187,6 +187,7 @@ def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
 REPLAY_FRAC = float(os.environ.get("HAGI_REPLAY_FRAC", "1.0"))  # доля повтора
 REPLAY_TAIL = float(os.environ.get("HAGI_REPLAY_TAIL", "0.7"))  # доля бюджета повтора доменам с наибольшим сдвигом CE от опоры (0 — равная раскладка)
 REPLAY_KNAP = os.environ.get("HAGI_REPLAY_KNAP", "1") == "1"  # доля хвоста бюджета повтора — НЕДЕЛИМЫМИ блоками по точному 0/1-ранцу (пороговая защита: целый блок или ничего), а не пропорциональной размазанной долей
+VICTIM_HEAD_STEP = os.environ.get("HAGI_VICTIM_HEAD", "1") == "1"  # после приёма с единичным вредом — сертифицированный шаг смещения головы на окнах жертвы (гарантия по её токенам) под внешним гейтом по остальной книге
 REPLAY_UNIT = 2048  # размер блока повтора, байт (минимальный связный отрезок текста)
 REPLAY_KNAP_TOP = int(os.environ.get("HAGI_REPLAY_KNAP_TOP", "64"))  # сколько самых сдвинувшихся доменов участвуют в ранце (предел состояний DP)
 REPLAY_UNIT_MAX = int(os.environ.get("HAGI_REPLAY_UNIT_MAX", "12"))  # наибольшее число блоков на один домен
@@ -693,7 +694,30 @@ class Unified:
                 _ln = (getattr(self, "_worst_decision", None) or {}).get("lone_name") if (getattr(self, "_worst_decision", None) or {}).get("lone_harm") else None  # жертва: единственный домен с доказанным вредом, не заблокировавший приём
                 if _ln and _ln in self.domains:  # защита жертвы: без неё вред накапливается по одному домену за приём
                     _ld = self._domain_bytes(_ln, self.domains.get(_ln, {}))  # байты жертвы
+                    if VICTIM_HEAD_STEP and _ld: self._last_vec = None; _, self._victim_vec = self._old_domains_ce_vec(exclude=source)  # вектор CE старых ДО локального шага жертвы
                     if _ld and len(_ld) >= self.model.k + 64: update_gpm_bases(self.model, _ld, self.model.gpm_left); print(f"    GPM protect (жертва): {_ln}", flush=True)  # входы жертвы — в защищённый базис
+                    if _ld and len(_ld) >= self.model.k + 64 and VICTIM_HEAD_STEP:  # локальный шаг жертвы без повтора всей книги: смещение головы по её окнам
+                        from hagi.models.optimal_lm import safe_head_step  # сертифицированный шаг смещения
+                        from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmv  # клип-радиус вреда по домену
+                        _vi = np.linspace(self.model.k, len(_ld) - 1, num=min(256, max(1, len(_ld) - self.model.k))).astype(np.int64)  # равномерные окна жертвы
+                        _ai = np.frombuffer(_ld, dtype=np.uint8).astype(np.int64)  # байты жертвы
+                        _Xv = _t.as_tensor(np.stack([_ai[p - self.model.k:p] for p in _vi]), dtype=_t.long, device=self.model.device)  # входы
+                        _b0 = self.model.b_out.detach().clone()  # смещение до шага
+                        _hs = safe_head_step(self.model, _Xv[:, :-1], _Xv[:, 1:].reshape(-1).to(self.model.device))  # шаг с гарантией по токенам жертвы
+                        if _hs["applied"]:  # шаг сделан — проверить, не вредит ли он остальной книге
+                            self._last_vec = None  # кэш недействителен: модель изменилась
+                            _, _vp = self._old_domains_ce_vec(exclude=source)  # вектор CE старых после шага
+                            _vb = list(getattr(self, "_vec_bounds", [])); _vn2 = list(getattr(self, "_vec_names", [])); _nD2 = max(1, sum(1 for q in range(len(_vn2)) if int(_vb[q + 1]) - int(_vb[q]) >= 32))  # раскладка и число сравниваемых доменов
+                            _harm = False  # доказанный вред какому-либо домену
+                            for q in range(len(_vn2)):  # по доменам
+                                a2, b2 = int(_vb[q]), int(_vb[q + 1])  # срез окон
+                                if b2 - a2 < 32: continue  # мало окон
+                                _dq = _vp[a2:b2] - self._victim_vec[a2:b2]  # разность «после шага − до» (> 0 — вред)
+                                _rr, _tt = _pmv(_dq, c=1.0, n_states=_nD2, delta=0.05)  # радиус и отрицательный хвост
+                                if float(np.clip(_dq, -1.0, 1.0).mean()) - _tt - _rr > self.WORST_TOL_ROLLBACK: _harm = True  # вред доказан
+                            if not _harm: print(f"    шаг жертвы применён: {_ln} eta={_hs['eta']:.3g} ΔCE={-_hs['mean_ce_drop']:+.4f}", flush=True)  # вред остальным не доказан
+                            else: self.model.b_out.data.copy_(_b0); print(f"    шаг жертвы откатан гейтом: {_ln}", flush=True)  # вред остальным доказан — откат
+                        else: print(f"    шаг жертвы не сделан: {_hs['reason']}", flush=True)  # причина отказа
             if regression and USE_GPM and getattr(self, "_recent_worst", None):  # приём откатан по старым: хрупкие домены (наихудшие последних приёмов) — в память GPM (Gradient Projection Memory: task добавляется при забывании; ранние домены защищены в старых осях, новые оси после widen — нет)
                 _protected = []  # защищённые этим шагом
                 _cert = getattr(self, "_worst_cert", {}) or {}  # сертифицированные приросты по именам (TO-CODE 17j: защищать только домены с mean_r − radius_r > tol, иначе ёмкость GPM уходит на шум)

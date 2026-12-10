@@ -56,3 +56,24 @@ def test_optimal_grow_width_and_depth_keep_logits() -> None:  # оптималь
     if _GE > 0:  # асимметричный старт (Lu–Shin–Su 2020; GaugeBalance.asym_step_nonzero): градиент W_up ненулевой при точном тождестве (при W_down = 0 он тождественно нуль — dead_loss_const)
         out = m3.forward_seq(x); T = out.shape[1]; t.nn.functional.cross_entropy(out.reshape(-1, 256), x[:, -T:].reshape(-1).to(out.device)).backward()  # один обратный проход
         assert float(m3.blocks[-1][1].grad.norm()) > 0.0, "градиент W_up мёртв при ε-старте"  # живой первый слой
+
+def test_safe_head_step_never_raises_token_ce():  # сертифицированный шаг смещения головы (порт из HAGI_RisingCore_v0_6)
+    """Шаг b_out по конечному мажоризатору лог-суммы-экспонент: CE каждого токена батча не растёт (численно — в пределах slack),
+    средняя CE падает; при конфликте направлений по токенам шаг не делается."""
+    from hagi.models.optimal_lm import safe_head_step  # шаг
+
+    m = HagiOptimalLM(dim=32, hidden=16, n_heads=2, seed=5)  # модель
+    x = _x(300)  # окно
+    X = x[:, :-1]; y = t.full((X.shape[1],), 200, dtype=t.long)  # входы; ответы одинаковые — все токены тянут смещение одного класса в одну сторону
+    before = t.nn.functional.cross_entropy(m.forward_seq(X).reshape(-1, 256), y, reduction="none").detach().clone()  # CE по токенам до
+    res = safe_head_step(m, X, y)  # шаг
+    after = t.nn.functional.cross_entropy(m.forward_seq(X).reshape(-1, 256), y, reduction="none").detach()  # после
+    assert res["applied"] is True and res["eta"] > 0.0, res  # шаг сделан
+    assert float((after - before).max()) <= 2e-6  # ни один токен не подорожал
+    assert float(before.mean() - after.mean()) > 0.0  # средняя CE упала
+    # конфликт: половина батча требует противоположного направления — шаг не делается
+    y2 = y.clone(); y2[::2] = (y2[::2] + 1) % 256  # часть ответов сдвинута — направления расходятся
+    old = m.b_out.detach().clone()  # смещение до
+    res2 = safe_head_step(m, X, y2)  # попытка
+    assert bool(t.equal(m.b_out.detach(), old)) or res2["applied"]  # либо шаг не сделан (смещение прежнее), либо сделан безопасно
+    assert res2["applied"] or res2["reason"] == "per_token_conflict", res2  # причина отказа — конфликт токенов

@@ -2111,6 +2111,37 @@ def _slot(model, params: list[t.Tensor]):
 _CERT_VIOLATIONS: list = []  # журнал нарушений посылок сертификатов (13h): имя, детали, время; читает selftrace
 
 
+def safe_head_step(model: "HagiOptimalLM", X: "t.Tensor", y: "t.Tensor", safety: float = 0.9, max_step: float = 1.0, numerical_slack: float = 2e-6) -> dict:
+    """Сертифицированный по каждому токену шаг СМЕЩЕНИЯ выходной головы (b_out) при замороженных признаках
+    (порт safe_linear_head_step из HAGI_RisingCore_v0_6). Для фиксированных признаков кросс-энтропия имеет конечный
+    мажоризатор лог-суммы-экспонент: общее направление D = −средний градиент принимается, только если градиент КАЖДОГО
+    токена сонаправлен с ним; шаг ограничен по токенам: eta <= −8·<g_i, D> / ‖D·h_i‖₁². Для смещения признак каждого токена — унитарный вектор,
+    поэтому ‖D·h_i‖₁ = ‖D‖₁ (h_i — унитарный вектор). Гарантия относится к этим признакам и этому конечному батчу, не ко всей книге:
+    после шага нужен внешний гейт по старым доменам. При численном нарушении (прирост CE по какому-либо токену больше
+    slack) — шаг откатывается."""
+    with t.no_grad():  # без графа
+        lg0 = model.forward_seq(X).detach().reshape(-1, model.VOCAB)  # логиты до шага (плоско: токены × словарь)
+        ce0 = t.nn.functional.cross_entropy(lg0, y, reduction="none")  # CE по токенам до
+        p = t.softmax(lg0, dim=-1)  # вероятности
+        g = p.clone(); g[t.arange(y.numel(), device=y.device), y] -= 1.0  # градиент CE по логитам каждого токена
+        D = -g.mean(dim=0)  # общее направление: минус средний градиент
+        align = -(g * D).sum(dim=1)  # −<g_i, D> по токенам: <g_i, средний градиент> (должно быть строго положительным у всех)
+        if not bool((align > 1e-12).all()):  # у какого-то токена направление конфликтует
+            return {"applied": False, "reason": "per_token_conflict", "eta": 0.0, "min_alignment": float(align.max())}  # шаг не делается
+        limits = 8.0 * align / max(float(D.abs().sum()) ** 2, 1e-24)  # предел шага по каждому токену: −8·<g_i, D> / ‖D·h_i‖₁²
+        eta = min(float(max_step), max(0.0, float(safety) * float(limits.min())))  # наименьший предел с запасом
+        if not (eta > 0.0):  # безопасный шаг нулевой
+            return {"applied": False, "reason": "zero_safe_step", "eta": 0.0}  # не делается
+        old = model.b_out.detach().clone()  # старое смещение
+        model.b_out.data.add_(D.to(model.b_out.dtype), alpha=eta)  # шаг
+        ce1 = t.nn.functional.cross_entropy(model.forward_seq(X).detach().reshape(-1, model.VOCAB), y, reduction="none")  # CE после
+        worst = float((ce1 - ce0).max())  # наибольший прирост CE по токену
+        if worst > numerical_slack:  # численное нарушение гарантии
+            model.b_out.data.copy_(old)  # откат
+            return {"applied": False, "reason": "numeric_guard_rollback", "eta": eta, "max_ce_increase": worst}  # не применено
+        return {"applied": True, "reason": "per_token_safe", "eta": eta, "max_ce_increase": worst, "mean_ce_drop": float((ce0 - ce1).mean())}  # применено
+
+
 def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # проверка посылки сертификата в рантайме (13h)
     """Каждая числовая граница из теоремы обёрнута проверкой посылок. Нарушение -> запись в журнал (не исключение:
     цикл важнее) и False — вызывающий код обязан ответить HOLD (не применять границу)."""
