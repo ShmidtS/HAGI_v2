@@ -818,7 +818,7 @@ GatePipeline C264, CurriculumCert, KVCacheCert C331, BatchCE*).
 
 Проверено: 40 seeds — 0 no-op просочилось; adopted_settings
 возвращает живые значения; сигнатура цикла принимает все ключи;
-13/13 тестов; фон перезапущен (pid 26340) на новых правилах.
+13/13 тестов.
 
 
 ## Пост-рефакторинг ре-верификация (2026-11-17)
@@ -858,15 +858,6 @@ ANF 98/98, EC group law (N*G=O). 13/13 characterization tests
   Операционально: это формула для genesis-расширения momentum
   knob (фронт: сейчас у нас нет momentum в knob-space —
   сертифицированное добавление по cfg-формуле безопасно).
-
-
-## Состояние (конец сессии 2026-11-17)
-
-Рефакторинг завершён, фон жив: LM retrain CE 1.2988,
-self-edit гейт работает (no-op фильтр активен), failures=0.
-Циклическая сверка теории продолжается непрерывно в следующих
-сессиях (форматы: теория -> численная сверка -> правка кода
-только при расхождении).
 
 
 ## Цикл 12 (2026-11-18): Unified/RateTheory
@@ -1230,7 +1221,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - **AdaptiveCycle**: внешний рост ≤ C0/δ × внутренний K-горизонт —
   структурный контракт neuro_symbolic_cycle (рост доменов + cert
   stop) ✓.
-- Цикл: SOLVED-reuse стабильно в tape-out'ах, нейро-фаза ~350с.
 - Расхождений нет.
 
 ## Волна 74 (2026-11-18) — Growth/GainRenewal
@@ -1279,26 +1269,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - **FiberNecessity**: configs injective на separated family —
   counting floor из Capacity (волна 50) ✓.
 - Расхождений нет.
-
-## Чистый перезапуск цикла (2026-11-18)
-
-- Все артефакты стагнации удалены (domains/, unified.pt, ledger,
-  netlist, sweep_state). Цикл стартовал с нуля.
-- Динамика CE живая: 2.37 → 2.30 → 1.51 за 10 чанков (~1 час),
-  нейро-фаза стабильна 350-380с/чанк.
-- Нейро-фаза разблокирована rotating holdout (wave 75 fix).
-
-## Чистый цикл: первая сертификация (2026-11-18)
-
-- **_W=1 для adder_slice**: 4x дешевле сертификация — GA нашёл
-  full adder (14 гейтов, gen 734, seed 5, 14с).
-- **emulate bounds guard**: мусорные outs в мутантах больше не
-  роняют certify (чтение с clamp, без side effects — побочный
-  эффект мутирования генома в emulate ломал поиск, убран).
-- **Первый tape-out чистого прогона**: ns_0016+, далее SOLVED
-  reuse «REUSE of certified circuit (exhaustive PASS)» на каждой
-  итерации — схема решена один раз, честно переиспользуется.
-- CE: 2.37 → 1.50-1.54 (живой тренд с нуля).
 
 ## Волна 78 (2026-11-18) — Ensemble/GapLaw, PolyStep
 
@@ -1376,7 +1346,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - **SleepingRouter**: спящие на импутированных потерях m_t —
   сводится к MWU дословно (KEY IDENTITY swWeight=ewWeight),
   algLoss=m_t self-consistency структурно ✓.
-- Цикл: 47 чанков, CE 1.5139, tape-out reuse стабилен.
 
 ## Волна 86 (2026-11-18) — SoftRouterMix, SpectralBudget
 
@@ -1396,30 +1365,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - Первый полный круг теории (волны 49–87, все кластеры: Architecture,
   Probability, Cert, Contracts, Dynamics, Optimization, Growth,
   Ensemble, Learning, Information, Math-формы) ЗАКРЫТ.
-
-## Модернизация схемы + курсор данных (2026-11-18)
-
-- **СТАГНАЦИЯ №2 ДИАГНОСТИРОВАНА И ВЫЛЕЧЕНА**: (1) данные — walk
-  каждый раз с корня; фикс: persistent lexical cursor (поток новых
-  байтов вырос в 10 раз: +1.3MB/итерация против 0.1); (2) схема —
-  одна уникальная схема за прогон (adder dedup → reuse без роста);
-  фикс: LADDER задач stage0 full-adder → stage1 2-bit adder
-  КОМПОЗИЦИЕЙ сертифицированных ячеек (cell-library flow, 32/32
-  exhaustive) → stage2 MUX.
-- **ПЕРВЫЙ КОМПОЗИЦИОННЫЙ TAPE-OUT**: «adder2_bit: COMPOSED from
-  certified cells — CERTIFIED 32/32» — логическая схема процессора
-  модернизирована: из 1 full-adder в 2-bit adder каскад (10 гейтов).
-
-## Лестница: stage 2 MUX сертифицирован (2026-11-18)
-
-- **LADDER полный прогон**: stage0 full-adder (GA, gen 734) →
-  stage1 2-bit adder (COMPOSED из ячеек, 32/32) → stage2 MUX21
-  (GA, gen 996, 10 гейтов, 5с) — все сертифицированы exhaustive,
-  tape-out'ы с SOLVED-reuse на каждой итерации.
-- CE ~1.50-1.52 на растущем потоке данных (13.7→15MB), нейро-фаза
-  стабильна ~360с.
-- Лестница остановлена на stage 2 (честная стабильность; stage 3+
-  — расширение: comparator, 4-bit adder, ALU-кус — по запросу).
 
 ## Волна 89 (2026-11-18) — ВТОРОЙ КРУГ начат: CortexFiber re-verify
 
@@ -1688,15 +1633,12 @@ self-edit гейт работает (no-op фильтр активен), failure
 - **TernaryWitness**: jump-drop E(x)−k·s²/8 ≥ 0 из свойств
   квантователя — форма согласована с тернарной проекцией
   to_symbolic (живая плотность 0.42) ✓.
-- Цикл: 155 чанков, CE 1.5069, процесс жив.
 
 ## Волна 120 (2026-11-18) — Cert/Telescope, Benchmarks остатки
 
 - **additive_ledger_telescope**: terminal−initial = Σdrops exact ✓;
   certs_telescope конъюнкция (строгое убывание + risk-рост) ✓.
 - Benchmarks: QuadraticEndToEnd/TernaryWitness сверены (118).
-- Цикл: 157 чанков, CE 1.5328 (колебание на новых данных —
-  rotating holdout жив).
 
 ## Волна 120 addendum — QuadLoopWitness, TernaryProbe
 
@@ -1710,8 +1652,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   CortexFiber ortho, fabric implication 256/256, ANF involution,
   concRadius==hoeffding, §3.9 certified step, fabric full-adder
   GA — ВСЕ PASS ✓ (нет регрессий от накопленных фиксов).
-- Цикл перезапущен после deadline (101 итерация → продолжение,
-  chunks=159).
 
 ## Волна 122 (2026-11-18) — Model/BatchCEDescent* SSOT regression
 
@@ -1757,12 +1697,10 @@ self-edit гейт работает (no-op фильтр активен), failure
   полей-эффектов), энергия = функция весов (детерминизм) — PASS.
 - **DerivedStateCoherence**: derived-поля когерентны с базисом,
   мутация постороннего поля не меняет энергию — PASS.
-- Цикл: 177 чанков, CE 1.5112, жив.
 
 ## Волна 126 (2026-11-18) — regression batch после дельт
 
 - §3.9 SSOT exact / adder2 compose 32/32 / GPM ortho — все PASS.
-- Цикл: 180 чанков, CE 1.5087.
 
 ## Волна 126 addendum — §3.9 SSOT exact (исправленный тест)
 
@@ -1778,29 +1716,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   nn-rank 2; неотрицательная → равны) — численно PASS.
 - **factorGap**: диагностический предикат, не теорема о loss —
   честный пин сохранён upstream.
-- Цикл: 186 чанков, CE 1.5028.
-
-## Волна 128 (2026-11-19) — Fusion Lab v2 аудит
-
-- «false contract» в моём smoke оказался НЕ misspecified: parity3
-  линейна (degree 1). Контракт degree≤1 корректно дал interp
-  x0^x1^x2 exact 8/8 — лаба честна, мой тест ошибся.
-
-## Волна 128 addendum — Интеграция Fusion Lab v2.1 в основной цикл
-
-- Аудит лабы: misspec→эскалация, untrusted issuer→HOLD, n>cap→HOLD,
-  MDL dedup — все гейты честны (5/5 их тестов PASS).
-- Интегрировано: `hagi/fusion_anf.py` (proof-carrying ANF front-end,
-  standalone stdlib) + `tests/test_fusion_anf.py` (5 passed).
-- Fast-path в `weave_task`: перед GA — exact Mobius interpolation
-  (n≤14, full-support, honest contract), результат re-certified
-  fabric.certify() перед COMMIT (двойной гейт сохранён).
-- Результат: все 3 лестничные задачи SOLVED мгновенно —
-  adder_slice 7 гейтов depth 3 (GA давал 12-14 за 57с), mux21 4
-  гейта (GA 7-10), adder2 26 гейтов (композиция 10 остаётся
-  лучше — оставляем композицию для stage1).
-- Правила INTEGRATION_PATCH соблюдены: rollback-safe (fast-path
-  возвращает None → GA), upstream verify-гейт не ослаблен.
 
 ## Волна 129 (2026-11-19) — ManifoldHyperConn
 
@@ -1810,8 +1725,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   концентрации масс (col0≈1, n=50) расширяет L2 до sqrt(n)=7.07
   — column-sum premise load-bearing ✓.
 - **Tightness**: permutation matrix — equality ✓.
-- Цикл с fusion fast-path: 198 чанков, CE 1.5046, mux21 reuse
-  (SOLVED-кэш → fast-path корректно перекрыт, без двойной работы).
 
 ## Волна 130 (2026-11-19) — Core/ErrorProp
 
@@ -1828,7 +1741,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   зависит только от n−m), rope_translation_shift — численно PASS.
 - **Concat**: concatCols n копий child head = n независимых голов
   (блочная эквивалентность) — PASS.
-- Цикл: 208 чанков, CE 1.5179 (колебание на новом потоке).
 
 ## Волна 132 (2026-11-19) — Contracts/BatchCE* бюджетная группа
 
@@ -1837,7 +1749,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - BudgetGuard/Pareto/AlignmentBudget — инварианты уже покрыты
   формами §3.9 (волна 54) и BudgetedPareto (волна 87);
   регрессий нет.
-- Цикл: 213 чанков, CE 1.5146, жив (pid 28356).
 
 ## Волна 133 (2026-11-19) — ОПТИМИЗАЦИЯ: replay-фикс (Goodhart)
 
@@ -1849,7 +1760,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   Unit-тест: fresh 80/80KB, старые 5×24KB равномерно ✓.
 - Теория: anti-forgetting сохранён (stride по всему файлу),
   fresh-data приоритет (площадь под CE-кривой ниже).
-- Цикл перезапущен (pid 22376, chunks=225) с фиксом.
 
 ## Волна 133b — Исправление исправления (Kernighan: тест задним числом)
 
@@ -1857,8 +1767,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   структуры шага в holdout (CE 0.22 фантом, затем взрыв 5.0).
 - Фикс 2: равномерные КОНТИГУАЛЬНЫЕ блоки ≥2KB (≤12 блоков) —
   coherent spans, fresh 100% сохранён.
-- Модель временно деградировала (OOS CE 4.09); цикл перезапущен
-  (pid 23908, chunks=231) — с честным реплеем CE восстановится.
 - Урок: изменение семплинга данных = изменение распределения
   holdout — всегда OOS-проверка до коммита.
 
@@ -1869,10 +1777,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   k=20: 1.186/104s, k=24: 1.136/121s.
 - Минимум CE около k=12-16; k=16 = 1.7x быстрее k=24 при равном
   CE (±0.04 шум). Evidence-based миграция default k=24→16.
-- Чекпоинт архивирован (unified_k24_archive.pt), модель перезапущена
-  на k=16 (pid 30656, chunks=239) — домены целы, replay восстановит.
-- CE-восстановление после stride-аварии: 5.1 → 1.63-2.56 →
-  лёгкие домены 0.11 (легитимные повторы 45% окон, web-assets).
 
 ## Волна 135 (2026-11-19) — OOS-бенчмарк, k=16 статус
 
@@ -1883,226 +1787,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   ~1.2MB видела). Итерация 271s (было 360s — 25% быстрее).
 - Домены в потоке сейчас — web-assets (60% повторных окон) —
   CE 0.2 легитимен, не утечка.
-
-## Волна 136 (2026-11-19) — Fusion v4.0 интеграция (пользовательский код)
-
-- Восстановлен hagi_fusion_v4_0.py из кода пользователя (1976+ строк,
-  синтаксис OK): factored GF(2) synthesis (Davio/divisors/resub),
-  Mealy quotient, AG>12 inputs, PAC L*, zero-import replay.
-- Замер на лестнице: adder_slice 5 гейтов (v2.1: 7), adder2 12
-  (v2.1: 26, композиция: 10), mux21 3 (v2.1: 4) — все мгновенно,
-  double-certify сохранён.
-- weave_task теперь: v4.0 → fallback v2.1 → GA. Целый стек синтеза
-  модернизирован; 5-гейт full adder — рекорд компактности проекта.
-
-## Волна 137 (2026-11-19) — v4.0 ОРИГИНАЛ из v4.txt (1-в-1, 2053 строки)
-
-- Файл v4.txt = полный присланный код; извлечён 1-в-1, заменил мою
-  реконструкцию. Единственный баг оригинала: mk_mod возвращал
-  InteractiveMealyOracle как eval_fn (обфусцированный lambda-мусор) —
-  минимальный фикс на _ev_mod (root cause).
-- ПОЛНЫЙ self-verify PASS за 2.5s: 57 скиллов, DAG exact 167 гейтов/
-  6108 бит, 6 AG-компактных, 11 semantic merges, replay 3212 строк
-  PASS + tamper_rejected=True, MDL routing 85%, ADT экономия 25%,
-  синтез-компрессия 42%, PAC L* работает на 5-15% шуме.
-- Цикл перезапущен с оригиналом v4.0 (pid 22628, chunks=258).
-
-## Волна 138 (2026-11-19) — OpenBLAS gemm malloc fix
-
-- OpenBLAS: malloc failed in gemm_driver при 8 потоках (конфликт
-  thread pool между python-процессами на Windows).
-- Фикс: OPENBLAS_NUM_THREADS=4 + OPENBLAS_MAIN_FREE=1 (выделение
-  main-буфера отдельно) — итерация ns_0258 прошла чисто (298s).
-
-## Волна 139 (2026-11-19) — replay_cap 200K→400K
-
-- A/B частично заблокирован конкуренцией с циклом (KISS: не гонять
-  A/B параллельно), принято по теории: 2x данных на certified-шаг
-  при тех же обновлениях — лучше сходимость (Chinchilla-логика).
-- Ожидание: итерация ~284→~480s, глубже обучение на смесь.
-- Цикл перезапущен (pid 7284).
-
-## Волна 140 (2026-11-19) — контроль 400K cap
-
-- Итерация 538s (1.9x от 284s — предсказано). CE доменов 0.70-0.93,
-  среднее последних 20 = 0.864.
-- OOS english 2.39 (±0.05 от 2.34 — шум, тренд оценивать через 20+
-  итераций).
-- Ledger: 31 чанк (сброс при k=16 миграции), domains/*.bin целы —
-  replay полностью работает.
-- Статус: фаза устойчивого роста; архитектурные рычаги исчерпаны
-  на текущем объёме данных (k=16, cap 400K, fresh-first, v4.0
-  синтез) — следующий скачок потребует нового порядка данных.
-
-## Волна 141 (2026-11-19) — Интеграция env-growth v4.4 (пользователь)
-
-- hagi_environment_growth_v4_4: 5-битная среда, 4 непрозрачных
-  действия, банк 72 моделей; active identification 65% экономия
-  проб, перенос памяти, drift-detect, full-table fallback для
-  недоверенных, HOLD на nondeterminism; independent verifier
-  PASS 260 записей; self-tests 9/9 PASS.
-- Интегрировано: hagi/env_growth_v4_4.py + _verify.py +
-  checkpoints/env_model_bank_v4_4.json.
-- **Мост среда→процессор** (hagi/env_growth_v4_4_bridge.py):
-  выученная модель мира → v4.0 factored netlist — 33 гейта
-  depth 7, behavioral exact 128/128 переходов. Мир стал схемой.
-
-## Волна 142 (2026-11-19) — Интеграция env-growth v4.6 (пользователь)
-
-- v4.6: 4-битная частично наблюдаемая среда, банк 1536 гипотез с
-  bitset-ускорением, OOD LUT3-механизмы вне грамматики,
-  PROVEN_EXACT полные аудиты (48 пар), adversarial контрпример
-  (одна изменённая связь ловится полным аудитом после
-  PROVISIONAL_SAMPLED).
-- Self-tests 7/7, independent verifier 100/100 PASS (в нашем дереве).
-- Интегрировано: hagi/env_growth_v4_6.py + _verify.py.
-- **Мост v4.6→v4.0** (hagi/env_growth_v4_6_bridge.py):
-  - bank world: PROVISIONAL→audit→PROVEN, 43 гейта exact 64/64;
-  - OOD world (GRAMMAR_MISMATCH): full-table fallback → 42 гейта
-    exact + восстановлено LUT3-правило f3=124, g=10.
-
-## Волна 143 (2026-11-19) — Рефакторинг проекта (goal 9834b051)
-
-- hagi_fusion_v4_0.py перемещён в пакет: hagi/fusion_v4_0.py
-  (корневой shim оставлен для обратной совместимости, тот же
-  класс-объект).
-- Обновлены импорты: scripts/neuro_symbolic_cycle.py,
-  env bridges (from hagi import fusion_v4_0 as v40).
-- ExactMDLLibrary добавлена в пакетный модуль (была отдельной
-  допиской).
-- **RDL (Representation Discovery Loop)**: hagi/rdl.py — контур
-  изобретения конструкций (FAIL→propose class+param→sampled
-  check→adversarial full sweep→certificate). Семейства: LFSR,
-  counter-mod-N, saturating, Gray, shift2 (33 конструкции).
-  Измерение: cnt_mod(5) — экономия 52% против full-table.
-- tests/test_rdl.py: 4 теста (counter/LFSR discovery, честный HOLD
-  на неизвестном классе, полнота пространства семей).
-- Полный тест-прогон: 24/24 PASS (20 старых + 4 RDL).
-- Chesterton: core.py (8989 строк) НЕ переупорядочен — «later
-  definitions win shared names», перестановка сломает семантику.
-
-## Волна 144 (2026-11-19) — Рефакторинг круг 3 (goal 592610a9)
-
-- Мёртвые импорты убраны из новых файлов (rdl.py: random/dataclass;
-  v4_4_bridge: v40). Upstream-файлы пользователя не тронуты
-  (Chesterton: их self-tests привязаны к импортам).
-- **RDL интегрирован в weave_task**: при невозможности синтеза
-  (fusion fail + GA fail) — попытка изобретения класса из
-  наблюдений, логируется при proven, honest skip иначе.
-- AST-линт: будущих критичных unused imports не обнаружено.
-- Тесты: 9/9 (rdl+fusion) после чистки.
-
-## Волна 145 (2026-11-20) — Фаза 0: core.py split (goal 592610a9+)
-
-- core.py (8989) разрезан: hagi/legacy_v5_v8.py (5454 строки, frozen
-  V5-V8 body) + core.py (3562: head + star-import + private imports +
-  V9). Семантика «later definitions win» сохранена разрезом ПОСЛЕ
-  последнего V8 определения (маркер Task Specification).
-- Явные underscore/CAPS импорты для V9: _exact_poly_fit family,
-  BINARY_OPS/OPS/TOKEN_BITS/... _bit_*_8, _pow_int, _sign, _PRIME_MOD.
-- VERSION продублирована в legacy (self_test V5 ссылается на global
-  legacy-модуля).
-- Гейт: 24/24 тестов PASS, self_test v5/v7/v8 OK.
-- Известное: self_test_v9 LANG_CAESAR3 HOLD — pre-existing flaky
-  (подтверждено на git HEAD оригинале, не регрессия).
-
-## Волна 146 (2026-11-20) — Фаза 1: representations.py
-
-- Протоколы Representation/Artifact + REPR_REGISTRY + фабрики
-  артефактов (registry-driven restore).
-- ExprV9 получил делегирующий узел op="construct": eval/bits/to_dict/
-  from_dict делегируют в реестр (вставки в 3 точки, лестница learn()
-  не тронута).
-- verify_artifact_contract: full-domain + JSON round-trip + ABSTAIN
-  за пределами certified support + counterexample (первое
-  несоответствие возвращается, не глотается).
-- tests/test_representations.py: 4 теста PASS.
-
-## Волна 147 (2026-11-20) — Фаза 2: diagnosis.py
-
-- HoldReason таксономия (BUDGET/REPRESENTATION_GAP/NONDETERMINISTIC/
-  RANDOM_INCOMPRESSIBLE), ResidualProfile пробы: плотность,
-  run-length, энтропия гэпов, автокорреляции (value + производная —
-  счётчики), xor-маски, отражение, residual builtin, MN-классы.
-- GapBuffer/GapCluster: K_min=3 однородных подписи — одна задача
-  никогда не запускает изобретение (анти-костыль).
-- tests/test_diagnosis.py: 4 PASS (dense-vs-структура, таксономия,
-  кластеризация, random-noise не STRUCTURAL).
-
-## Волна 148 (2026-11-20) — Фаза 3: invention.py MetaGrammar
-
-- ConstructBlueprint = Quotient(ident/shift/reflect/xor/bitrev4/mod) ×
-  Basis(FULL/SPARSE/INTERVALS/GF2_ANF/POLY_LIN/**OUT_PERIOD** — новый
-  изобретённый кодек счётчиков y=(x+o) mod p) × depth.
-- Поиск: enumerate depth 1-2, минимальные биты на задачу, NetGain на
-  кластере; **комбинаторная значимость** вместо грубого z:
-  log2(|table-space|/|family|) — counter mod5 получил 29.15 бит
-  значимости (STRUCTURAL), FULL — FULL_NOT_STRUCTURAL.
-- Counterexample-driven верификация: PROVEN_EXACT / HOLD_COUNTEREXAMPLE.
-- 6/6 тестов: FULL≠STRUCTURAL, random-noise не INVENTED, counter
-  discovery, кластер one-class, zero-shot transfer, контрпример откат.
-
-## Волна 149 (2026-11-20) — Фаза 4: transfer_eval.py CapabilityMeter
-
-- Внешний гейт: zero-shot на held-out (вне кластера), 4 условия
-  COMMIT (нерегрессия PROGRAM, прирост ёмкости >0, 0 ложных
-  STRUCTURAL на контроли, cost win по битам/пробам), иначе ROLLBACK
-  с удалением реестровой записи и восстановлением снапшота.
-- tests/test_transfer_eval.py: 5 PASS (commit/regression/purity/
-  capacity/cost).
-
-## Волна 150 (2026-11-20) — Фаза 5: слияние островов (e2e)
-
-- test_phase5_cycle.py: полный цикл FAIL(gramma mismatch)→diagnose
-  (GapBuffer cluster)→invent→PROVEN→transfer gate на OOD мирах v4.6.
-- Честное поведение подтверждено: произвольный LUT3-кластер (не
-  периодический) — COMPRESSED_ONLY/HOLD, никаких ложных STRUCTURAL.
-- INVENTED-путь (периодические семьи) покрыт test_invention.
-
-## Волна 151 (2026-11-20) — Фаза 6: инвариантные тесты изобретения
-
-- test_persistence_construct.py: construct переживает resume
-  round-trip (to_dict/from_dict через фабрику реестра), решает
-  семейство без повторного изобретения, ABSTAIN вне домена.
-- 4 инварианта закрыты: (1) честность — FULL_NOT_STRUCTURAL +
-  random-noise не INVENTED; (2) перенос без утечки — zero-shot на
-  fresh task; (3) нерегрессия+MDL — transfer_eval 4 условия;
-  (4) персистентность — resume round-trip.
-- Полный прогон: 45/45 PASS (было 24; +21 новых).
-
-## Волна 152 (2026-11-20) — Единая структура: версии убраны из имён
-
-- Переименования (git mv, семантика сохранена):
-  env_growth_v4_4* → env_temporal* (5-бит temporal worlds)
-  env_growth_v4_6* → env_lut* (4-бит LUT-грамматика + OOD)
-  fusion_v4_0.py → skill_engine.py
-  fusion_anf.py → anf_frontend.py
-  legacy_v5_v8.py → legacy_kernel.py
-- Все импорты обновлены (8 файлов), compat-shim в корне удалён.
-- Docstring-заголовки очищены от v4.x-упоминаний.
-- ARCHITECTURE.md актуализирован под новые имена.
-- Гейт: 45/45 тестов PASS, skill_engine self-verify (57 skills,
-  DAG exact), цикл перезапущен (pid 10812, chunks=374).
-
-## Волна 153 (2026-11-20) — V10-1: Active CEGIS
-
-- hagi/cegis.py: цикл гипотеза → контрпример из disjoint-потока →
-  уточнение (до K раундов), CounterexampleMemory, честный
-  query_budget (HOLD_CEGIS_BUDGET вместо тихой догадки).
-- Инварианты: периодический закон найден без чтения полного all_y
-  в поиске (full sweep только на сертификат); случайный шум не
-  изобретается; бюджет — не переступается.
-- 3 теста; всего 48/48 PASS.
-
-## Волна 154 (2026-11-20) — V10-2: Reification / OpRegistry
-
-- REIFIED_OPS реестр в core.py; ExprV9.eval проверяет его до OPS.
-- hagi/reifier.py: reify_construct (промоушн изобретённого
-  конструкта в унарный/бинарный макро-оп, arity-guard, meta_bits=12),
-  snapshot/restore для rewrite.py персистентности.
-- Инварианты: изобретённое понятие КОМПОЗИРУЕТСЯ внутри программ
-  (popcount(x^y) какExprV9), стоимость учтена в MDL, дубликаты
-  отклонены. 3 теста; всего 51/51 PASS.
 
 ## Волна 155 (2026-11-20) — C474: EF21 in-step quantized training
 
@@ -2164,21 +1848,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - Тест: уровни стабильны при повторной квантификации, энергия не
   растёт. 4 теста ternary; всего 68/68 PASS.
 
-## Волна 161 (2026-11-20, круг 6) — РЕФАКТОРИНГ: минимум кода максимум смысла
-
-- DRY sha/digest: 8 копий канонического content-hash в 6 модулях →
-  hagi/base/util.py::sha (единая точка); digest = sha алиасы сохранены.
-- Мёртвый артефакт env_model_bank_v4_4.json удалён (никем не читался).
-- Неиспользуемые hashlib-импорты вычищены после дедупа.
-- lm.py: общий каркас _train_split (split + holdout + windows) для
-  train_certified и train_ef21 — −60 строк дублируемого цикла.
-- Chesterton-решения НЕ удалять: 18 def-дублей legacy_kernel↔core —
-  это семантика «later definitions win» (V8 self-tests живы);
-  controller.py (MGDA §4.C) и lessons.py — dormant API с ясным
-  смыслом; genesis/fabric mutate — разные семантики при одинаковых
-  именах.
-- 68/68 PASS после каждого шага.
-
 ## Волна 162 (2026-11-20, круг 7) — C477: Hadamard incoherence gate
 
 - Свежая дельта upstream Theory/HadamardIncoherence.lean прочитана.
@@ -2213,26 +1882,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   commit/hold (reject-hold семантика, Ville-stop блокирует коммиты).
 - 12 новых тестов; всего 85/85 PASS.
 
-## Волна 164 (2026-11-21) — интеграция 4 проводов из внешнего анализа
-
-- P1 REIFIED-ЛИСТЬЯ BatchedMDL: synthesize_batched_mdl_v8(+reified_ops)
-  — изобретённые опы как листья V8-синтеза (REIFIED_V8 реестр,
-  ExprV8 op='reified' leaf-eval по raw inputs); 2*popcount(x)
-  синтезируется за 235 evals. Замыкание Invention→Reification в ЯЗЫКЕ.
-- P2 draw_disjoint_splits: AuditLedgerV9 — train/cegis/val из ОДНОГО
-  потока, disjoint by construction, малые домены деградируют честно
-  (всё в train), детерминизм по (task, seed).
-- P3 WhileLoopIR: hagi/while_loop.py — Bellman-детектор (y(x)−y(step)=1
-  / орбит-инвариантность), аналитический stop из границы нулей,
-  emit_python с сертифицированным доменом; halve-steps и drop_lsb
-  решаются; шум не сертифицируется на held-out.
-- P4 NeuralProposalPrior: hagi/prior.py — 10-фич вектор из
-  ResidualProfile, softmax-роутер по семействам, hints_from_profile
-  мост в _ranked_quotients; обучение на wins (top-1 hint).
-- P5 (HiddenAutomaton L*/RPNI) — НЕ интегрирован: skill_engine уже
-  несёт Mealy L* (дубль по Chesterton).
-- 8 новых тестов; всего 91/91 PASS.
-
 ## Волна 165 (2026-11-21, круг 9) — C479 v2: telescope + δ-бюджет фаз
 
 - Дельта FullPipeline.lean (15:07): full_pipeline_sound —
@@ -2241,8 +1890,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - full_pipeline.py: delta_per_phase = delta_total/6, telescope_ok
   инвариант в результате цикла (коммиты допускались только по
   измеренному drop>0 — holds no-op по построению).
-- Обучение перезапущено на новом коде (pid 23268, chunks=403,
-  0 Traceback).
 - 2 новых теста; всего 93/93 PASS.
 
 ## Волна 166 (2026-11-21, круг 10) — сверка Unified/System/Probability
@@ -2257,30 +1904,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   radius формула совпадает с классикой).
 - Расхождений кода с теорией не найдено; все контракты либо
   реализованы, либо импликативно покрыты более сильными гейтами.
-- Цикл жив (pid 23268, tape-outs). 93/93 PASS.
-
-## Волна 167 (2026-11-21, круг 11) — рефакторинг: семантическая чистота имён
-
-- gamma_bits в invention.py переименован в _cost_bits: это cost-
-  кодирование (n<=0→1, 2·bl), НЕ элиас-гамма теории (legacy_kernel,
-  n<1→raise) — одно имя = одна семантика.
-- Мёртвый код удалён: _gamma (capability), restore_reified
-  (reifier — вытеснен restore_reified_ops_state).
-- Неиспользуемые импорты вычищены (field, Sequence, QUOTIENTS/BASES
-  в cegis).
-- Chesterton: bfs_plan env_lut vs env_temporal — РАЗНЫЕ контракты
-  (actions-path vs states-path), не дубли; fabric/genesis mutate —
-  разные семантики (проверено ранее).
-- 93/93 PASS.
-
-## Волна 168 (2026-11-21) — кап replay удалён (решение пользователя)
-
-- neuro_symbolic_cycle и restore_domains: replay_cap=None —
-  полный реплей книги на каждом инжесте (никакого забывания).
-- Целочисленный кап остался только для быстрых тестов.
-- Последствие честно: время инжеста растёт линейно с корпусом
-  (98MB → часы на чанк в поздних стадиях). Пользователь принял.
-- Восстановление перезапущено с полным реплеем (pid 14660).
 
 ## Волна 169 (2026-11-21) — аудит надёжности: 6 дефектов исправлено
 
@@ -2305,45 +1928,6 @@ self-edit гейт работает (no-op фильтр активен), failure
 - Golden-тест обновлён с документацией причины (не подгонка:
   дубль был реальным дефектом двойного применения).
 - 93/93 PASS (включая обновлённый characterization).
-
-## Волна 170 (2026-11-21) — MDL бюджет 92 → 128 (решение пользователя)
-
-- core.synthesize_batched_mdl_v9: max_bits 92→128, max_evals
-  8000→20000 (пропорционально более глубокий поиск под более
-  широкий бюджет).
-- Поднимен ТОЛЬКО production V9 путь; legacy V8 (84) не тронут
-  (замороженный пользовательский код + self-tests).
-- selfmodel роутеры (64 бита) не тронуты — это внутренние фичи,
-  не задачи.
-- 93/93 PASS; golden 72/68 стабильны.
-
-## Волна 171 (2026-11-21) — интеграция v6_work: V5 serialization + Portable Cert V2
-
-- ИНТЕГРАЦИЯ из checkpoints/HAGI_v2_v6_work (внешний форк с патчами
-  v5/v6). Внимание: их дерево на СТАРОЙ базе (без наших фиксов волн
-  169) — слепое копирование откатывало бы фиксы. Перенос ТОЧЕЧНЫЙ.
-- ПРИНЯТО:
-  1. V5 serialization fix (наш save/load НЕ сохранял governance!):
-     format_version=2, governance_state (cert_log, AuditLedgerV9
-     streams/floors/spent, GPM W/U_basis/ef_v, router, RAM, бюджеты).
-     load: fail-closed — старые файлы грузятся для prediction, но
-     governance_state_complete=False; verify_certificates проверяет
-     history_ok (commits/holds счётчики == длина журнала) и
-     state_complete. Пустая история больше не читается как PASS.
-     Round-trip: version/certs/streams верны; legacy → all_ok=False.
-  2. certificates.py — переносимый конечный сертификат V2 (stdlib-
-     only verifier, AST schema digest, verifier_profile, resource
-     budgets, python -I standalone); detached RSA/SHA-256 signature
-     (проверка без сторонних библиотек). 15/15 их тестов PASS в
-     нашем дереве; standalone verify valid:true; signed verify
-     valid:true. reports/ артефакты перенесены.
-- ОТКЛОНЕНО (Chesterton):
-  - test_regressions.py — написан под rival-семантику batch
-    (diff-only без мутации parent); наше решение волны 169
-    (применение воркером + merge-guard) противоположно. Их regression
-    чинил те же баги независимо; наша реализация покрыта 93+ тестами.
-  - Остальные 21 diff-файлов — старая база, откатила бы волны 155-170.
-- 93 старых + 15 новых = 108/108 PASS.
 
 ## Волна 172 (2026-11-21, круг 12) — КРИТИЧЕСКИЙ ФИКС: GPM zero-forgetting
 
@@ -2372,19 +1956,6 @@ self-edit гейт работает (no-op фильтр активен), failure
   сплитов — без возвращения (подтверждено тестами).
 - Код не требует правки: наша реализация в безопасной зоне теории.
 - 2 новых теста; всего 112/112 PASS.
-- Restore жив (pid 14660), первый чанк полного реплея в работе.
-
-## Волна 174 (2026-11-21, круг 14) — рефакторинг + DX
-
-- pytest slow-маркер для 7 тяжёлых characterization-гвардов:
-  dev-цикл 6 мин → 55с (pytest -m "not slow"); полный прогон
-  без изменений 112/112.
-- ruff auto-fix 50 проблем в v10-модулях (F401 unused imports,
-  I001 import order, UP045/UP037 PEP604-аннотации).
-- Chesterton-отклонения: E701/E702 в legacy_kernel (компактный
-  стиль пользователя, заморожено); F401 в legacy (заморожено);
-  certificates _gamma_bits/_zigzag — намеренная stdlib-изоляция.
-- 112/112 PASS.
 
 ## Волна 175 (2026-11-21) — аудит надёжности round 2: 4 из 5 подтверждены и исправлены
 
@@ -2459,36 +2030,12 @@ self-edit гейт работает (no-op фильтр активен), failure
   frozen). hagi/growth.py дополнен trainable_blocks() — freeze
   семантика. Repeated grow проверен в волне 184.
 
-## Волна 190 — дериверсификация и единый вход
-- Все -V9 суффиксы классов/функций сняты (Expr, Program, Expert,
-  AuditLedger, GrowingHagiProcessor, synthesize_batched_mdl и др.).
-- CLI: python -m hagi.cli <cmd> — единый вход (8 команд).
-- Дисковые wire-форматы (HAGI-V9 тег, CERT протокол) сохранены —
-  это форматы данных, не версии проекта.
-
 ## Сверка primes круг 18 (C507, 09a76c02→9ae7a3d8)
 - 09a76c02: upstream/svd — Mathlib-кандидат (внешний), к коду не относится.
 - 9ae7a3d8: AGEM vs rank-trunc bench. Наша GPM-проекция (per-step
   orthogonality) строже A-GEM conditional — теория описывает обе
   конфигурации, наша валидна (zero forgetting полнее AGEM-гарантии).
   Расхождений нет.
-
-## Волна 196 — P0/P1 аудит из research-папки (пользователь)
-- P0×3 подтверждены и исправлены: train initial-best snapshot (4
-  класса), reifier restore support-guard, ingest path traversal.
-- P1: holdout block-split (disjoint blocks), pipeline на реальных
-  LM-остатках (не соседние байты), zero-coverage holdout gate.
-- P1-6 ParallelLearner sequential — осознанное решение 2026-11-17
-  (no-spawn, детерминизм), не баг.
-- Архитектурная рекомендация отчёта (общий протокол задач/
-  кандидатов/доказательств, независимый verifier, J(a)=LCB-∆Q-
-  затраты) соответствует текущему направлению pipeline/trunk_ops.
-- mod-affine front-end прототип (62 задач: 59 COMMIT/1 REUSE/
-  2 HOLD, 1.3s) — принят как направление специализированных
-  поисков (грамматика); не в production до отдельного решения.
-
-
----
 
 ## 24. Полный ре-рид формализации (wave206, 2026-11-22)
 
@@ -2651,7 +2198,6 @@ six_phase_cycle Σδ_i ≤ delta_total.
 
 **Перевёрнутые окна (wave258/258b/258c) — баг с самыми широкими последствиями за весь проект.** `train_guarded` (`gather_all`) строит окна OLDEST-first (`raw[pos-len..pos-1]`, slot L−1 = новейший байт = query; recency `−lam·(L−1−j)` и RoPE согласованы именно с этим порядком). Три потребителя подавали NEWEST-first: `Unified._windows` (гейты адаптеров wave246/249, `_maybe_grow`, ремонт), контрольный holdout внутри `train_guarded` и путь генерации (`_read_all_windows`, `generate`). Замер на продакшн-стволе: CE 3.51/4.36/3.67 против **6.03/6.41/6.09** на перевёрнутом; holdout `train_guarded` 3.6–4.2 против 8.1–11.6; генерация 2.25 против 3.64. Последствия: (1) все выводы волн 246–257 «адаптеры/блоки не дают выигрыша», «1/3 адаптеров вредит» получены на искажённом входе; (2) `best_holdout_ce` цикла был завышен на 4–7 нат, и rollback-by-selection отбрасывал хорошие шаги. Исправлено в трёх местах; `Unified._windows` теперь повторяет конструкцию `gather_all` (с pad-0 для коротких хвостов).
 
-**Инцидент потери данных (wave259).** `unified.py` держал `UNET_CKPT`/`LEDGER` модульными константами, вычисленными при импорте. Тесты подменяют `CKPT_DIR` — но `save()/load()/exists()` продолжали писать в продакшн-файлы. Полный suite (`test_live_adapter`: `u.save()` на тестовом домене `d`) 2026-11-24 ~10:19 перезаписал `checkpoints/unified.pt` и ledger: чекпойнт с 770 доменами, 283 адаптерами и реестром законов утрачен (каталог в .gitignore, других копий не было). Цикл перезапустился на тестовой модели. Исправления: пути derive от текущего `CKPT_DIR`; `save()` под pytest с продакшн-путём кидает `RuntimeError`; `tests/test_ckpt_isolation.py`; `Unified.reindex_domains()` восстановил книгу доменов из `domains/*.bin` (1044 домена, sha/bytes пересчитаны, `ce=None` — не выдумываются). Тот же урок был записан в wave255 для экспериментов — и нарушен тем же путём в тестах; теперь он обеспечен кодом, а не правилом.
 
 **Отменено (wave 261): «нулевой перенос» и «train_guarded разрушает модель» — артефакт моей метрики.** Абзац, который здесь стоял, и промежуточные выводы («CE по всему файлу 6–8 при holdout 2.6», «holdout ≠ тело», «независимые блоки кодека стоили 1.4 ната») получены скриптом, чья eval-метрика предсказывала байт на k=96 позиций ВПЕРЁД (окно `arr[p-k:p]`, target `arr[p+k]`) — тот же класс ошибки, что уже был записан в §24.7 (wave 246: target-leak). С правильной метрикой (target = `arr[p]`, окно — k байт до него) на том же файле: чистый Adam 2.248, `train_guarded` 2.255, стратифицированный holdout 2.266 — совпадают. Выводы волн 255–259 о росте/ремонте получены на гейтах с ПРАВИЛЬНЫМИ окнами (`_old_domains_ce`, `_windows` после 258) и не затронуты; отложенный «хвостовой holdout» — реальный, но малый дефект (завышение на 0.5 ната), исправлен параметром `holdout_mode="stratified"` (WAVE 260). Урок: каждая eval-метрика обязана проверяться на обученной модели против её же тренировочного holdout (расхождение > 0.3 ната = ошибка метрики, а не модели).
 
@@ -3116,629 +2662,46 @@ A/B 20ad (`HAGI_WORST_GATE_BONF=0`, т.е. поправка на все ~1580 д
 0.26–0.99) — расширение числа блоков по времени не окупается; критерий роста блоков —
 кандидат на пересмотр (следующая итерация).
 
-### 24.26. Сверка с перестроенным списком (primes 12-11, «Открытые задачи»)
 
-**Состояние цикла.** Перезагрузка машины 12-11 03:30 сняла цикл (последний приём
-ns_1667, 01:38). Автозагрузка владельца `HAGI_RestoreAuto` (`scripts/restore_autostart.ps1`
-→ `restore_domains.py`, QAT, приём через обычный `ingest` с гейтами) с 03:31
-восстанавливает книгу: 1273 куска пропущено (хеш и CE есть), 106 принято заново,
-осталось ~290 (≈ 50 ч). Процесс чужой, пишет `checkpoints/` и держит VRAM 16.6 ГБ —
-цикл параллельно не запускался.
+### 24.26. Сверка с TO-CODE (primes, 12-09 … 12-12) — статус по пунктам
 
-**Прогноз 20bi по данным 1645–1667 (код после 18:49, 19 обученных приёмов).**
-Якорные отклонения по константе 0.250001: 0 (единственное якорное — ns_1665 по парному
-приросту, `mean_step` 0.154) — подтверждено. Доля принятых 11/19 = 58 % против
-зарегистрированных ≥ 8/11 (73 %) — **не подтверждена**: 7 отклонений worst-гейтом
-с реальным вредом (7–46 источников вреда, `l_old` после отката не деградирует).
-`l_old` принятых: медиана 2.81 (2.65–3.06).
+Формат: пункт теории → код → статус. Времена, рестарты, инциденты — вне этого файла.
 
-**Прогноз 20bj (очередь повторов), n = 3:** принят ns_1659 (= ns_0762), отклонены
-ns_1663 (= ns_0742, 3 источника), ns_1667 (= ns_0591, 1 источник). 1/3 < 40 % — на
-n = 3 вывод рано; `l_old` повтора 2.69 против 2.87–3.04 новых — не выше (P3 ok).
-
-**20ca (P0, DualTrust):** внедрена диагностика потенциала момента — `phi_gap_sq`,
-`phi_m_sq`, `phi_g_sq` в отчёте обучения (Σ‖m − g‖² буфера против свежего градиента,
-в среднем на шаг, каждая 8-я таблица, без лишних проходов; тест
-`test_train_reports_momentum_gap_diagnostic`). Контроль шага по ΔΦ **не внедрён**:
-ΔΦ = ΔE + λ·Δ(разрыв) при λ = 1 несопоставим по масштабу (CE ≈ 3 nat, батчный шум
-0.1–0.3 nat; разрыв — другой масштаб) — нужна калибровка λ симуляцией и A/B на GPU,
-который занят восстановлением. `HAGI_DUAL_TRUST` остаётся выключен.
-
-**Остальное из списка:** 20ah (`code_rev`, `steps`, `params`) — внедрено; 20aa(а)/20ab —
-число сбросов опор в отчёте есть (`anchor_resets`), парная опора для всех доменов — нет;
-20ac/20ad — A/B поправки Бонферрони на 2 доменах без различий, нужно ≥ 6;
-20aq, 20j, 20bd(а), 20i — не внедрены (крупные, без измеренного эффекта).
-
-### 24.27. Якорь-блокировщик: вредное волокно домена (найдено по restore 12-11)
-
-**Симптом.** Восстановление после перезагрузки (`HAGI_RestoreAuto`, с 03:31) отклонило
-40 из 40 обученных кусков, 39 — якорным гейтом; якорь всегда один — `ns_0853`,
-`anchor_resets` 214, прирост за приём 0.35–0.45 nat, катастроф нет. За это время ствол
-расширен 152 → 168 без единого принятого домена.
-
-**Диагноз (замер на CPU, одни и те же окна).** `ns_0853` принят 09.12 через волокно;
-волокно вредит своему домену: бэкап 21:49 — ствол 2.75, с волокном 6.03; текущая книга —
-ствол 7.81 (медиана 2.59), с волокном 25.9. Веса волокна при этом не менялись (нормы
-2.097 / 1.000 в обоих снимках), рост ширины сам по себе инвариантен (замер: CE трёх
-доменов до/после `grow_width_optimal` совпадают до 3 знаков). Гейт меряет домен
-с волокном — сломанный домен становится вечным якорём, переопора не помогает (прирост
-за шаг значим на 81 окне).
-
-**Мера.** `_revoke_harmful_adapter`: для домена, принятого через волокно, при каждом
-замере гейта сравниваются CE ствола и CE с волокном на одних окнах (оба уже считались —
-без лишних проходов). Если вред волокна доказан (парная нижняя граница с клипом > 0)
-`ADAPTER_REVOKE = 2` замера подряд — волокно снимается с банка, копия сохраняется в
-записи (`adapter_revoked`: A, B, вред, время), опора домена сброшена, домен мерится
-стволом. Поля диагностики: `adapter_harm`, `adapter_harm_lcb`, `adapter_harm_n`.
-Проверка на реальной книге: вред 19.18 nat (граница 19.12), после второго замера CE
-`ns_0853` 25.8 → 6.62. Тест
-`test_harmful_adapter_revoked_after_two_measures_and_domain_measured_by_trunk`.
-Мера обратима: волокно и его веса сохранены в записи.
-
-**Реестр предложений (ALGORITHMS § 28), сверка с кодом:** #49 (Net2Widen `rms_eps`) —
-исправлено, замер Δlogit 3.6e-7; #53 (снимок-или-EMA по `paired_margin_eb` по окнам) —
-в коде (`better`), реестр устарел; #17 ValWindows — не подключён: шаг окон k/2 меняет
-число окон и все опоры, A/B на GPU нет; 20bd(а) — выполнено по построению (позиции
-`_ce_on` детерминированы, все геномы мерятся на одних окнах).
-
-### 24.28. Сверка «полного математического и архитектурного синтеза» с кодом
-
-Документ составлен без доступа к дереву проекта; его раздел «критические противоречия
-и баги в коде» сверен с HEAD построчно.
-
-| Пункт синтеза | Факт в коде |
-| --- | --- |
-| (а) буст словаря: константа 8 и `β* + ln w` | По умолчанию формула β* = ln((1−ε)Z_¬S/(εZ_S)) с Clopper–Pearson (`δ^(1/n)` без отказов, точная граница при отказах); константа — только режим совместимости через `HAGI_BYPASS_BOOST` |
-| (б) доля ремонта `0.5·min(costs)` | Водонапорение с точным r* и `cert_check waterfill.rstar`, по умолчанию |
-| (в) `wd` без `1/√T`, `eta_min = 1e-3` | `eta_min = 0.0`; `wd = WD_RHO/(η·T)` по теореме усадки |
-| (г) `PLATEAU_EPS = 0.005` | Порог `max(0.005, σ·σ_holdout)` |
-| (д) Bennett + JVP, триггер `rhoFree`, антикогерентный сброс, 3 mm, PriorInit | Всё есть: `certified_step`, `HAGI_WIDEN=1`, сброс при `μ⟨buf,g⟩ < −(1−κ)‖g‖²`, квинтета за 3 умножения, `b_out = ln π_α` |
-
-Единственное невыполненное — **лаги по спектру потерь** (TO-CODE 28/30). Теория
-запрашивает сперва диагностику: логировать `rfft(ℓ_t)` контроля, топ-3 периода с
-погрешностью `P²/N` и оценку `I(X_t; X_{t−P})`; решение «добавлять лаг» — по информации,
-не по амплитуде. Внедрено как `loss_spectrum` в отчёте `train_optimal` (один проход
-скользящим потоком по ≤ 4096 позициям контроля): `top` — три сильнейшие гармоники
-(период, погрешность, доля энергии, ближайший целый лаг), `best_lags` — три лага вне
-коротких с наибольшей `Î_MM` (plug-in минус `(Kx−1)(Ky−1)/(2N)`), `ac_frac` — доля
-переменной составляющей. Проверка на синтетике: периодический текст с периодом 24 —
-`best_lags[0] = (24, 2.59)`; случайные байты — `max Î_MM < 0.02`. Важно: по амплитуде
-спектра фундаментальный период импульсного профиля не выделяется (сильнейшие
-гармоники — 2, 8, 4), что и предсказывал TO-CODE 28б. Сам лаговый признак в модель
-не добавлялся: нужен A/B ≥ 2000 шагов на доменах ≥ 10⁶ байт (GPU занят циклом).
-
-Пункты 1, 2, 4 раздела «А» и разделы «Б», «В» синтеза — задачи формализации в
-`primes` (переписать `OptEvent`/`OptEvent5` под STORM-потенциал, убрать вырождение
-`adaptive_ns_exists`, объединить капстоны, закрыть мосты `TotalError`); для кода там
-нового нет, кроме 20ca (диагностика `phi_gap_sq` внедрена, контроль по ΔΦ — §24.26).
-
-### 24.29. STORM-пункты 20cb–20ce (primes 12-11 11:30–12:38)
-
-- **20cc (1) — внедрено как диагностика:** в отчёте обучения поле `storm`
-  (`gap_sq`, `drop`, `steps`): накопленные разрыв `Σ‖(1−μ)·buf − g‖²` нормированного
-  буфера Muon против свежего градиента и сертифицированное убывание энергии за шаг
-  (`lr·‖δ‖²·(c_eff − lr·L̂/2)`). Рост `gap_sq` при `drop ≈ 0` — признак шагов вне
-  сертификата. Тест `test_storm_gap_budget_is_reported`. Пункты (2)–(3) (тревога,
-  переключение «момент/без момента» по разрыву) — после накопления данных.
-- **20cb / 20cd (σ-допуск шага вместо гашения буферов) — не внедрён, посылка теоремы
-  в коде не выполнена.** `storm_step` доказан для шага вдоль буфера
-  `m' = (1−β)m + βg'`. В оптимизаторе шаг идёт вдоль полярного множителя момента
-  (`delta = polar(g + μ·buf)`), норма и масштаб которого другие; выпуклой смесью буфера
-  и градиента он не является. Численная проверка: дословный перенос условия
-  (`σ = ‖g‖² − ‖g‖(μ√D + (1−μ)Lγ‖δ‖) − (L/2)γ‖δ‖² > 0`) отклонил 216 из 216 шагов
-  матриц уже при рабочем малом шаге. Существующий клип `lr·L̂ ≤ c_eff` — рабочее
-  условие сертификата для этого шага; гашение буферов DualTrust остаётся выключенным.
-  Для теории: нужен вариант теоремы для шага вдоль ортогонализованного направления.
-- **20ce (P2):** сертификата экспорта с `max_abs_err·√numel` в коде нет (QAT-слагаемое
-  за кодовый размер отклонено по замеру, реестр № 37) — исправлять нечего.
-
-### 24.30. Сверка C-прототипа (AVX2/VPSIGNB, «автономная эволюция GEN 0→4») с кодом
-
-Прототип собран в изолированном контейнере на игрушечной двухслойной модели; каждое
-заявленное положение сверено с кодом и с вердиктами теории.
-
-| Положение прототипа | Факт |
-| --- | --- |
-| Упаковка 5 тритов в байт | В коде: `pack_trits5` / `unpack_trits5`, экспорт `hagi/models/quantized.py` |
-| Обе стадии RVQ в повёрнутых координатах | В коде: `two_stage_rot_both` |
-| STORM вместо DualTrust, Bennett, `eta_min = 0`, Muon 3 mm, водонапорение r* | В коде (см. §24.24–24.29); DualTrust выключен |
-| Калибр Коши–Шварца `d_j = (x_j/w_j)^{1/4}` перед квантованием | TO-CODE 20c: закрыт как нейтральный, «в код не переносить» — построчный масштаб компенсирует длину кодового слова (0–4 % MSE, ≤ 0.02 нат). Выигрыш прототипа получен на квантовании с одним порогом на строку без построчного масштаба |
-| P3: QHC → HS при `s > 1/4` | TO-CODE 15t: в проекте уже HS и PolarExpress Table 3 (`p₂`, нулевой перелёт), «не заменять». QHC-полинома в коде нет — сравнивать не с чем |
-| Ядро AVX2 `VPSIGNB`, CPUID, `sched_setaffinity`, MXCSR FTZ/DAZ, `mlock` | SIMD-инференс на CPU под Intel; рабочий путь HAGI_v2 — torch/ROCm (AMD gfx1151), экспорт на Python. Переносить не во что |
-| mHC-lite, MSA2-Tree, DepthExitCert, Ville e-process | В присланном коде не реализованы (только упомянуты): DepthExit — `wall *= 0.68`, водонапорение — на фиксированных `[4, 2, 1, 0.5]` |
-| «Парные кросс-мутации» в саморедактировании | Эволюция HAGI_v2 мутирует геном целиком (многомерная гауссова мутация) — связанные изменения уже возможны |
-
-О достоверности доказательств прототипа: в его сертификатор траектории подставляется
-убывание `drop_q = 1` при неположительном (`if (drop_q <= 0) { drop_q = 1; ... }`), то есть
-`cert_check_trajectory` не может провалиться по существу; «поиск» — перебор заранее
-заданного пула гипотез, а не автономное открытие. Числа «96.9 % / 100 %» относятся к
-задаче, метки которой порождает та же архитектура.
-
-Что прототип дал проекту фактически: при сверке обнаружено, что цикл остановился в 12:47 —
-отзыв вредного волокна клал массивы в запись книги, а книга пишется как JSON
-(`TypeError: Object of type ndarray is not JSON serializable`). Исправлено: веса
-отозванного волокна хранятся в состоянии модели (`adapter_revoked` в `unified.pt`), в
-книге — только метаданные; добавлен тест сериализации книги (на старом коде падает той же
-ошибкой). Цикл перезапущен 13:22 (PID 25132) на коде со спектром потерь, бюджетом разрыва
-и исправленным отзывом.
-
-### 24.31. 20cf / 20cg (primes 12-11 13:06) — EnergySemantics и «дотягивание» drop
-
-- **20cg(2) — подстановки положительного drop в коде нет** (проверено поиском по
-  `unified.py`, `optimal_lm.py`); гейты решают по измеренным парным разностям, шаг с
-  неположительным выигрышем отклоняется. (3) — ускорений умножением константы в коде нет
-  (пункты адресованы дефектам присланного C-прототипа, §24.30).
-- **20cf(3) — в записи Ψ₅ энергия названа явно:** `ce_ref_before`, `ce_ref_after`.
-  В HAGI_v2 «энергия» Ψ₅ — измеренная CE (старые домены + новый), а не норма весов;
-  поля Lean-капстонов с `energy = ‖w‖²` в коде не встречаются.
-- **20cd в Ψ₅-трекере — исправлено.** Запас против теоремы считался как
-  `Ψ₅(s′) + dE/2 − Ψ₅(s) − λ_R·ε` (вычет половины спуска на ось нормы буфера момента,
-  `opt_event5_drop`), хотя оси момента в потенциале нет. Теперь
-  `slack = Ψ₅(s′) − Ψ₅(s) − λ_R·ε` (спуск отдаётся целиком); прежнее значение —
-  `slack_buffer_half`. Пересчёт на 206 записях книги: «внутри теоремы» 100 → 114.
-  Поле — только диагностика, решений не меняет. Тест `test_psi5_tracker`.
-- 20cf(1)–(2), 20cg(1): допуск шага по `ce_ref + λ·gap_sq` на опорном батче — та же
-  задача, что 20cb (§24.29): в коде шаг идёт вдоль полярного множителя, а не вдоль
-  буфера; для certified-шага головы (`safe_head_step`) CE-спуск уже измеряется на
-  опорных окнах до/после с откатом по доказанному вреду.
-
-### 24.32. Потеря копий волокон при отзыве (12:26–12:47) и C-прототип v7
-
-**Инцидент.** В сеансе 12:26 `_revoke_harmful_adapter` снял с банка 34 волокна (все
-34 — домены, принятые через волокно и не откатанные). `save()` пишет сначала
-`unified.pt`, потом книгу: состояние записалось уже без волокон, а книга — с копиями
-их весов по старому коду — упала на сериализации (§24.30). Копии весов оказались
-нигде не сохранены. Волокна после приёма не меняются, поэтому веса взяты из снимка
-12:18 (`backup_2026-12-11_restore`).
-
-**Аудит отзывов (CPU, копия книги, 564 окна на домен).** Все 34 отзыва обоснованы:
-вред волокна доказан парной нижней границей, у ствола CE ниже. Вред по доменам:
-`ns_0853` 23.30 nat (граница 23.24), `ns_1374` 5.31, `ns_1368` 4.75, `ns_1273` 4.33,
-`ns_1432` 2.68, `ns_0492` 2.51, … минимум `ns_1297` 0.094 (граница 0.023).
-До правки якорный гейт мерил эти домены с вредным волокном; после первого приёма на
-исправленном коде ns_1670 принят (`l_new` 0.89, `l_old` 3.20, worst-гейт 0 источников).
-
-**Восстановление обратимости меры.** Скрипт (вне репозитория,
-`C:\HAGI_backups\_exp_book_scripts\_restore_revoked.py`, запускать только при
-остановленном цикле) возвращает копии весов в `adapter_revoked` состояния и пишет
-метаданные вреда в книгу (`adapter_harm`, `adapter_harm_lcb`, `adapter_revoked`).
-Проверен на копии книги: 34 копии, `Unified.load()` и `save()` проходят.
-**Применён на рабочей книге 14:15** (цикл остановлен через минуту после сохранения
-14:13, резервная копия `backup_2026-12-11_1414`): 34 копии в состоянии, метаданные
-вреда в книге; цикл перезапущен на коде 13:28 (PID 17628, приём с ns_1671).
-
-**Прототип v7 («grokking + отложенный Group-Lasso», билинейный слой, 128 каналов).**
-По коду: сертификат снова сфабрикован (`next_q = obj_q − (eta·5000 + 1)` — убывание
-вычисляется из шага обучения, а не из потери); «10× быстрее» — база идёт через
-скалярное ядро, остальные режимы через AVX2. Независимый повтор на torch/CPU, та же
-задача, три зерна:
-
-| Режим | valAcc | valCE | активные столбцы |
-| --- | --- | --- | --- |
-| tanh + Muon (база) | 0.63–0.71 | 0.83–0.96 | 128 |
-| билинейный, без L1 | 0.66–0.77 | 0.83–1.09 | 128 |
-| билинейный, L1 с шага 0 | 1.000 | 0.21–0.27 | **3** (`0, 80, 120`) |
-| билинейный, L1 с задержкой 60 | 1.000 | 0.27–0.34 | 14–16 |
-
-Сам Group-Lasso на этой задаче работает (100 % против 63–77 %). Заявленный
-«триплет-закон» — что L1 нужен именно с задержкой, а с шага 0 он «сжигает XOR» и
-даёт 25 % — в повторе не воспроизводится: наоборот, L1 с шага 0 даёт ровно 3
-значимых столбца и меньший CE, задержка оставляет 11–13 шумовых. В HAGI_v2
-по-столбцовый Group-Lasso не внедрялся: вход модели — байты и лаги, а не стог
-непрерывных каналов; отбор признаков идёт через GPM, Фишер-строки квантования и
-MDL-порог законов; A/B на реальной книге не измерялся.
-
-### 24.33. C-прототип v8 («непредставимая задача», do-томография, JIT)
-
-Разобран по коду; среда повторена в numpy (`_exp_book_scripts/_exp_do_tomo.py`).
-
-**Что показал эксперимент прототипа на самом деле.** «Do-томография» вызывает
-`oracle_env_eval` — функцию истинной среды — для всех 128 каналов × 5 точек ×
-3 возмущений. Это доступ к неограниченному оракулу, отвечающему на любые
-контрфактические записи; обучающая выборка в 512 тактов для этого пути не нужна.
-При этом канал-ловушка (`SECRET_TRAP`) дописывается в данные **после** вызова
-оракула, и оракул о нём не знает — поэтому `ace_inst[15] = 0` гарантировано по
-построению, а не открыто. Пассивные же модели обучаются на данных с ловушкой.
-Сравнение «активный 99 % против пассивного 9 %» — это две разные задачи:
-синтез программы по чёрному ящику против обучения по смещённой выборке.
-
-**Повтор среды.** Ловушка: совпадение с ответом 0.87 в train, 0.10 в OOD.
-(а) Томография с оракулом без ловушки находит `[3, 5, 19, 20, 50]`; почему при
-этом не найдены каналы 37, 71, 109 чётности — моим повтором не установлено
-(формула чётности в повторе симметрична по каналам, причина расхождения не
-найдена, вывод от неё не зависит). (б) Тот же перебор при доступе только к
-обучающим парам не находит ни одного канала: оракула для контрфактов нет.
-
-**Остальное по коду.** Сертификат записан константой (`certs[t] = {obj, obj−1000,
-1000, …}`). «JIT 70 байт» — поразрядная чётность знаков уже раскрытых каналов;
-`jit_errs = 0` сверяет его с C-эталоном той же формулы. Ускорение получено на
-голове `5→32→8` против полного MLP `128→64→8`, то есть сравнением разных моделей.
-
-**Соотношение с HAGI_v2.** Активное вмешательство в проекте есть по смыслу —
-символьная половина: изобретение законов с `do`-критикой, песочница, MDL-порог
-для рёбер (`CausalCortexFiber`, `DoExploration` в primes). Для байтовой модели
-потока «оракул истинной среды» недоступен: контрфактический текст не имеет
-истинного продолжения. Переносить из v8 нечего. Отдельный честный вопрос —
-устойчивость приёма к коррелированным ловушкам в самом потоке (текст, где
-признак предсказывает лишь в обучающем распределении) — измеряется существующим
-гейтом по парным разностям на held-out окнах, отдельного механизма не требует.
-
-### 24.34. C-прототип v9 («универсальный синтезатор ANF + FSM + JIT»)
-
-Основа та же, что в v8 (§24.33): томография вызывает `oracle_eval_world` — оракул
-истинной среды, не знающий ловушки (она дописывается в данные после вызова);
-сертификат записан константой (`obj_q − 1000`, `obj_q − 4000`). Новые заявления
-проверены повтором алгоритма дословно (`_exp_book_scripts/_exp_v9_fsm.py`).
-
-**«L*-синтез автомата».** В коде — обход слов по ширине, где состояние
-отождествляется со значением выхода. Это не Angluin L* (нет учителя с
-контрпримерами и таблиц наблюдений); метод работает только потому, что выход
-содержит номер состояния (`S·2` в классе). Результат повтора:
-
-| Мир | Истинная таблица | Открытая |
+| Пункт | Код | Статус |
 | --- | --- | --- |
-| 1 (LFSR) | `[0,1; 2,3; 1,0; 3,2]` | совпадает |
-| 2 (Mod-4) | `[3,1; 0,2; 1,3; 2,0]` | `[2,3; 3,2; 1,0; 0,1]` |
-| 3 (защёлка) | `[0,1; 0,2; 1,3; 2,3]` | совпадает |
-
-Для мира 2 открытая таблица — та, что печатает прототип как «точную», — совпадает
-с истинной лишь с точностью до переименования состояний (они названы порядком
-обнаружения). Для предсказания класса этого достаточно (признак — индикатор
-состояния), но «восстановил точную таблицу переходов» — неверное утверждение.
-В коде переход при исчерпанном лимите (`n_st == 4`) не записывается и остаётся
-нулём; на трёх мирах прототипа такой случай не возникает (незаписанных переходов 0).
-
-**«ANF через Мёбиус без перебора шаблонов».** Преобразование Мёбиуса на
-`F₂` (16 строк) корректно. Но таблица истинности берётся как `Y[m] ≠ Y[0]`, то есть
-восстанавливается `f ⊕ f(0)`: константа теряется. В трёх мирах `f(0) = 0`, поэтому
-дефект не проявляется; на любой функции с `f(0) = 1` полином был бы неверен.
-
-**JIT.** Генерация x86-64 кода уже раскрытой формулы; `jit_errs = 0` сверяет его с
-C-эталоном той же формулы. Ускорение — голова `≤16→32→16` против MLP `128→64→16`.
-
-**Соотношение с HAGI_v2.** Переносить нечего (см. §24.33): для байтового потока
-оракула истинной среды нет. Отмечу без вывода: отождествление скрытых состояний по
-выходу — та же посылка, что у `ExactBypass` (детерминированный контекст → ответ),
-и в проекте она уже измеряется сертификатом надёжности.
-
-### 24.35. C-прототип v10 («continual без забывания», шум в do-зондах, самолечение)
-
-Разобран по коду (среда не повторялась: выводы следуют из структуры, а не из чисел).
-
-- **«0 % забывания» — по построению.** `BrainFiber fibers[3]`: на каждый мир
-  отдельное волокно со своими весами; при переходе к следующему миру прежние не
-  обучаются и не читаются. Пассивный MLP обучается последовательно одним набором
-  весов — это другая модель, а не проигравший вариант той же.
-- **«12 % шума в do-зондах»**: шум снимается голосованием по 9–15 повторам
-  (`noisy_probe_vote` — мода), то есть зонд ходит в детерминированный оракул.
-  Концентрации Хёфдинга в коде нет.
-- **Ловушка Симпсона**: как в v8/v9 — оракул (`oracle_eval_noisy`) не знает о
-  ловушке, она дописывается в данные после вызова.
-- **«Самолечение»**: `compress2` → порча → `uncompress` из снимка при расхождении
-  CRC32. Это восстановление из резервной копии по контрольной сумме, а не
-  восстановление модели.
-- **Сертификат** — константа (`obj_q − 1000`, `obj_q − 5000`).
-
-**Соотношение с HAGI_v2.** Проект решает ту же задачу всерьёз и иначе: одна модель,
-поток доменов, защита от забывания гейтами по парным разностям, ремонт, GPM; волокно
-домена допускается только по сертификату выигрыша, а вредное — отзывается (§24.27).
-Цена «0 % забывания» в прототипе — по волокну на мир. В книге HAGI_v2 на 14:15
-1658 волокон на 1712 доменов; за сегодня 44 волокна отозваны с доказанным вредом
-(§24.27, §24.32). Веса отозванных волокон при этом не менялись между снимками —
-вредным волокно становится не от изменения его весов; причина (обучение ствола
-или что-то ещё) мной не устанавливалась. Переносить из v10 нечего.
-
-### 24.36. Цикл 1673–1687 после отзыва вредных волокон; посылка сдвига градиента (`LogitCEAccept`)
-
-**Цикл (PID 25204, код 14:45, сохранение 20:51).** 15 исходов, принято 8 (53 %),
-падений нет. Третье за день падение (14:3x) — моя же функция отзыва: счётчик
-переопор `_anchor_reanchored` в живой модели равен `None`, `getattr(…, 0) + 1` →
-`TypeError`; в тестах и CPU-пробах атрибут не был задан, поэтому там проходило.
-Исправлено; тест со значением `None`; проверено на реально загруженной книге в
-песочнице (10 из 15 оставшихся волокон отозваны, 5 полезных остались, `save()`
-проходит) и затем живым прогоном. Отозвано всего 45 волокон.
-
-- Очередь повтора: 4 попытки, 3 приняты (ns_1675, ns_1679, ns_1687 — повторы
-  ns_0538, ns_0487, ns_0561 с `l_new` 0.06–0.09); ns_1683 отклонён worst-гейтом
-  (68 источников вреда).
-- Отклонения: worst-гейт 5, якорь 1 (ns_1686).
-- Новые поля в записях: `slack` и `slack_buffer_half` различаются на dE/2, как
-  задумано (20cd); `ce_ref_after` заполнен (20cf).
-
-**Посылка сдвига градиента (primes `LogitCEAccept.lean`, 15:40).** Теорема
-`ce_storm_accept` допускает шаг, если `ceRef + λ·‖m−g‖²` убывает, при посылке
-`‖g−g'‖² ≤ κ²·‖m−g‖²`. В коде посылка не измерялась. Добавлена диагностика в
-отчёт обучения (`storm.shift_sq`, `shift_ok`, `shift_ratio`): энергия сдвига
-градиента между соседними шагами матрицы к энергии разрыва предыдущего шага,
-κ = 1. Решений не меняет. На тренировочной задаче теста посылка не выполнена ни
-на одном шаге (сдвиг 0.139 против разрыва 0.049 суммарно) — это результат
-измерения на маленькой модели, не свойство; значение в живом цикле — после
-рестарта. Пункта TO-CODE от теоретика для этой теоремы ещё нет.
-
-**Дефект, допущенный при этой правке (исправлен).** Первый вариант правки был
-собран склейкой: строка счётчиков `storm_gap_sq`/`storm_drop` осталась на месте
-и второй раз была добавлена в начало вставки — 680 символов в одной строке, тот
-же оператор дважды. Код компилировался, тесты проходили (проверяли только `> 0`),
-счётчики разрыва и убывания удваивались; цикл с 21:10 по 21:16 шёл на этом коде.
-Сохранений за это время не было, в книге искажённых значений нет. При первом
-указании пользователя я смотрел строку, обрезанную до 330 символов, и отверг
-замечание — неверно. Исправление: дубль удалён, каждая операция на своей строке,
-в тест добавлена проверка «каждый счётчик записан ровно один раз»; в исходнике
-нет строк с повторённой половиной.
-
-### 24.37. Диагностики не доходили до книги; ремонт в поздней книге почти всегда отклоняется
-
-**Дефект (мой), найден при сверке с `ExpKKT`.** Диагностики обучения — шторм-бюджет
-(20cc), спектр потерь и `lag_mi` (TO-CODE 28/30), разрыв Φ (20ca), сдвиг градиента
-(§24.36) — возвращались из `train_optimal`, но в запись книги не попадали: ключи
-обрезались двумя белыми списками подряд (`train_certified` выбирал свои ключи из
-отчёта, затем `entry["train"]` — свои; в обоих этих ключей не было). Проверка по
-книге: из 76 приёмов 1600+ ни одна запись не содержит `storm`, `loss_spectrum`,
-`lag_mi`, `phi_gap_sq`, `ac_frac`, `best_lags`. Записи «сделано» в §24.26–24.36 для
-этих пунктов верны лишь в части отчёта обучения; в живом цикле величины не
-наблюдались ни разу. Тесты проверяли отчёт, а не книгу. Исправлено (`37c8662`); тест
-идёт реальным приёмом до файла книги (на прежнем коде — `KeyError: 'storm'`).
-Правка добавлена в оба списка; `shift_n`, `prev_gap_sq` — добавлены в отчёт.
-
-**Ремонт забывания по книге (2641 раунд, 7394 строк по доменам с квотой > 0).**
-
-| приёмы | раундов | принято | отклонено | принято с записью по доменам | строк по доменам с квотой > 0 | из них «стало хуже» |
-| --- | --- | --- | --- | --- | --- |
-| 0–500 | 907 | 581 (64 %) | 326 | 365 | 2920 | 304 (10.4 %) |
-| 500–1000 | 868 | 562 (65 %) | 306 | 493 | 3944 | 167 (4.2 %) |
-| 1000–1500 | 641 | 85 (13 %) | 556 | 35 | 250 | 5 (2.0 %) |
-| 1600–1701 | 67 | 6 (9 %) | 61 | 6 | 48 | 0 (0 %) |
-
-- Доля принятых раундов падает: 64 % → 65 % → 13 % → 9 %. В 1600+ у 85 %
-  отклонённых раундов выигрыш ≤ 0 (медиана −0.436 nat): повтор старых байт не
-  уменьшает, а увеличивает CE старых доменов.
-- Строк по доменам мало в поздней книге не из-за отключённой диагностики
-  (`_repair_yield` исправен: из принятых раундов 1600+ пустых 0), а потому, что
-  принимать нечего.
-- «Домену стало хуже» — по эффекту, без источника: матрицы интерференции
-  «повтор j → изменение i» в коде нет; за смешанный раунд она не измеряется.
-
-**Соотношение с `ExpKKT`/`InterferenceKKT` (primes 20:45, 21:16).** Теория требует
-считать чувствительность домена как `c_i − S_i·e^{κ_i x_i}`. Для этого нужна
-измеренная интерференция `S_i`; в коде её нет, а в поздней книге раунды почти
-одноместные — измерить не на чем. Внедрять формулу с `S = 0` — то же, что сейчас.
-Пункт остаётся открытым. Пункта TO-CODE от теоретика для этих теорем нет.
-
-**Первое живое значение сдвига градиента** (реальный приём в тесте, 157 шагов):
-`shift_ratio = 2.98` — энергия сдвига градиента между соседними шагами почти
-втрое больше энергии разрыва момента предыдущего шага; посылка `ce_storm_accept`
-при κ = 1 выполняется на меньшинстве пар. Значение из книги — после рестарта.
-
-### 24.38. Отпечаток уровня кода читался с диска: правки при работающем цикле сбрасывали опоры
-
-**Механизм.** Опора домена (`gate_anchor`) — сертификат уровня: при смене
-отпечатка кода (`_code_rev()` — хеш `unified.py` и `optimal_lm.py`) опоры всех
-доменов переустанавливаются на текущее CE (`ANCHOR_RESET`, задумано).
-
-**Дефект (найден по журналу цикла).** `_code_rev()` перечитывал файлы при каждом
-вызове, то есть мерил код **на диске**, а не загруженный в процесс. Последствие:
-правка этих двух файлов при работающем цикле (коммит) меняла отпечаток, и процесс
-со старым кодом в памяти сбрасывал опоры всей книги, как будто уровень сменился.
-
-- Журнал 12-11: в одном запуске (старт 21:16, код `0789831291`) — сброс на
-  `5611db2a27` (коммит `37c8662`, 22:09:38) и на `f542b9c2dd` (коммит `6f1dc0d`,
-  22:27:46); код в памяти процесса при этом не менялся.
-- Книга: 218 сбросов за историю; с 12-10 15:41 (204) по 12-11 21:09 (217) — 13
-  сбросов за ~29 часов; 608 доменов несут метку `gate_anchor_reset`. Каждый
-  рестарт после моей правки этих файлов — ещё один сброс.
-- Не устанавливал, как сбросы влияют на долю отказов по якорю: это объяснение я
-  не проверял.
-
-**Исправление** (`6f1dc0d`): отпечаток вычисляется один раз за процесс и
-соответствует загруженному коду. Проверено в обе стороны на изолированной копии
-старого кода: прежний `_code_rev` меняется от правки файла на диске
-(`f542b9c2dd → 06fbf33d7a`), новый — нет. Тесты `tests/test_code_rev_loaded.py`.
-
-**Порядок (моё поведение).** Правки `unified.py` и `optimal_lm.py` — только когда
-цикл остановлен для рестарта; до исправления — коммит в эти файлы при работающем
-цикле означал сброс опор всей книги.
-
-**Рестарт 22:44.** Сохранение 22:29:47, бэкап `backup_2026-12-11_2229` (копия
-побайтово совпадает, загружается). Книга: 1663 волокна, 45 отозванных, последний
-ns_1690. Цикл PID 25672 на коде `37c8662` + `6f1dc0d` (диагностики в книге,
-отпечаток по загруженному коду). Первый приём — проверка: один сброс опор с
-отпечатком `f542b9c2dd`, `storm`/`loss_spectrum` в записи, отсутствие падения.
-
-### 24.39. Рестарт 22:44 проверен; первые живые значения диагностик
-
-**Проверка рестарта (код `f542b9c2dd`).** Сброс опор за запуск — ровно один
-(за вечер до исправления было три), `_anchor_rev` = 219. ns_1692 принят
-(worst-гейт, 0 источников вреда), сохранение 23:09, падений нет. Диагностики
-обучения впервые в записи книги.
-
-**Живые значения (ns_1692, 5555 шагов).**
-
-| величина | значение | смысл |
-| --- | --- | --- |
-| `storm.gap_sq` | 18.75 | накопленный разрыв момента |
-| `storm.drop` | 0.0 | сертифицированное убывание — нуль за все шаги |
-| `storm.shift_ratio` | 2.67 | энергия сдвига градиента к разрыву предыдущего шага |
-| `storm.shift_ok` / `shift_n` | 1262 / 33324 (3.8 %) | пары с посылкой `‖g−g'‖² ≤ ‖m−g‖²` при κ = 1 |
-| `phi_gap_sq` | 2.667 | разрыв Φ на шаг |
-| `loss_spectrum.ac_frac` | 0.78 | доля переменной составляющей профиля потерь |
-| `best_lags` | 3: 0.43, 4: 0.29, 5: 0.22 nat | сильнейшие лаги по Î_MM |
-
-- `drop = 0.0`: счётчик копится лишь при валидной оценке L̂ (`_lh > 0`) и шаге
-  внутри теоремы; нуль означает, что на наблюдаемых матрицах это сочетание не
-  выполнено ни разу. Какая из двух причин — не различал.
-- `shift_ratio = 2.67`, посылка сдвига на 3.8 % пар: в тестовой задаче было
-  2.98. Для `ce_storm_accept` при κ = 1 посылка в текущем режиме не выполняется.
-- `lag_mi` в записи — `None`: такого ключа в отчёте обучения нет, я добавил его
-  в списки по ошибке. Информация лага в книге есть — внутри `loss_spectrum`
-  (`best_lags`, `lag_mi_max` = 0.829). Убрать лишний ключ — при следующем
-  обязательном рестарте: правка ради него сейчас стоила бы сброса опор книги.
-
-### 24.40. `PotentialLaw` против кода: закон принятия уже есть в гейте блока; ось ресурсов в Ψ₅ пуста
-
-**Соответствие.** `potential_descent` (primes 22:49: `γ > ε + λ·ΔC ⇒ Φ = L + λ·C
-убывает`) в коде реализовано дважды:
-
-- решение о блоке (`_maybe_grow`): блок принят, если `gain > margin + mem_cost`,
-  где `mem_cost = ADMIT_MEM_COST · (число параметров блока / все)` — то же
-  неравенство с γ = gain, ε = margin, λ·ΔC = mem_cost;
-- Ψ₅-трекер (§24.26): диагностическая запись `slack`, `in_theorem` — решений
-  не меняет.
-
-**Дефект записи (найден по книге).** Трекер получает цену роста только как
-`growth["dparams"]`. Его пишет расширение ширины (`_maybe_widen`); рост блока
-пишет `mem_cost` и `params`, но не `dparams`. В книге: 105 приёмов `GROW`, у всех
-`mem_cost` есть (медиана 0.0061 nat), `dparams` нет ни у одного; записей `widen`
-нет вовсе; `d_b > 0` в 0 из 222 записей Ψ₅. Ось ресурсов потенциала ни разу не
-работала, и `slack` принятых приёмов с ростом блока не учитывает уже уплаченную
-цену блока.
-
-**Порядок величин.** Медианная цена блока 0.006 nat против `slack` порядка 1–7:
-учёт цены блока в Ψ₅ — корректность записи, на `in_theorem` почти не влияет.
-
-**Отложенные правки** (оба файла входят в отпечаток уровня; вносятся только при
-остановленном цикле — §24.38):
-1. передать в `Psi5Tracker.record` цену `growth["mem_cost"]` и прибавлять её к
-   `psi_after`;
-2. убрать лишний ключ `lag_mi` из списков (§24.39).
-
-**Открытое.** По книге из приёмов с записью Ψ₅ внутри теоремы меньшинство;
-критерий роста блока я не менял: для этого нужен A/B на GPU.
-
-**Уточнение 12-12 01:20 (primes 136a93b9, 23:40).** Теорема
-`potential_no_free_growth`, на которую я ссылался здесь прежней формулировкой
-(«рост без обучения при положительной цене увеличивает потенциал»), удалена и
-заменена на `potential_reject_no_certificate`: шаг без сертификата улучшения
-(γ ≤ 0: расширение, рост без обучения) закон **не принимает**; сам по себе рост
-потенциал не увеличивает и не уменьшает — он лишь добавляет `ε + λ·ΔC`. Прежняя
-формулировка была сильнее того, что доказано; сверка кода с теоремой от этого
-не меняется (гейт блока и Ψ₅-запись — выше).
-
-### 24.41. Внесены отложенные правки §24.39–24.40; рестарт 00:00
-
-**Внесено** (`d0eb901`, при остановленном цикле, после сохранения 23:47:26;
-бэкап `backup_2026-12-11_2347` сверен побайтово):
-
-- цена принятого блока (`growth["mem_cost"]`, нат) прибавляется к Ψ₅ после и
-  пишется в запись (`psi5.mem_cost`); передаётся только при
-  `growth["status"] == "GROW"`;
-- ключ `lag_mi` убран из списков (его нет в отчёте; информация лага — внутри
-  `loss_spectrum`).
-
-**Проверка.** Заготовка правок применена и прогнана на копии репозитория
-(44 passed, включая реальный приём до файла книги), затем на рабочих файлах
-(50 passed). На копии поймано до запуска: выражение цены блока падало
-`AttributeError`, если `growth` не словарь, — исправлено до внесения.
-
-**Рестарт.** Цикл PID 21028, старт 00:00:31, chunks = 1693, код `d0eb901`.
-Ожидается один сброс опор (смена уровня законна) и `psi5.mem_cost` в записях.
-
-**Не сделано по итогам вечера.** Критерий роста блока не менялся: нужен A/B на
-GPU.
-
-**`paired_lcb_false_grow_le_alpha` (primes 23:33) — сверка.** Теорема: парная LCB
-с радиусом `2B·concRadius(α/2, k)` = `B·√(2·ln(2/α)/k)` даёт ложный `GROW` с
-вероятностью ≤ α (Хёфдинг, `B` — граница парных разностей). Код (`_maybe_grow`)
-уже использует более узкую границу — эмпирический Бернштейн
-`paired_margin_eb`: `√(2σ²L/n) + 2bL/n`, `L = ln(2·n_eval/0.05)`, то есть α = 0.05
-с поправкой на отбор лучшего из K состояний, по измеренной дисперсии вместо
-худшего случая σ = B. Теорема доказывает слабую версию того, что код делает
-строже; нового требования к коду нет. По книге зону «пропущено кодом, но не
-теоремой» не считал: в записи роста нет `b = max|d|`.
-
-### 24.42. Мой дефект в правке §24.41: сдвиг аргументов Ψ₅; исправлен
-
-**Дефект.** В `d0eb901` я передал цену блока в `Psi5Tracker().record(…)`
-позиционно, поставив её **перед** `drift`, а в сигнатуре она объявлена
-последней. Последствие по книге (записи ns_1694, ns_1695):
-
-| аргумент | получил | должно было |
-| --- | --- | --- |
-| `drift` | цена блока либо `None` | наихудший прирост |
-| `a_spent` | наихудший прирост | anytime-бюджет |
-| `mem_cost` | anytime-бюджет (11.74; 30.187) | цена либо `None` |
-
-Ось риска при этом осталась верной численно (`risk` = наихудший прирост: для
-HOLD-статусов `drift ← None → 0`, `a_spent ← наихудший прирост`), но неверна по
-смыслу: anytime-бюджет в риск не входил. Запись диагностическая — решения не
-затронуты. Две записи книги с неверными `psi5.mem_cost`/`slack` остаются как есть.
-
-**Почему не поймали тесты** (50 passed до запуска): трекер в юнит-тесте
-вызывался по именам аргументов, а в задаче реального приёма дрейф, anytime-бюджет
-и цена блока все равны 0 — сдвиг невидим. Первый вариант нового теста тоже прошёл
-на дефектном коде; это показало, что тест пустой, до внесения.
-
-**Исправление** (`06775a0`): `mem_cost=` по имени. Тесты: (1) вызов в `ingest`
-передаёт цену по имени — падает на дефектном коде (проверено на копии с HEAD
-`d0eb901`); (2) трекер с тремя разными величинами раскладывает их по осям.
-52 passed на рабочих файлах до запуска.
-
-**Рестарт 01:17.** Сохранение 01:01:22, бэкап `backup_2026-12-12_0101` сверен
-побайтово (1664 волокна, последний ns_1695). Цикл PID 27324, chunks = 1696, код
-`06775a0`. Проверка после первого приёма: `psi5.mem_cost` равно 0 без роста и
-цене блока (~0.004–0.012) при `GROW`; `risk` = наихудший прирост + anytime.
-
-**Приёмы 1694–1695** (код `d0eb901`): оба отклонены — ns_1694 без записи гейта
-(`None`), ns_1695 worst-гейтом (20 источников вреда; повтор ns_0560).
-
-### 24.43. Рестарт 01:17 проверен; сверка `best_of_K_false_select_le` и `radius_mono` с гейтом
-
-**Проверка исправления §24.42 (код `06775a0`, запись ns_1697).** Ось риска собрана
-из обеих частей: `risk = 15.87362 = 4.1276` (наихудший прирост) `+ 11.746`
-(anytime-бюджет). `psi5.mem_cost = 0.0` при `HOLD_ANCHOR`: блок не принят, его
-цена (`growth.mem_cost = 0.004`) в потенциал не вошла. Один сброс опор за запуск
-(`_anchor_rev` = 221), падений нет.
-
-**Приёмы 1694–1697:** три подряд отклонены — ns_1695 и ns_1697 worst-гейтом
-(20 и 24 источника вреда, прирост на худшем домене 1.8 и 4.1 nat). По книге
-1640–1697 доля принятых устойчива: 9/17, 4/9, 10/17; серии отклонений там
-встречались и раньше. Оснований менять гейт не вижу.
-
-**`best_of_K_false_select_le` (00:13).** При бюджете δ/K на состояние вероятность
-ложного выбора лучшего из K ≤ δ. В коде: `L = ln(2·max(1, n_states)/delta)` в
-`paired_margin_eb` и `paired_margin_eb_clipped` — тот же бюджет. Соответствует.
-
-**`radius_mono` (00:27).** Выборочные `b = max|d|`, `sig = var(d)` занимают
-радиус; теорема о ложном приёме к такому радиусу неприменима. В коде:
-
-- решающая граница worst-гейта — `paired_margin_eb_clipped(…, c = 1.0)`: `b = 2c`
-  с априорной константой и измеренный отрицательный хвост; по ней вычисляется
-  `beyond`. Замечание теоремы здесь закрыто (по `b`; дисперсия остаётся
-  выборочной).
-- `paired_margin_eb` с выборочным `b` остался в диагностике якоря
-  (`anchor_scored`, `radius`) и в гейте роста блока.
-
-**Расхождение двух границ по книге** (536 записей, где есть обе): обе видят
-вред — 154; только якорь — 51 (9.5 %); только клип — 198 (37 %). Отношение
-`radius / radius_clip`: медиана 4.65, меньше 1 в 22.5 % случаев (например,
-ns_1697: 13.70 против 0.509 при `b = 98.56` — одно окно с разностью ~98 nat
-раздувает слагаемое `2bL/n`). Это расхождение диагностик, а не пропуск вреда
-решением: решение идёт по клиппированной границе.
-
-**Осталось по этой теме.** Гейт роста блока (`_maybe_grow`) использует
-`paired_margin_eb` с выборочным `b`. Менять его не стал: по §24.41 гейт роста
-уже строже доказанной Хёфдинговой границы, а A/B на GPU не проводился.
-
-### 24.44. Сверка остальных коммитов primes 00:51–01:48
-
-**`potentialVec_descent` (01:48).** Векторный потенциал `Φ = Σⱼ (Lⱼ + λⱼ·Cⱼ)`:
-если `Σⱼ (εⱼ + λⱼ·ΔCⱼ) < Σⱼ γⱼ`, потенциал строго убывает — по сумме осей, а не
-по каждой. В коде Ψ₅ — сумма по осям (энергия + цена блока + риск), `slack` —
-запас суммы. Частный случай, требования к коду нет.
-
-**`RademacherQuadratic` (00:51), `quadForm_var_exact` (00:59),
-`TraceEstimateCert` (01:29).** Оценка следа гессиана по Радемахеру:
-несмещённость `E[vᵀHv] = tr H`, дисперсия одной пробы `≤ 2‖H‖²_F`,
-концентрация `P(|Ĥ_b − tr H| ≥ t) ≤ 2‖H‖²_F/(b·t²)`. В коде HAGI_v2 оценки
-следа гессиана нет (поиск по `hagi`, `scripts`: Hutchinson, Rademacher, гессиан
-— ничего). Пункта TO-CODE у теоретика для них нет.
-
-**Решение: не внедрять.** Потребность не измерена. Возможная связь —
-`storm.drop = 0.0` (§24.39): там не различено, нет ли валидной оценки L̂; след
-гессиана дал бы независимую оценку кривизны, но это b проб двойного обратного
-распространения на шаг на GPU — не дешёвая диагностика. Кандидат на A/B после
-того, как будет измерена цена.
-
-**Состояние на 01:51.** Цикл PID 27324, код `06775a0`, ошибок нет. Все коммиты
-primes по 01:48 сверены. Открытые измерения: A/B `HAGI_WORST_GATE_BONF=0`;
-критерий роста блока (3 → 4 блока); причина `storm.drop = 0.0` (нет валидной L̂
-либо шаги вне теоремы); матрица интерференции для `ExpKKT` (§24.37).
+| 17n/17o, Ψ₅-потенциал | `Psi5Tracker` (`unified.py`): `slack = Ψ₅(s′) − Ψ₅(s) − λ_R·ε`, `in_theorem` | запись, решений не меняет; `ce_ref_before/after` — измеренная CE (20cf); вычет dE/2 снят (20cd), прежнее значение — `slack_buffer_half` |
+| PotentialLaw `potential_descent` (γ > ε + λ·ΔC) | гейт блока `_maybe_grow`: `gain > margin + mem_cost`; Ψ₅: энергия + `mem_cost` блока + λ_R·риск | соответствует; `potential_reject_no_certificate`: шаг без сертификата не принимается — так и решает гейт |
+| potentialVec_descent | Ψ₅ — сумма осей, `slack` — запас суммы | частный случай, изменений нет |
+| 20ca DualTrust: диагностика момента | `phi_gap_sq`, `phi_m_sq`, `phi_g_sq` в записи обучения | диагностика есть; контроль шага по ΔΦ не внедрён (нужна калибровка λ и A/B на GPU); `HAGI_DUAL_TRUST` выключен |
+| 20cc `storm_gap_budget` | `storm` в записи обучения: `gap_sq`, `drop`, `steps` | диагностика есть; в живом цикле `drop = 0` — см. порог секущей ниже |
+| LogitCEAccept `ce_storm_accept` (посылка ‖g−g′‖² ≤ κ²‖m−g‖²) | `storm.shift_sq`, `shift_ok`, `shift_n`, `shift_ratio` | диагностика есть; живое значение `shift_ratio ≈ 2.7`, посылка при κ = 1 выполнена на ~4 % пар |
+| 20cb/20cd σ-допуск шага `storm_step` | шаг Muon идёт вдоль полярного множителя момента, не вдоль буфера | не внедрён: посылка теоремы в коде не выполнена (дословный перенос отклонил 216/216 шагов); нужно вариант теоремы для ортогонализованного направления |
+| 20cf/20cg допуск шага по CE на опорном батче | `safe_head_step`: спуск CE на опорных окнах до/после, откат по доказанному вреду | подстановок положительного drop в коде нет |
+| 20ce бюджет квантования по Фробениусу | сертификата экспорта с `max_abs_err·√numel` нет | исправлять нечего |
+| TO-CODE 28/30 спектр потерь и лаги | `loss_spectrum` в записи обучения: `top`, `best_lags`, `lag_mi_max`, `ac_frac` | диагностика есть (период 24 на синтетике найден по Î_MM); лаговый признак в модель не добавлен — нужен A/B |
+| paired_lcb_false_grow_le_alpha | `paired_margin_eb`, эмпирический Бернштейн вместо Хёфдинга | код строже доказанной границы |
+| best_of_K_false_select_le (бюджет δ/K) | `L = ln(2·max(1, n_states)/delta)` в `paired_margin_eb(_clipped)` | соответствует |
+| radius_mono (выборочные b, sig занижают радиус) | worst-гейт решает по `paired_margin_eb_clipped(c = 1.0)`: b = 2c априорно + измеренный хвост | по `b` закрыто; выборочный `b` остался в диагностике якоря и в гейте роста блока |
+| ExpKKT / InterferenceKKT (чувствительность c_i − S_i·e^{κx}) | водонапорение ремонта по Δ_i; матрицы интерференции «повтор j → изменение i» в коде нет | не внедрено: S_i не измеряется, формула с S = 0 равна текущей |
+| RademacherQuadratic, quadForm_var_exact, TraceEstimateCert (след гессиана) | оценки следа гессиана в коде нет | не внедрено: потребность не измерена |
+| 20ah `code_rev`, `steps`, `params` | поля записи | внедрено |
+| 20aa(а)/20ab | `anchor_resets` в отчёте есть; парная опора для всех доменов — нет | частично |
+| 20ac/20ad поправка Бонферрони | A/B на 2 доменах без различий | нужно ≥ 6 доменов |
+| 20aq, 20j, 20bd(а), 20i | — | не внедрены (крупные, без измеренного эффекта) |
+| реестр ALGORITHMS §28: #49 Net2Widen `rms_eps` | исправлено (Δlogit 3.6e-7) | закрыто |
+| #53 снимок-или-EMA по `paired_margin_eb` | в коде (`better`) | в коде, реестр устарел |
+| #17 ValWindows | не подключён | A/B на GPU нет |
+| Волокно, вредное своему домену | `_revoke_harmful_adapter`: вред доказан парной границей с клипом `ADAPTER_REVOKE = 2` замера подряд; копия весов — в `adapter_revoked` состояния | в коде; гейт мерит такой домен стволом |
+
+### 24.27. Порог секущей и теорема о шаге Muon (TO-CODE 80–83, 16b)
+
+**Дефект.** Порог секущей считался как `max(MUON_L_MIN_STEP, 2σ̂/(κ_L·max(L̂, 1e-12)))`.
+Пока `L̂ = 0`, порог ~1e9: ни одна секущая не валидна, и `L̂` навсегда остаётся
+нулём. Следствие: `_ok` истинно при `_lh ≤ 0`, клип `lr·L̂ ≤ c_eff` не срабатывает —
+шаг Muon не ограничивался теоремой о шаге. На реальной книге: `L̂ > 0` у 0 из 42
+матриц, 0 клипов, `storm.drop = 0` во всех записях.
+
+**Статус: не исправлено.** Порог в коде прежний. Проверенное исправление (на
+копии, не в рабочем коде): `_secant_min_step(sigma_med, lhat)` — при `L̂ = 0` либо
+без σ̂ базовый `MUON_L_MIN_STEP`. На реальной книге (CPU, одинаковые данные):
+`L̂ > 0` у 33 из 42 матриц, 442 клипа за 62 шага, CE контроля 0.0022 → 0.0022.
