@@ -2508,7 +2508,7 @@ class Unified:
         revoked[name] = {"A": _A, "B": _B}  # копия весов — переживает перезапуск (unified.pt)
         e["adapter_revoked"] = {"harm": e["adapter_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # в записи книги — только метаданные: книга пишется как JSON, массивы туда нельзя
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
-        out[:] = ce_trunk; self._anchor_reanchored = getattr(self, "_anchor_reanchored", 0) + 1  # домен мерится стволом
+        out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
         return True  # волокно отозвано
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:

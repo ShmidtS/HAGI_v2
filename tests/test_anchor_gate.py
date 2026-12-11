@@ -130,10 +130,11 @@ def test_harmful_adapter_revoked_after_two_measures_and_domain_measured_by_trunk
         def __init__(self): self._adapters = {"d": type("A", (), {"A": np.ones((2, 4)), "B": np.ones((4, 2))})()}  # одно волокно
     class _Dom(dict):  # запись домена со значениями по умолчанию
         def get(self, k, d=None): return dict.get(self, k, d)  # обычный словарь
-    u.adapter_bank = _Bank(); u.domains = {"d": _Dom(gate_anchor=5.0, gate_anchor_vec=[1.0, 2.0])}; u._anchor_reanchored = 0  # состояние
+    u.adapter_bank = _Bank(); u.domains = {"d": _Dom(gate_anchor=5.0, gate_anchor_vec=[1.0, 2.0])}; u._anchor_reanchored = None  # состояние: счётчик переопор после якорного гейта равен None (в живой модели — так; падало с TypeError)
     trunk = np.full(200, 2.0); harm = np.full(200, 6.0); out = harm.copy()  # ствол 2.0, с волокном 6.0 (вред 4 nat на каждом окне)
     assert u._revoke_harmful_adapter("d", trunk, harm, out) is False and "d" in u.adapter_bank._adapters and out[0] == 6.0 and u.domains["d"]["adapter_harm_n"] == 1  # первый замер: не отозвано, меряется с волокном
     assert u._revoke_harmful_adapter("d", trunk, harm, out) is True and "d" not in u.adapter_bank._adapters and out[0] == 2.0  # второй замер подряд: отозвано, домен мерится стволом
+    assert u._anchor_reanchored == 1  # счётчик отзыва переживает значение None
     e = u.domains["d"]; assert e["gate_anchor"] is None and "gate_anchor_vec" not in e and e["adapter_revoked"]["harm"] == 4.0 and e["adapter_harm"] == 4.0  # опора сброшена, метаданные отзыва в записи
     assert u.adapter_revoked["d"]["A"].shape == (2, 4) and u.adapter_revoked["d"]["B"].shape == (4, 2)  # веса отозванного волокна — в состоянии, не в книге
     from hagi.selfdev.unified import _ledger_text  # запись книги на диск
