@@ -33,3 +33,20 @@ def test_storm_counters_are_not_doubled(tmp_path, monkeypatch):  # счётчи�
     storm = train["storm"]  # счётчики
     assert 0 < storm["shift_ok"] <= storm["shift_n"], storm  # пар с выполненной посылкой не больше, чем всех пар соседних шагов
     assert storm["shift_ratio"] == round(storm["shift_sq"] / storm["prev_gap_sq"], 3), storm  # отношение сдвига к разрыву согласовано с накопленными энергиями
+
+
+def test_psi5_tracker_keeps_axes_apart():  # трекер не путает дрейф, anytime-бюджет и цену блока
+    import hagi.selfdev.unified as U  # единая модель
+    r = U.Psi5Tracker().record(e_before=3.0, e_after=2.0, dparams=0, n_params=1000, drift=2.0, a_spent=11.0, mem_cost=0.007)  # три РАЗНЫЕ величины
+    assert r["risk"] == 2.0 + 11.0 and r["mem_cost"] == 0.007, r  # дрейф и anytime — в риске; цена блока — отдельно
+    assert r["psi_after"] == round(2.0 + 0.007 + 0.5 * 13.0, 5), r  # потенциал собран из правильных частей
+
+
+def test_ingest_passes_mem_cost_by_keyword():  # приём передаёт цену блока по имени — позиции аргументов не сдвигаются
+    import inspect  # исходник
+    import hagi.selfdev.unified as U  # единая модель
+    src = inspect.getsource(U.Unified.ingest)  # текст приёма
+    call = src[src.index("Psi5Tracker().record("):]  # от вызова трекера
+    call = call[:call.index("entry[\"code_rev\"]")]  # до следующего оператора
+    assert "mem_cost=(" in call, call  # цена передаётся ПО ИМЕНИ: позиционная передача перед drift сдвигала оси (risk <- цена, mem_cost <- anytime)
+

@@ -779,8 +779,8 @@ class Unified:
             ((None if (old_ce_pre is None or new_ce_before is None) else float(old_ce_pre) + float(new_ce_before))),  # энергия до приёма
             ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # энергия после приёма
             int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # добавленные и полные параметры
-            (growth.get("mem_cost") if (isinstance(growth, dict) and growth.get("status") == "GROW") else None),  # цена ПРИНЯТОГО блока (нат); HOLD-статусы блок не принимают; без словаря роста — нет цены
-            worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None))  # риск
+            worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None),  # риск: дрейф старых, anytime-бюджет
+            mem_cost=(growth.get("mem_cost") if (isinstance(growth, dict) and growth.get("status") == "GROW") else None))  # цена ПРИНЯТОГО блока (нат) — ПО ИМЕНИ: позиционная передача перед drift сдвигала оси (в цене оказывался anytime-бюджет); HOLD-статусы блок не принимают
         entry["code_rev"] = _code_rev(); entry["steps"] = int((reps[-1] or {}).get("steps", 0) if reps else 0); entry["params"] = int(sum(q.numel() for q in self.model.params()))  # отпечаток кода, число шагов обучения и размер модели (разделение причин роста цены приёма)
         entry["ce_trained"] = ce  # обученный CE нового домена независимо от исхода приёма (у откатанного ce = tail_ce откатанной модели — путать нельзя)
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
