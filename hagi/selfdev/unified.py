@@ -2031,7 +2031,8 @@ class Unified:
         for _i, _nm in enumerate(names_in):  # по доменам батча
             if _bank is not None and (self.domains.get(_nm) or {}).get("accept_via") == "adapter" and _nm in _bank._adapters:  # принят через волокно
                 _a, _b = bounds[_i], bounds[_i + 1]; _dev = getattr(self.model, "device", "cpu")  # срез домена и устройство
-                _all[_a:_b] = self._adapter_val_ce(_bank._adapters[_nm], t.as_tensor(Xs[_i], dtype=t.long, device=_dev), t.as_tensor(ys[_i][:_b - _a], dtype=t.long, device=_dev)).astype(np.float64)  # CE с волокном (той же длины, что срез)
+                self._revoke_harmful_adapter(_nm, _all[_a:_b].copy(), self._adapter_val_ce(_bank._adapters[_nm], t.as_tensor(Xs[_i], dtype=t.long, device=_dev), t.as_tensor(ys[_i][:_b - _a], dtype=t.long, device=_dev)).astype(np.float64), _all[_a:_b])  # волокно, которое вредит своему домену, отзывается (стирал CE без волокна); _all = CE с волокном
+                # (CE с волокном записывается в _all[_a:_b] внутри отзыва волокна: либо волокно, либо ствол)
         self._last_vec_trunk = _all_tr  # вектор ствола (тот же проход) — для _trunk_only_ce
         for _i2, _nm2 in enumerate(names_in):  # по вошедшим в вектор доменам  # текущая CE домена на сетке гейта — сигнал хвоста для повтора при следующем приёме
             _e2 = self.domains.get(_nm2)  # запись домена
@@ -2484,6 +2485,23 @@ class Unified:
         a = np.bincount(np.frombuffer(b, dtype=np.uint8), minlength=256); p = a[a > 0] / len(b)  # частоты байтов
         h0 = float(-(p * np.log(p)).sum())  # энтропия порядка 0
         return bool(h0 >= self.DEGENERATE_H0 and a.max() / len(b) < self.DEGENERATE_TOP)  # текст, а не повтор одного байта
+
+    ADAPTER_REVOKE = 2  # число замеров подряд с доказанным вредом волокна своему домену до отзыва
+    def _revoke_harmful_adapter(self, name: str, ce_trunk: np.ndarray, ce_ad: np.ndarray, out: np.ndarray) -> bool:  # отзыв волокна, которое вредит своему домену (ствол научился: добавка волокна лишь усиливает ошибку)
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница с клипом
+        d = ce_ad - ce_trunk; n = len(d)  # вред волокна по окнам: CE с волокном минус CE ствола (положительный = вредит)
+        if len(d) < 32: return False  # окон мало — не решаем
+        r, _ = paired_margin_eb_clipped(d, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница вреда
+        e = self.domains.get(name)  # запись домена
+        if e is None: return False  # записи нет
+        e["adapter_harm_n"] = (int(e.get("adapter_harm_n", 0)) + 1) if (d.mean() - r > 0.0) else 0  # счётчик замеров подряд с доказанным вредом
+        e["adapter_harm"] = round(float(d.mean()), 4); e["adapter_harm_lcb"] = round(float(d.mean() - r), 4)  # диагностика
+        if e["adapter_harm_n"] < self.ADAPTER_REVOKE: out[:] = ce_ad; return False  # вред не доказан дважды: домен мерится с волокном
+        bank = self.adapter_bank; ad = bank._adapters.pop(name)  # снять волокно с банка
+        e["adapter_revoked"] = {"A": np.array(ad.A, copy=True) if not hasattr(ad.A, "detach") else ad.A.detach().cpu().numpy(), "B": np.array(ad.B, copy=True) if not hasattr(ad.B, "detach") else ad.B.detach().cpu().numpy(), "harm": e["adapter_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # копия отозванного (для отката меры)
+        e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
+        out[:] = ce_trunk; self._anchor_reanchored = getattr(self, "_anchor_reanchored", 0) + 1  # домен мерится стволом
+        return True  # волокно отозвано
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения

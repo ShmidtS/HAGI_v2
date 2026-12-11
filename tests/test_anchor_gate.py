@@ -120,3 +120,21 @@ def test_panel_of_splits_accepted_domains_in_three_groups():  # панель: т
     v = np.concatenate([np.full(N, float(j)) for j in range(D)])  # CE домена = его номер
     p = u._panel_of(v); ok = [float(j) for j in range(D) if j != 4]; g = len(ok) // 3  # принятые без откатанного и размер группы
     assert set(p) == {"early", "mid", "late"} and [p[k]["mean"] for k in ("early", "mid", "late")] == [round(float(np.mean(ok[:g])), 4), round(float(np.mean(ok[g:2 * g])), 4), round(float(np.mean(ok[2 * g:])), 4)], p  # три равные группы
+
+
+def test_harmful_adapter_revoked_after_two_measures_and_domain_measured_by_trunk():  # волокно, доказанно вредящее своему домену два замера подряд, отзывается: домен мерится стволом, опора сброшена
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.ANCHOR_ALPHA = 0.05; u.ADAPTER_REVOKE = 2  # пороги
+    class _Bank:  # банк-заглушка
+        def __init__(self): self._adapters = {"d": type("A", (), {"A": np.ones((2, 4)), "B": np.ones((4, 2))})()}  # одно волокно
+    class _Dom(dict):  # запись домена со значениями по умолчанию
+        def get(self, k, d=None): return dict.get(self, k, d)  # обычный словарь
+    u.adapter_bank = _Bank(); u.domains = {"d": _Dom(gate_anchor=5.0, gate_anchor_vec=[1.0, 2.0])}; u._anchor_reanchored = 0  # состояние
+    trunk = np.full(200, 2.0); harm = np.full(200, 6.0); out = harm.copy()  # ствол 2.0, с волокном 6.0 (вред 4 nat на каждом окне)
+    assert u._revoke_harmful_adapter("d", trunk, harm, out) is False and "d" in u.adapter_bank._adapters and out[0] == 6.0 and u.domains["d"]["adapter_harm_n"] == 1  # первый замер: не отозвано, меряется с волокном
+    assert u._revoke_harmful_adapter("d", trunk, harm, out) is True and "d" not in u.adapter_bank._adapters and out[0] == 2.0  # второй замер подряд: отозвано, домен мерится стволом
+    e = u.domains["d"]; assert e["gate_anchor"] is None and "gate_anchor_vec" not in e and e["adapter_revoked"]["A"].shape == (2, 4) and e["adapter_harm"] == 4.0  # опора сброшена, копия волокна сохранена
+    # вред не доказан (разница в пределах радиуса) — счётчик обнуляется, волокно остаётся
+    u.adapter_bank._adapters["e"] = None; u.domains["e"] = _Dom(); rng = np.random.default_rng(0); tr = rng.normal(2.0, 0.3, 400); ad = tr + rng.normal(0.05, 0.3, 400); o = ad.copy()  # выигрыш волокна в шуме
+    assert u._revoke_harmful_adapter("e", tr, ad, o) is False and o[0] == ad[0] and u.domains["e"]["adapter_harm_n"] == 0  # шум: без отзыва
