@@ -8,14 +8,14 @@ import pytest  # фикстуры
 import hagi.selfdev.unified as U  # единая модель
 
 
-def test_code_rev_is_frozen_for_loaded_process(monkeypatch):
+def test_code_rev_is_frozen_for_loaded_process(monkeypatch):  # правка файлов на диске после загрузки не меняет уровень процесса
     first = U._code_rev()  # отпечаток после загрузки модуля
     real = pathlib.Path.read_bytes  # настоящее чтение
     monkeypatch.setattr(pathlib.Path, "read_bytes", lambda self: real(self) + b"\n# edited on disk while process is running\n")  # файлы «изменились»
     assert U._code_rev() == first  # уровень процесса не зависит от правок на диске после загрузки
 
 
-def test_code_rev_changes_between_processes(tmp_path):
+def test_code_rev_changes_between_processes(tmp_path):  # в свежем процессе отпечаток равен независимому пересчёту по файлам
     import hashlib  # хеш
     h = hashlib.sha1()  # независимый пересчёт по тем же файлам
     for f in (pathlib.Path(U.__file__), pathlib.Path(U.__file__).parent.parent / "models" / "optimal_lm.py"):  # unified и модель
@@ -23,7 +23,7 @@ def test_code_rev_changes_between_processes(tmp_path):
     assert U._code_rev() == h.hexdigest()[:10]  # в свежем процессе отпечаток соответствует файлам
 
 
-def test_new_process_sees_new_level(monkeypatch):
+def test_new_process_sees_new_level(monkeypatch):  # смена уровня между процессами замечается
     U._CODE_REV = None  # имитация нового процесса: кэш пуст
     real = pathlib.Path.read_bytes  # настоящее чтение
     monkeypatch.setattr(pathlib.Path, "read_bytes", lambda self: real(self) + b"\n# new level\n")  # файлы «другие»
