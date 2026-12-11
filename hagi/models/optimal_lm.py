@@ -27,6 +27,16 @@ SQRT_T_REF = int(os.environ.get("HAGI_SQRT_T_REF", "5000"))  # опорный г
 CHI_WINDOW = int(os.environ.get("HAGI_CHI_WINDOW", "64"))  # окно оценки χ — спектральной концентрации шума момента (TO-CODE 17z); 0 — выключено
 
 
+def _secant_min_step(sigma_med: float | None, lhat: float) -> float:  # порог ‖Δθ‖, начиная с которого разность градиентов — гладкость, а не шум батча
+    """max(MUON_L_MIN_STEP, 2σ̂/(κ_L·L̂)): добавка шума к секущей ≤ κ_L·L̂ (TO-CODE 16b addendum).
+    L̂ = 0 (оценки ещё нет) либо σ̂ нет — базовый MUON_L_MIN_STEP. Прежде делитель max(L̂, 1e-12)
+    давал при L̂ = 0 порог ~1e9: секущая не могла стать валидной, и L̂ оставался нулём
+    навсегда — теорема о шаге не действовала."""
+    if sigma_med is None or not (lhat > 0.0):  # оценки нет
+        return MUON_L_MIN_STEP  # базовый порог
+    return max(MUON_L_MIN_STEP, 2.0 * float(sigma_med) / (MUON_KAPPA_L * float(lhat)))  # динамический порог
+
+
 def chi_spec(tr_m: float, tr_m2: float, rows: int) -> float:
     """χ = m·tr M²/(tr M)² ∈ [1, m] — спектральная концентрация Gram-момента MᵀM (TO-CODE 17z).
 
@@ -464,7 +474,7 @@ class HybridMuonAdamW:
                 if _st is not None:  # есть точка окна
                     _sgl_ = getattr(self, "_lhat_sigma", None)  # журнал σ̂ (‖Δg‖/√2 по парам с малым Δθ)
                     _lh_ = self._lhat.get(idx, [0.0, []])[0]  # текущая L̂ веса
-                    _min_step = max(MUON_L_MIN_STEP, (2.0 * sorted(_sgl_)[len(_sgl_) // 2] / (MUON_KAPPA_L * max(_lh_, 1e-12))) if _sgl_ else 0.0)  # динамический порог: ‖Δθ‖ >= 2σ̂/(κ_L·L̂) — добавка шума к секущей <= κ_L·L̂ (TO-CODE 16b addendum, lmin_step_rule)
+                    _min_step = _secant_min_step((sorted(_sgl_)[len(_sgl_) // 2] if _sgl_ else None), _lh_)  # динамический порог секущей (лmin_step_rule); при L̂ = 0 — базовый
                     _dth = float((W - _st[2]).norm()); _dg2 = float((g - _st[1]).pow(2).sum())  # ‖Δθ‖² и ‖Δg‖²
                     _l = ((max(_dg2 - (2.0 * sorted(_sgl_)[len(_sgl_) // 2] ** 2 if _sgl_ else 0.0), 0.0)) ** 0.5 / _dth) if _dth >= _min_step else None  # L̂² >= (‖Δg‖² − 2σ̂²)/‖Δθ‖²: вычитание энергии шума (TO-CODE 16k), наивная секущая ≥ √2σ/‖Δθ‖ растёт как 1/‖Δθ‖  # секущая окна; при ‖Δθ‖ < порога не считается (численно огромная)
                     if _l is not None:  # секущая валидна
