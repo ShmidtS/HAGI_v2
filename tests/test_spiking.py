@@ -40,6 +40,7 @@ def test_train_reports_spike_fraction_and_off_disables_it():
         m.spike_k = k  # режим
         r = m.train_optimal(data, epochs=2, batch=8, seq_len=64, seed=0, max_steps_per_epoch=20, log_every=0)  # короткое обучение
         assert (r["spike_zero_frac"] > 0.0) == (k is not None) and r["spike_k"] == k  # нули есть только со спайкингом
+        assert isinstance(r["loss_spectrum"], dict) and "best_lags" in r["loss_spectrum"], r["loss_spectrum"]  # спектр потерь контроля в отчёте обучения
         assert r["val_ce_after"] < r["val_ce_before"]  # обучение всё же сходится
         assert m.spike_off is False  # после обучения режим действует
 
@@ -50,3 +51,16 @@ def test_train_reports_momentum_gap_diagnostic():  # диагностика по
     m.spike_k = None  # без спайкинга
     r = m.train_optimal(bytes(range(256)) * 60, epochs=2, batch=8, seq_len=64, seed=0, max_steps_per_epoch=20, log_every=0)  # короткое обучение
     assert r["phi_gap_sq"] is not None and r["phi_gap_sq"] >= 0.0 and r["phi_m_sq"] >= 0.0 and r["phi_g_sq"] > 0.0, r  # величины неотрицательны, градиент не нулевой
+
+
+def test_loss_spectrum_finds_period_and_mi_separates_signal_from_noise():  # спектр потерь: кандидаты по спектру, решение по информации лага (периодический текст против случайных байтов)
+    import numpy as np  # массивы
+    rng = np.random.default_rng(5)  # генератор
+    text = np.frombuffer(b'{"key": value, "n": 12} ' * 400, dtype=np.uint8).astype(np.int64)  # периодический текст, период 24 байта
+    pos = np.arange(len(text) - 64); ell = 3.0 + 2.0 * ((pos % 24) == 0) + rng.normal(0, 0.05, len(pos))  # потери со всплеском каждый период
+    r = M.loss_spectrum(text[64:], ell)  # спектр
+    assert len(r["top"]) == 3 and r["top"][0][2] > 0.02 and 0.0 < r["ac_frac"] < 1.0, r  # три сильнейшие гармоники с долей энергии; переменная составляющая есть
+    assert r["best_lags"][0][0] == 24, r  # самый информативный лаг вне коротких — период текста
+    mi_noise = M.lag_mi(rng.integers(0, 256, len(text)).astype(np.int64), max_lag=32)  # случайные байты
+    assert max(mi_noise.values()) < 0.02, max(mi_noise.values())  # у шума информация лага в пределах смещения оценки
+    assert M.loss_spectrum(text[64:], ell[:30]) == {"n": 30}  # короткий профиль — без спектра

@@ -61,6 +61,43 @@ def _sqrt_t_scale(total_steps: int) -> float:  # масштаб по гориз�
 _HASH_POW = tuple(257 ** k for k in range(8))  # степени 257 для инкрементального хэша контекста (PPM)
 
 
+def lag_mi(va: np.ndarray, max_lag: int = 64) -> dict:  # взаимная информация байта с байтом на лаге P (нат): plug-in с поправкой Миллера–Мэдоу (Kx−1)(Ky−1)/(2N)
+    """Î_MM(X_t; X_{t−P}) по байтам контроля. Безусловная оценка — верхний ориентир прироста от лага
+    (цепное правило): лаг с Î ≈ 0 добавлять бесполезно. Решение — по информации, не по амплитуде спектра."""
+    out: dict = {}  # лаг -> Î_MM
+    for P in range(1, max_lag + 1):  # по лагам
+        a, b = va[:-P], va[P:]; N = len(a)  # пары (x_{t−P}, x_t)
+        if N < 256: break  # мало пар
+        j = np.unique(a.astype(np.int64) * 256 + b, return_counts=True)[1]; pj = j / N  # счёт непустых клеток
+        ca = np.bincount(a, minlength=256) / N; cb = np.bincount(b, minlength=256) / N  # частоты значений
+        h = lambda q: float(-(q[q != 0] * np.log(q[q != 0])).sum())  # энтропия распределения
+        kx, ky = int((ca > 0).sum()), int((cb > 0).sum())  # число наблюдаемых значений
+        out[P] = max(0.0, float(h(ca) + h(cb) - h(pj)) - (kx - 1) * (ky - 1) / (2 * N))  # plug-in минус смещение
+    return out  # лаг -> Î_MM
+
+
+def loss_spectrum(va: np.ndarray, pos_ce: np.ndarray, top: int = 3) -> dict:  # спектр профиля потерь контроля: топ периодов rfft(ℓ) с информацией лага
+    """AC-энергия профиля — разброс информативности по позициям, не ошибка. Пик на периоде P —
+    нестационарность профиля; период оценён с погрешностью P²/N. pos_ce — потери по позициям
+    одного отрезка контроля (скользящий поток), va — те же байты."""
+    ell = np.asarray(pos_ce, dtype=np.float64); n = len(ell)  # профиль потерь
+    if n < 64: return {"n": int(n)}  # коротко
+    dev = ell - ell.mean()  # отклонения от средней потери (переменная составляющая)
+    spec = np.abs(np.fft.rfft(dev)) ** 2  # энергии гармоник (Парсеваль: сумма = n·Σ отклонений²)
+    ac = float((dev ** 2).sum()); dc = float(n * ell.mean() ** 2)  # энергии переменной и постоянной составляющих
+    mi = lag_mi(va, max_lag=min(64, max(3, n // 8)))  # информация целых лагов по байтам того же отрезка
+    picks: list = []  # сильнейшие гармоники — только кандидаты (решение по информации лага, не по амплитуде)
+    for k in np.argsort(spec[1:])[::-1] + 1:  # по убыванию энергии, без постоянной составляющей
+        P = n / k  # период и его погрешность P²/N
+        if any(abs(k - kk) <= 2 for kk, *_ in picks): continue  # соседняя гармоника того же пика
+        lag = min(mi, key=lambda q: abs(q - P))  # целый лаг, ближайший к периоду
+        picks.append((round(float(P), 2), round(float(P * P / n), 2), round(float(spec[k] / spec[1:].sum()), 4), int(lag), round(mi[lag], 4)))  # период, погрешность, доля энергии, лаг, Î_MM
+        if len(picks) >= top: break  # достаточно
+    lags = sorted((q for q in mi if q >= 3), key=lambda q: -mi[q])[:top]  # лаги вне окна в 2 байта с наибольшей информацией
+    ac = float(((ell - ell.mean()) ** 2).sum()); dc = float(n * ell.mean() ** 2)  # энергии переменной и постоянной составляющих
+    return {"n": int(n), "ac_frac": round(ac / max(ac + dc, 1e-12), 4), "top": picks, "best_lags": [(q, round(mi[q], 4)) for q in lags], "lag_mi_max": round(max(mi.values()), 4)}  # итог
+
+
 def rms_norm(x: t.Tensor, g: t.Tensor, eps: float = 1e-6) -> t.Tensor:
     """Норма RMS по последней оси с масштабом g: x / sqrt(mean(x²) + eps) · g."""
     return x * t.rsqrt(x.pow(2).mean(dim=-1, keepdim=True) + eps) * g  # нормировать и умножить на масштаб
@@ -1426,10 +1463,25 @@ class HagiOptimalLM:
             if _a[2] >= 4 and _i < len(_o.mats): _ch.setdefault(_i, []).append(chi_spec(_a[0] / _a[2], _a[1] / _a[2], min(_o.mats[_i].shape[0], _o.mats[_i].shape[1])))  # χ по средним следам неполного окна
         _chi = {(_o.names[i] if i < len(_o.names) else str(i)): {"chi": round(float(sorted(v)[len(v) // 2]), 3), "m": int(min(_o.mats[i].shape[0], _o.mats[i].shape[1])), "opt": ("muon" if sorted(v)[len(v) // 2] >= 4.0 else ("adam" if sorted(v)[len(v) // 2] < 2.0 else "muon_lt"))} for i, v in _ch.items() if v and i < len(_o.mats)}  # медиана χ по окнам и рекомендация оптимизатора: ≥ 4 — Muon, < 2 — Adam/SGD дешевле, между — Muon с меньшим числом итераций
         _N_par = int(sum(q.numel() for q in _o.mats + _o.vecs)); _D_tp = float(batch) * float(seq_len) * max(1, int(total_steps)) / max(1, _N_par)  # параметров и токенов на параметр за прогон (для законов шага и таймскейла)
+        _spectrum = None  # спектр потерь контроля (TO-CODE 28): один проход скользящим потоком по позициям отрезка контроля
+        try:  # диагностика не должна ломать обучение
+            _vs = va_arr[:4096 + seq_len + 2]; _st = np.arange(0, max(1, len(_vs) - seq_len - 1), 2)[:4096]  # отрезок контроля и начала окон с шагом 2
+            if len(_st) >= 128:  # достаточно позиций
+                _pc = []  # потери по позициям
+                with t.no_grad():  # без графа
+                    for _b in range(0, len(_st), 512):  # батчи окон
+                        _sl = _st[_b: _b + 512]  # начала батча
+                        _Xs = t.as_tensor(np.stack([_vs[q: q + seq_len] for q in _sl]), dtype=t.long, device=self.device); _ys = t.as_tensor(_vs[_sl + seq_len], dtype=t.long, device=self.device)  # окна и ответы
+                        _pc.append(t.nn.functional.cross_entropy(self.logits(_Xs), _ys, reduction="none").double().cpu().numpy())  # CE каждой позиции
+                _c = np.concatenate(_pc)  # потери всех позиций отрезка
+                _spectrum = loss_spectrum(_vs[seq_len: seq_len + 2 * len(_c): 2], _c)  # спектр и информация лагов на тех же байтах
+        except Exception as _se:  # сбой диагностики
+            _spectrum = {"error": repr(_se)[:200]}  # причина сбоя — в отчёт
         _eta_law = 0.0985 * (_N_par ** -0.508) * (max(_D_tp, 1e-9) ** 0.238) if (_N_par > 0 and _D_tp >= 4.0) else None  # закон шага для N < 59M (TO-CODE 18e: η* = 0.0985·N^−0.508·D^0.238) — сверка с фактическим, НЕ замена (откалиброван для SGD/Adam, Muon — другой масштаб)
         _law = {"step_law_eta": (None if _eta_law is None else float(f"{_eta_law:.3e}")), "step_law_batch": (float(f"{3.6e-4 * _D_tp ** 0.931:.3g}") if _D_tp >= 4.0 else None), "step_law_applicable": bool(_D_tp >= 4.0), "eta_muon_used": float(f"{_o.lr_muon:.3e}"), "eta_adam_used": float(f"{_o.lr_adam:.3e}"), "N": _N_par, "tokens_per_param": round(_D_tp, 4), "vocab": int(self.VOCAB), "vocab_star": round(float(max(0, _N_par - 2 * self.VOCAB * self.dim)) / (2.0 * self.dim), 1),  # прогноз закона шага и фактические шаги; оптимальный словарь V* = βN₀/(2d(1−β)) при β = 0.5 (TO-CODE 18g): V ≫ V* — словарь бесплатен, V < V* — BPE с V ≈ V* выигрывает
                 "adamw_tau": (float(f"{float(batch) * float(seq_len) / (max(1e-300, _o.lr_adam) * max(1e-300, _o.wd) * _D_tp):.3g}") if _o.wd > 0 else None)}  # таймскейл AdamW τ = B/(η·λ·D) (TO-CODE 18d), B — пакет в токенах (batch·seq_len), D — токенов на параметр: при масштабировании τ ≈ const
         return {"beta2": _bt, "chi_spec": _chi, "laws": _law, "mix": (None if not _mix_extra else {"ce_neuro": mix_star[1], "w_global": mix_star[0], **_mix_extra}), "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+                "loss_spectrum": _spectrum,  # спектр потерь контроля: топ-3 периода и Î_MM лага (TO-CODE 28/30)
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
                 "phi_gap_sq": (None if not getattr(opt, "phi_gap_sq", None) or not opt.step_count else round(opt.phi_gap_sq / opt.step_count, 6)), "phi_m_sq": (None if not getattr(opt, "phi_m_sq", None) or not opt.step_count else round(opt.phi_m_sq / opt.step_count, 6)), "phi_g_sq": (None if not getattr(opt, "phi_g_sq", None) or not opt.step_count else round(opt.phi_g_sq / opt.step_count, 6)),  # потенциал момента, в среднем на шаг: Σ‖m − g‖², Σ‖m‖², Σ‖g‖² (каждая 8-я таблица, без тяжёлых проходов)
