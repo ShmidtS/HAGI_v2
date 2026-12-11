@@ -64,3 +64,10 @@ def test_loss_spectrum_finds_period_and_mi_separates_signal_from_noise():  # с�
     mi_noise = M.lag_mi(rng.integers(0, 256, len(text)).astype(np.int64), max_lag=32)  # случайные байты
     assert max(mi_noise.values()) < 0.02, max(mi_noise.values())  # у шума информация лага в пределах смещения оценки
     assert M.loss_spectrum(text[64:], ell[:30]) == {"n": 30}  # короткий профиль — без спектра
+
+
+def test_storm_gap_budget_is_reported():  # бюджет разрыва момента: накопленные разрыв и сертифицированное убывание в отчёте обучения
+    t.manual_seed(4); m = M.HagiOptimalLM(); m.spike_k = None  # модель без спайкинга
+    r = m.train_optimal(bytes(range(256)) * 60, epochs=1, batch=8, seq_len=64, seed=0, max_steps_per_epoch=12, log_every=0)  # короткое обучение
+    s = r["storm"]  # счётчики
+    assert s["steps"] == 12 and s["gap_sq"] > 0.0 and s["drop"] > 0.0, s  # разрыв и убывание копятся за все шаги
