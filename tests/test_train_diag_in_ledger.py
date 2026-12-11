@@ -25,7 +25,7 @@ def test_storm_and_spectrum_reach_ledger(tmp_path, monkeypatch):  # диагно
     train = _ingest_two(tmp_path, monkeypatch)["dom_b"]["train"]  # диагностика обучения из книги на диске
     assert train["storm"]["steps"] > 0 and train["storm"]["gap_sq"] > 0.0, train.get("storm")  # шторм-бюджет в книге
     assert {"shift_sq", "shift_ok", "shift_ratio"} <= set(train["storm"]), train["storm"]  # посылка сдвига градиента — тоже
-    assert "loss_spectrum" in train and "lag_mi" in train, sorted(train)  # спектр потерь и взаимная информация лага — в книге
+    assert train["loss_spectrum"]["lag_mi_max"] > 0.0 and train["loss_spectrum"]["best_lags"], train["loss_spectrum"]  # спектр потерь и информация лага (внутри спектра) — в книге
 
 
 def test_storm_counters_are_not_doubled(tmp_path, monkeypatch):  # счётчики сдвига согласованы между собой и не задвоены

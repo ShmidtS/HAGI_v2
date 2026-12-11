@@ -252,7 +252,7 @@ class Psi5Tracker:
         self.history: list[dict[str, Any]] = []  # записи Ψ₅ по приёмам (только за сеанс;persistent — entry["psi5"] в книге)
 
     def record(self, e_before: float | None, e_after: float | None, dparams: int, n_params: int,  # энергии до/после, добавленные и полные параметры
-               drift: float | None, a_spent: float | None) -> dict[str, Any]:  # дрейф старых и anytime-бюджет
+               drift: float | None, a_spent: float | None, mem_cost: float | None = None) -> dict[str, Any]:  # дрейф старых, anytime-бюджет и цена принятого блока (нат)
         """Вычислить Ψ₅ до и после приёма и запас против теоремы; вернуть запись для книги."""
         from hagi.models.optimal_lm import cert_check  # проверка посылок сертификата в рантайме (13h)
         lam_r = float(self.LAM_R)  # цена риска
@@ -263,14 +263,15 @@ class Psi5Tracker:
         db = (dparams / n_params) if (n_params > 0 and dparams > 0) else 0.0  # δB — доля добавленных параметров
         r_after = max(0.0, drift if drift is not None else 0.0) + max(0.0, a_spent if a_spent is not None else 0.0)  # риск после: дрейф + anytime
         psi_before = float(e_before)  # Ψ₅ до: энергия, роста и риска ещё нет
-        psi_after = float(e_after) + lam_b * db / 0.10 + lam_r * r_after  # Ψ₅ после: энергия + λ_B·δB (цена на 10 % ⇒ доля/0.10) + λ_R·R
+        mc = max(0.0, float(mem_cost)) if mem_cost is not None else 0.0  # цена блока в натах (λ_M · доля параметров блока) — уже в единицах CE
+        psi_after = float(e_after) + lam_b * db / 0.10 + mc + lam_r * r_after  # Ψ₅ после: энергия + λ_B·δB (цена на 10 % ⇒ доля/0.10) + цена блока + λ_R·R
         d_e = float(e_before) - float(e_after)  # снижение энергии за приём
         eps_kkt = lam_r * max(0.0, drift if drift is not None else 0.0)  # λ_R·ε_kkt: оплаченная часть риска
         slack = psi_after - psi_before - eps_kkt  # Ψ₅(s′) − Ψ₅(s) − λ_R·ε_kkt: ≤ 0 — шаг внутри теоремы; спуск отдаётся целиком (ось момента в потенциале отсутствует, TO-CODE 20cd)
         slack_buffer_half = slack + max(d_e, 0.0) / 2.0  # прежний запас с вычетом половины спуска на ось буфера (opt_event5_drop) — только для сравнения
         rec = {"status": "OK", "lam_r": lam_r, "psi_before": round(psi_before, 5), "psi_after": round(psi_after, 5), "d_psi": round(psi_after - psi_before, 5),  # потенциал до/после
                "ce_ref_before": round(float(e_before), 5), "ce_ref_after": round(float(e_after), 5),  # энергия здесь — измеренная CE (старые домены + новый), не норма весов (TO-CODE 20cf)
-               "d_e": round(d_e, 5), "d_b": round(db, 6), "risk": round(r_after, 5), "slack": round(slack, 5), "slack_buffer_half": round(slack_buffer_half, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
+               "d_e": round(d_e, 5), "d_b": round(db, 6), "mem_cost": round(mc, 5), "risk": round(r_after, 5), "slack": round(slack, 5), "slack_buffer_half": round(slack_buffer_half, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
         self.history.append(rec); del self.history[:-256]  # журнал сеанса
         return rec  # запись
 
@@ -778,13 +779,14 @@ class Unified:
             ((None if (old_ce_pre is None or new_ce_before is None) else float(old_ce_pre) + float(new_ce_before))),  # энергия до приёма
             ((None if (old_ce is None or ce is None) else float(old_ce) + float(ce))),  # энергия после приёма
             int((growth.get("dparams") or 0) if isinstance(growth, dict) else 0), int(sum(q.numel() for q in self.model.params())),  # добавленные и полные параметры
+            (growth.get("mem_cost") if (isinstance(growth, dict) and growth.get("status") == "GROW") else None),  # цена ПРИНЯТОГО блока (нат); HOLD-статусы блок не принимают; без словаря роста — нет цены
             worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None))  # риск
         entry["code_rev"] = _code_rev(); entry["steps"] = int((reps[-1] or {}).get("steps", 0) if reps else 0); entry["params"] = int(sum(q.numel() for q in self.model.params()))  # отпечаток кода, число шагов обучения и размер модели (разделение причин роста цены приёма)
         entry["ce_trained"] = ce  # обученный CE нового домена независимо от исхода приёма (у откатанного ce = tail_ce откатанной модели — путать нельзя)
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
             entry["train"] = {k: reps[-1].get(k) for k in ("anytime_stopped", "anytime_sum", "anytime_checks", "anytime_kappa", "anytime_tkappa", "anytime_sigma2", "steps", "steps_done", "step_efficiency", "val_ce_before", "val_ce_after",  # по последнему повтору
-                                                                                                                                 "storm", "loss_spectrum", "lag_mi", "phi_gap_sq", "phi_m_sq", "phi_g_sq") if k in reps[-1]}  # диагностики обучения (шторм-бюджет и сдвиг градиента, спектр потерь, разрыв Φ) — прежде в книгу не попадали: ключей не было в списке
+                                                                                                                                 "storm", "loss_spectrum", "phi_gap_sq", "phi_m_sq", "phi_g_sq") if k in reps[-1]}  # диагностики обучения (шторм-бюджет и сдвиг градиента, спектр потерь, разрыв Φ) — прежде в книгу не попадали: ключей не было в списке
         entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # записать время обучения
         entry["panel"] = getattr(self, "_panel", None)  # панель CE одних доменов после приёма (разделение дрейфа и композиции)
         if growth.get("status") != "SKIP" or growth.get("reason") == "cap":  # блок прогрет (принят или снят) либо рост остановлен лимитом слотов

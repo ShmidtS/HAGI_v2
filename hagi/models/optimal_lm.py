@@ -739,7 +739,6 @@ class HagiOptimalLM:
                 # диагностики обучения — проходят дальше, в приём и в книгу (прежде обрезались здесь: в списке не было этих ключей)
                 "storm": r.get("storm"),  # шторм-бюджет: разрыв, убывание, сдвиг градиента
                 "loss_spectrum": r.get("loss_spectrum"),  # спектр потерь контроля
-                "lag_mi": r.get("lag_mi"),  # взаимная информация лага
                 "phi_gap_sq": r.get("phi_gap_sq"), "phi_m_sq": r.get("phi_m_sq"), "phi_g_sq": r.get("phi_g_sq")}  # разрыв Φ
 
     # ---- доменный адаптер в стиле HNet: h_out ← h_out + (h_out @ Aᵀ) @ Bᵀ, A (r, d), B (d, r) ----

@@ -166,8 +166,11 @@ def test_psi5_tracker():  # TO-CODE 17n: потенциал равен четы�
     r = tr.record(e_before=3.0, e_after=2.9, dparams=200, n_params=1000, drift=0.1, a_spent=0.0)  # слабое обучение, дрейф 0.1
     assert r["d_b"] == pytest.approx(0.2) and r["d_psi"] == pytest.approx(-0.1 + 0.2 + 0.5 * 0.1)  # энергия минус цена роста плюс риск
     assert not r["in_theorem"] and r["slack"] == pytest.approx(0.15 - 0.05)  # Ψ₅ вырос на 0.15 > λ_R·ε_kkt = 0.05 — вне теоремы: шаг «недоокуплен»
+    # принятый блок с ценой 0.006 nat: цена входит в Ψ₅ после (прежде ось ресурсов роста блока была пуста — dparams пишет только расширение ширины)
+    r = tr.record(e_before=3.0, e_after=2.0, dparams=0, n_params=1000, drift=0.0, a_spent=0.0, mem_cost=0.006)  # рост блока
+    assert r["mem_cost"] == pytest.approx(0.006) and r["d_psi"] == pytest.approx(-1.0 + 0.006) and r["in_theorem"]  # цена уплачена в потенциале
     assert tr.record(None, 2.0, 0, 10, 0.0, 0.0)["status"] == "SKIP"  # без энергии — пропуск
-    assert len(tr.history) == 2  # журнал сеанса
+    assert len(tr.history) == 3  # журнал сеанса
 
 
 def test_gpm_protect_candidates_certified():  # TO-CODE 17j: защищать только домены с сертифицированным приростом
