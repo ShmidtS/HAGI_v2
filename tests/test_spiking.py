@@ -42,3 +42,11 @@ def test_train_reports_spike_fraction_and_off_disables_it():
         assert (r["spike_zero_frac"] > 0.0) == (k is not None) and r["spike_k"] == k  # нули есть только со спайкингом
         assert r["val_ce_after"] < r["val_ce_before"]  # обучение всё же сходится
         assert m.spike_off is False  # после обучения режим действует
+
+
+def test_train_reports_momentum_gap_diagnostic():  # диагностика потенциала момента: разрыв буфера и свежего градиента, в среднем на шаг
+    t.manual_seed(3)  # зерно
+    m = M.HagiOptimalLM()  # модель
+    m.spike_k = None  # без спайкинга
+    r = m.train_optimal(bytes(range(256)) * 60, epochs=2, batch=8, seq_len=64, seed=0, max_steps_per_epoch=20, log_every=0)  # короткое обучение
+    assert r["phi_gap_sq"] is not None and r["phi_gap_sq"] >= 0.0 and r["phi_m_sq"] >= 0.0 and r["phi_g_sq"] > 0.0, r  # величины неотрицательны, градиент не нулевой

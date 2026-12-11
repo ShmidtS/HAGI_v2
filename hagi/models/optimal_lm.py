@@ -463,6 +463,8 @@ class HybridMuonAdamW:
                     # сжимаются к нулю, сколько бы их ни видели
                     act = (p.grad != 0).any(dim=-1, keepdim=True)  # (rows, 1): строка участвовала в батче
                     p.mul_(t.where(act, t.as_tensor(1.0 - lr_a * self.wd, device=p.device), t.as_tensor(1.0, device=p.device)))  # затухание только активных строк
+                if (idx & 7) == 0:  # диагностика потенциала момента (каждая 8-я таблица): разрыв Σ‖m − g‖² буфера против свежего градиента до обновления
+                    _m0 = self.v_m[idx]; self.phi_gap_sq = getattr(self, "phi_gap_sq", 0.0) + float(((_m0 - g) * (_m0 - g)).sum()); self.phi_m_sq = getattr(self, "phi_m_sq", 0.0) + float((_m0 * _m0).sum()); self.phi_g_sq = getattr(self, "phi_g_sq", 0.0) + float((g * g).sum())  # разрыв, энергия буфера, энергия градиента
                 self.v_m[idx].mul_(b1).add_((1.0 - b1) * g)  # первый момент
                 self.v_v[idx].mul_(b2).add_((1.0 - b2) * g * g)  # второй момент
                 mh = self.v_m[idx] / (1.0 - b1 ** ts)  # коррекция смещения
@@ -1430,6 +1432,7 @@ class HagiOptimalLM:
         return {"beta2": _bt, "chi_spec": _chi, "laws": _law, "mix": (None if not _mix_extra else {"ce_neuro": mix_star[1], "w_global": mix_star[0], **_mix_extra}), "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
                 "spike_k": getattr(self, "spike_k", None),  # порог спайкинга (None — выключен)
+                "phi_gap_sq": (None if not getattr(opt, "phi_gap_sq", None) or not opt.step_count else round(opt.phi_gap_sq / opt.step_count, 6)), "phi_m_sq": (None if not getattr(opt, "phi_m_sq", None) or not opt.step_count else round(opt.phi_m_sq / opt.step_count, 6)), "phi_g_sq": (None if not getattr(opt, "phi_g_sq", None) or not opt.step_count else round(opt.phi_g_sq / opt.step_count, 6)),  # потенциал момента, в среднем на шаг: Σ‖m − g‖², Σ‖m‖², Σ‖g‖² (каждая 8-я таблица, без тяжёлых проходов)
                 "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0, "dual_trust_damps": int(getattr(opt, "dual_trust_damps", 0)), "dual_trust_beta_sum": float(getattr(opt, "dual_trust_beta_sum", 0.0)), "lr_clipped": int(getattr(opt, "lr_clipped", 0))}  # доля нулей на прокинутом входе за доводку
 
 
