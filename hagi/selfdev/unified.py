@@ -263,6 +263,7 @@ class Psi5Tracker:
         slack = psi_after - psi_before - eps_kkt  # Ψ₅(s′) − Ψ₅(s) − λ_R·ε_kkt: ≤ 0 — шаг внутри теоремы; спуск отдаётся целиком (ось момента в потенциале отсутствует, TO-CODE 20cd)
         slack_buffer_half = slack + max(d_e, 0.0) / 2.0  # прежний запас с вычетом половины спуска на ось буфера (opt_event5_drop) — только для сравнения
         rec = {"status": "OK", "lam_r": lam_r, "psi_before": round(psi_before, 5), "psi_after": round(psi_after, 5), "d_psi": round(psi_after - psi_before, 5),  # потенциал до/после
+               "ce_ref_before": round(float(e_before), 5), "ce_ref_after": round(float(e_after), 5),  # энергия здесь — измеренная CE (старые домены + новый), не норма весов (TO-CODE 20cf)
                "d_e": round(d_e, 5), "d_b": round(db, 6), "risk": round(r_after, 5), "slack": round(slack, 5), "slack_buffer_half": round(slack_buffer_half, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
         self.history.append(rec); del self.history[:-256]  # журнал сеанса
         return rec  # запись
