@@ -161,11 +161,11 @@ def test_psi5_tracker():  # TO-CODE 17n: потенциал равен четы�
     # приём без роста и без дрейфа: Ψ₅ после = E после; dE = 1.0 ⇒ Ψ₅(s′) + dE/2 ≤ Ψ₅(s) + λ_R·0
     r = tr.record(e_before=2.0 + 1.0, e_after=1.2 + 0.8, dparams=0, n_params=1000, drift=0.0, a_spent=0.02)  # E до 3.0, после 2.0
     assert r["in_theorem"] and r["d_psi"] == pytest.approx(-1.0 + 0.5 * 0.02)  # энергия −1.0 плюс риск anytime
-    assert r["slack"] == pytest.approx(-1.0 + 0.01 + 0.5)  # Ψ₅(s′) + dE/2 − Ψ₅(s) = −0.49 ≤ 0 — внутри теоремы
+    assert r["slack"] == pytest.approx(-1.0 + 0.01) and r["slack_buffer_half"] == pytest.approx(-1.0 + 0.01 + 0.5)  # Ψ₅(s′) − Ψ₅(s) = −0.99 ≤ 0 — внутри теоремы; прежний запас с вычетом dE/2 — для сравнения
     # рост с ценой: δB = 0.2 (20 % параметров) ⇒ λ_B·δB/0.10 = 0.10·2 = 0.2 ната
     r = tr.record(e_before=3.0, e_after=2.9, dparams=200, n_params=1000, drift=0.1, a_spent=0.0)  # слабое обучение, дрейф 0.1
     assert r["d_b"] == pytest.approx(0.2) and r["d_psi"] == pytest.approx(-0.1 + 0.2 + 0.5 * 0.1)  # энергия минус цена роста плюс риск
-    assert not r["in_theorem"]  # Ψ₅ вырос на 0.15 > λ_R·ε_kkt − dE/2 = 0.05 − 0.05 = 0 — вне теоремы: шаг «недоокуплен»
+    assert not r["in_theorem"] and r["slack"] == pytest.approx(0.15 - 0.05)  # Ψ₅ вырос на 0.15 > λ_R·ε_kkt = 0.05 — вне теоремы: шаг «недоокуплен»
     assert tr.record(None, 2.0, 0, 10, 0.0, 0.0)["status"] == "SKIP"  # без энергии — пропуск
     assert len(tr.history) == 2  # журнал сеанса
 

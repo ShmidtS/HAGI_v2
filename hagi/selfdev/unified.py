@@ -236,7 +236,9 @@ class Psi5Tracker:
     R = F_drift + A_spent: дрейф старых доменов (наибольший прирост CE за приём) и
     израсходованный anytime-бюджет (Σ α_t). λ_R ≥ ½ — обязательный минимум: чистый спад
     ремонта (λ_R − ½)·Δ_rep положителен только тогда (repair_event_drop).
-    Оптимизаторный шаг: Ψ₅(s′) + dE/2 ≤ Ψ₅(s) + λ_R·ε_kkt (opt_event5_drop), dE = E до − E после."""
+    Оптимизаторный шаг: Ψ₅(s′) ≤ Ψ₅(s) + λ_R·ε_kkt, dE = E до − E после. Прежний вычет dE/2
+    относился к оси нормы буфера момента, которой в этом потенциале нет (TO-CODE 20cd:
+    спуск отдаётся целиком); прежнее значение хранится как slack_buffer_half."""
 
     LAM_R = float(os.environ.get("HAGI_LAM_R", "0.5"))  # цена риска λ_R (нат на нат риска); ≥ 0.5
 
@@ -257,9 +259,11 @@ class Psi5Tracker:
         psi_before = float(e_before)  # Ψ₅ до: энергия, роста и риска ещё нет
         psi_after = float(e_after) + lam_b * db / 0.10 + lam_r * r_after  # Ψ₅ после: энергия + λ_B·δB (цена на 10 % ⇒ доля/0.10) + λ_R·R
         d_e = float(e_before) - float(e_after)  # снижение энергии за приём
-        slack = psi_after + max(d_e, 0.0) / 2.0 - psi_before - lam_r * max(0.0, drift if drift is not None else 0.0)  # Ψ₅(s′) + dE/2 − Ψ₅(s) − λ_R·ε_kkt: ≤ 0 — шаг внутри теоремы
+        eps_kkt = lam_r * max(0.0, drift if drift is not None else 0.0)  # λ_R·ε_kkt: оплаченная часть риска
+        slack = psi_after - psi_before - eps_kkt  # Ψ₅(s′) − Ψ₅(s) − λ_R·ε_kkt: ≤ 0 — шаг внутри теоремы; спуск отдаётся целиком (ось момента в потенциале отсутствует, TO-CODE 20cd)
+        slack_buffer_half = slack + max(d_e, 0.0) / 2.0  # прежний запас с вычетом половины спуска на ось буфера (opt_event5_drop) — только для сравнения
         rec = {"status": "OK", "lam_r": lam_r, "psi_before": round(psi_before, 5), "psi_after": round(psi_after, 5), "d_psi": round(psi_after - psi_before, 5),  # потенциал до/после
-               "d_e": round(d_e, 5), "d_b": round(db, 6), "risk": round(r_after, 5), "slack": round(slack, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
+               "d_e": round(d_e, 5), "d_b": round(db, 6), "risk": round(r_after, 5), "slack": round(slack, 5), "slack_buffer_half": round(slack_buffer_half, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
         self.history.append(rec); del self.history[:-256]  # журнал сеанса
         return rec  # запись
 
