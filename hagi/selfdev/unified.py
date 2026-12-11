@@ -91,11 +91,17 @@ def _sha(b: bytes) -> str:
     return hashlib.sha1(b).hexdigest()[:10]  # sha1 от байтов -> hex-строка -> срез знаков 0..9
 
 
-def _code_rev() -> str:  # отпечаток кода процедуры обучения (та же процедура = тот же код)
-    h = hashlib.sha1()  # хеш
-    for f in (Path(__file__), Path(__file__).parent.parent / "models" / "optimal_lm.py"):  # unified и модель
-        h.update(f.read_bytes() if f.exists() else b"")  # по байтам
-    return h.hexdigest()[:10]  # короткий отпечаток
+_CODE_REV: str | None = None  # отпечаток загруженного кода: вычисляется один раз за запуск процесса
+
+
+def _code_rev() -> str:  # отпечаток кода процедуры обучения (та же процедура = тот же код) — того кода, что ЗАГРУЖЕН в процесс
+    global _CODE_REV  # кэш уровня
+    if _CODE_REV is None:  # первый вызов в этом процессе
+        h = hashlib.sha1()  # хеш
+        for f in (Path(__file__), Path(__file__).parent.parent / "models" / "optimal_lm.py"):  # unified и модель
+            h.update(f.read_bytes() if f.exists() else b"")  # по байтам
+        _CODE_REV = h.hexdigest()[:10]  # короткий отпечаток
+    return _CODE_REV  # уровень загруженного кода
 
 
 def _dom_key(entry: dict, name: str) -> str:  # ключ домена-источника: один текст с разными суффиксами поколения — один ключ
