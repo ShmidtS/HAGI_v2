@@ -134,7 +134,11 @@ def test_harmful_adapter_revoked_after_two_measures_and_domain_measured_by_trunk
     trunk = np.full(200, 2.0); harm = np.full(200, 6.0); out = harm.copy()  # ствол 2.0, с волокном 6.0 (вред 4 nat на каждом окне)
     assert u._revoke_harmful_adapter("d", trunk, harm, out) is False and "d" in u.adapter_bank._adapters and out[0] == 6.0 and u.domains["d"]["adapter_harm_n"] == 1  # первый замер: не отозвано, меряется с волокном
     assert u._revoke_harmful_adapter("d", trunk, harm, out) is True and "d" not in u.adapter_bank._adapters and out[0] == 2.0  # второй замер подряд: отозвано, домен мерится стволом
-    e = u.domains["d"]; assert e["gate_anchor"] is None and "gate_anchor_vec" not in e and e["adapter_revoked"]["A"].shape == (2, 4) and e["adapter_harm"] == 4.0  # опора сброшена, копия волокна сохранена
+    e = u.domains["d"]; assert e["gate_anchor"] is None and "gate_anchor_vec" not in e and e["adapter_revoked"]["harm"] == 4.0 and e["adapter_harm"] == 4.0  # опора сброшена, метаданные отзыва в записи
+    assert u.adapter_revoked["d"]["A"].shape == (2, 4) and u.adapter_revoked["d"]["B"].shape == (4, 2)  # веса отозванного волокна — в состоянии, не в книге
+    from hagi.selfdev.unified import _ledger_text  # запись книги на диск
+    import json as _json  # разбор
+    assert _json.loads(_ledger_text(u.domains))["d"]["adapter_revoked"]["harm"] == 4.0  # книга с отозванным волокном сериализуется (массивы в записи роняли сохранение цикла)
     # вред не доказан (разница в пределах радиуса) — счётчик обнуляется, волокно остаётся
     u.adapter_bank._adapters["e"] = None; u.domains["e"] = _Dom(); rng = np.random.default_rng(0); tr = rng.normal(2.0, 0.3, 400); ad = tr + rng.normal(0.05, 0.3, 400); o = ad.copy()  # выигрыш волокна в шуме
     assert u._revoke_harmful_adapter("e", tr, ad, o) is False and o[0] == ad[0] and u.domains["e"]["adapter_harm_n"] == 0  # шум: без отзыва

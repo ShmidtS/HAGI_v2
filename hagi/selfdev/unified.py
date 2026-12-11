@@ -2498,7 +2498,10 @@ class Unified:
         e["adapter_harm"] = round(float(d.mean()), 4); e["adapter_harm_lcb"] = round(float(d.mean() - r), 4)  # диагностика
         if e["adapter_harm_n"] < self.ADAPTER_REVOKE: out[:] = ce_ad; return False  # вред не доказан дважды: домен мерится с волокном
         bank = self.adapter_bank; ad = bank._adapters.pop(name)  # снять волокно с банка
-        e["adapter_revoked"] = {"A": np.array(ad.A, copy=True) if not hasattr(ad.A, "detach") else ad.A.detach().cpu().numpy(), "B": np.array(ad.B, copy=True) if not hasattr(ad.B, "detach") else ad.B.detach().cpu().numpy(), "harm": e["adapter_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # копия отозванного (для отката меры)
+        _A = ad.A.detach().cpu().numpy() if hasattr(ad.A, "detach") else np.asarray(ad.A, dtype=np.float64); _B = ad.B.detach().cpu().numpy() if hasattr(ad.B, "detach") else np.asarray(ad.B, dtype=np.float64)  # веса отозванного волокна
+        revoked = getattr(self, "adapter_revoked", None); revoked = ({} if revoked is None else revoked); self.adapter_revoked = revoked  # хранилище отозванных (в состоянии, не в книге)
+        revoked[name] = {"A": _A, "B": _B}  # копия весов — переживает перезапуск (unified.pt)
+        e["adapter_revoked"] = {"harm": e["adapter_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # в записи книги — только метаданные: книга пишется как JSON, массивы туда нельзя
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
         out[:] = ce_trunk; self._anchor_reanchored = getattr(self, "_anchor_reanchored", 0) + 1  # домен мерится стволом
         return True  # волокно отозвано
@@ -2665,6 +2668,7 @@ class Unified:
             st["adapter_bank"] = {  # домен -> веса адаптера ...
                 dom: {"A": ad.A, "B": ad.B}  # ... A и B адаптера
                 for dom, ad in bank._adapters.items()}  # ... по всем адаптерам банка
+            if getattr(self, "adapter_revoked", None): st["adapter_revoked"] = {dom: {"A": ab["A"], "B": ab["B"]} for dom, ab in self.adapter_revoked.items()}  # отозванные волокна (для отката меры)
         # Сохранить реестр законов — законы переживают перезапуск.
         reg = getattr(self, "law_registry", None)  # реестр законов
         if reg:  # он не пуст
@@ -2751,6 +2755,7 @@ class Unified:
                 ad.r = _t.as_tensor(ab["A"]).shape[0]  # ранг = число строк A (ранг бывает разный)
                 ad.A = _t.as_tensor(ab["A"])  # веса A
                 ad.B = _t.as_tensor(ab["B"])  # веса B
+        if st.get("adapter_revoked"): u.adapter_revoked = {dom: {"A": _t.as_tensor(ab["A"]).cpu().numpy(), "B": _t.as_tensor(ab["B"]).cpu().numpy()} for dom, ab in st["adapter_revoked"].items()}  # отозванные волокна
         if "law_registry" in st:  # в состоянии есть реестр законов
             import numpy as _np  # локальный импорт numpy
             from hagi.invent.invention_multi import feature_fn  # сборка функции характеристики по (имя, параметр)
