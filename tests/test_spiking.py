@@ -71,3 +71,6 @@ def test_storm_gap_budget_is_reported():  # бюджет разрыва моме
     r = m.train_optimal(bytes(range(256)) * 60, epochs=1, batch=8, seq_len=64, seed=0, max_steps_per_epoch=12, log_every=0)  # короткое обучение
     s = r["storm"]  # счётчики
     assert s["steps"] == 12 and s["gap_sq"] > 0.0 and s["drop"] > 0.0, s  # разрыв и убывание копятся за все шаги
+    src = __import__("pathlib").Path(__import__("inspect").getfile(M)).read_text(encoding="utf-8").splitlines()  # исходник оптимизатора
+    assert sum(l.count("self.storm_gap_sq = ") for l in src) == 1 and sum(l.count("self.storm_drop = ") for l in src) == 1, "счётчик разрыва записан более одного раза"  # регрессия: строка счётчиков оказалась продублирована в одной строке (правка склейкой)
+    assert s["shift_sq"] > 0.0 and 0 <= s["shift_ok"] < 12 and s["shift_ratio"] > 0.0, s  # сдвиг градиента меряется; доля выполнений — результат измерения, не свойство (на этой задаче посылка не выполнена ни разу)
