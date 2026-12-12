@@ -234,7 +234,7 @@ VEC_OPT = os.environ.get("HAGI_VEC_OPT", "adamw")  # способ шага ве�
 CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
 LION_LR = float(os.environ.get("HAGI_LION_LR", "3e-3"))  # шаг Lion для векторов и таблиц
 LOOKAHEAD = int(os.environ.get("HAGI_LOOKAHEAD", "0"))  # k > 0 — медленные веса: каждые k шагов быстрые веса заменяются средним (Lookahead.slowStep; A/B)
-POLY_P = float(os.environ.get("HAGI_POLY_P", "0.0"))  # p > 0 — поли-расписание после прогрева, масштаб (1 + step/warmup)^(−p) (PolyStep; A/B)  # шаг Lion для векторов (обычно в 3–10 раз выше Adam)
+POLY_P = float(os.environ.get("HAGI_POLY_P", "0.5"))  # p поли-расписания (1 + s/warmup)^(−p) после прогрева (PolyStep); действует только при HAGI_LR_DECAY=poly (A/B)
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
@@ -1357,7 +1357,7 @@ class HagiOptimalLM:
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0; self._spike_zeros_t = t.zeros((), dtype=t.long, device=self.device)  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
             self.spike_off = step < SPIKE_START * total_steps  # последние 20% шагов — со спайкингом (доводка STE)
-            opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else ((_ms + (1.0 - _ms) * (1.0 - (step - warmup) / max(1, total_steps - warmup))) if LR_DECAY == "linear" else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup))))))  # разогрев, затем косинусный отжиг
+            opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else ((_ms + (1.0 - _ms) * (1.0 - (step - warmup) / max(1, total_steps - warmup))) if LR_DECAY == "linear" else (max(_ms, (1.0 + (step - warmup) / max(1, warmup)) ** (-POLY_P)) if LR_DECAY == "poly" else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))))))  # разогрев, затем линейный отжиг | поли-расписание (1 + s/w)^−p, PolyStep | косинусный отжиг
             if state_carry:  # поток: подряд идущие чанки, состояние переносится
                 starts = stream_pos  # старты потоков
                 state = {k: v for k, v in carry.items()}  # состояние с предыдущего шага
@@ -1400,7 +1400,23 @@ class HagiOptimalLM:
                     _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум s = (B/4)·‖g₁ − g₂‖² (половинные градиенты — средние по половине) и энергия батч-градиента q = ‖ḡ_B‖² — по матричным параметрам (Adam-таблицы считаются отдельно)
                     _bc_k = bcrit_from_halves(_tr, _gn, batch) if _gn > 0.0 else math.inf  # B_crit = s/(q − s/B): _gn = ‖ḡ_B‖² уже в шкале q (потеря — среднее по батчу; деление на B² занижало q и давало ложный +∞ — исправление 18k)
                     opt._bn_hist = getattr(opt, "_bn_hist", []) + [_bc_k]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16 (q ≤ s/B — запас +∞: истинный градиент ниже шума, батч далеко за пределом)
-                if math.isfinite(float(loss.detach())): opt.step()  # шаг — только при конечной потере
+                _sam_ok = math.isfinite(float(loss.detach()))  # потеря конечна — шаг возможен
+                if _sam_ok and SAM_RHO > 0.0:  # SAM: возмущение весов внутри шара ρ и шаг по градиенту в возмущённой точке
+                    _sp = [q for q in opt.mats + opt.vecs if q.grad is not None]  # параметры с градиентом
+                    _gn = math.sqrt(sum(float(q.grad.detach().float().pow(2).sum()) for q in _sp))  # норма полного градиента
+                    if _gn > 0.0:  # вырожденный градиент — SAM вырождается в обычный шаг
+                        _eps = [SAM_RHO * q.grad.detach().float() / _gn for q in _sp]  # возмущение ρ·g/‖g‖: норма возмущения равна ρ (шар радиуса ρ)
+                        with t.no_grad():  # возмущение — вне графа
+                            for q, e in zip(_sp, _eps): q.add_(e.to(q.dtype))  # веса → θ + ε
+                        opt.zero_grad()  # градиент в возмущённой точке — заново
+                        _l2 = mixed_loss(self.forward_seq(bx, state={k: (v.detach() if hasattr(v, "detach") else v) for k, v in state.items()}), by, starts)  # потеря в θ + ε (то же состояние)
+                        if math.isfinite(float(_l2.detach())):  # конечна
+                            _l2.backward()  # градиент в возмущённой точке
+                        else:  # неконечна — шаг по прежнему градиенту
+                            _sam_ok = False  # вернуться к обычному шагу ниже нельзя: градиент стёрт
+                        with t.no_grad():  # возврат весов
+                            for q, e in zip(_sp, _eps): q.sub_(e.to(q.dtype))  # веса → θ
+                if _sam_ok: opt.step()  # шаг (SAM — по градиенту в возмущённой точке)
                 if LOOKAHEAD and (step + 1) % LOOKAHEAD == 0:  # Lookahead: k шагов сделано — медленные веса обновить, быстрые вернуть к ним
                     _ps_all = opt.mats + opt.vecs  # все параметры
                     if not hasattr(opt, "_slow"): opt._slow = [w.detach().clone() for w in _ps_all]  # медленные веса — копия текущих (первый раз)
@@ -2213,6 +2229,7 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
     return ok  # посылка выполнена?
 
 
+SAM_RHO = float(os.environ.get("HAGI_SAM_RHO", "0.05"))  # ρ > 0 — шаг по градиенту в возмущённой точке (SAM: ε = ρ·g/‖g‖,‖ε‖ ≤ ρ), второй прямой и обратный проход; A/B
 _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
