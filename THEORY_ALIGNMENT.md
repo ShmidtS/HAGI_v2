@@ -400,7 +400,7 @@
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
-| hybrid GPM + adaptive threshold | `hagi/core/memory/audit.py::hybrid_select` | удалено, ZERO вызовов в production; теория остаётся pin-ом для mechanism-selector |
+| hybrid GPM + adaptive threshold | — | удалено, ZERO вызовов в production; теория остаётся pin-ом для mechanism-selector |
 | Мёртвый код без primes-anchors | `certificates.export_portable_certificates`, `genesis.ec_*`, `invention.WhileLoop*`, `core.adjacent_pairs`, `lm.save_rope`, `fabric.eval_mask` | удалено, 217 недостижимых строк; мосты с маркерами primes оставлены |
 
 ## не сверено (284)
@@ -619,16 +619,16 @@
 | Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | — | не сверено: якорь в текущем коде не найден; прежняя запись — «покрыты формами §3.9 и BudgetedPareto, регрессий нет» |
 | OOS-бенчмарк | — | не сверено: якорь в текущем коде не найден; прежняя запись — «scripts/oos_bench.py: фиксированные out-of-sample тексты» |
 | EF21 in-step quantized training | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/models/lm.py:: CertifiedStepLM._ef21_step + train_ef21; hagi/models/lm.py: Fixed-scale PIN, reject → HOLD; sign bug исправлён (θ−ηd)» |
-| / budget allocation + Fisher tolerances | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/budget.py:: weightedExpAllocation, fisher_tolerances, fisher_alloc_mono; изотропный случай → uniform» |
+| / budget allocation + Fisher tolerances | — | не сверено: якорь в текущем коде не найден; прежняя запись — «weightedExpAllocation, fisher_tolerances, fisher_alloc_mono; изотропный случай → uniform» |
 | AdaptiveMajorizer adaptive_descent | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/models/lm.py:: CertifiedStepLM._adaptive_step; η*=A/ (2C), drop A²/ (4C), кап η≤1» |
-| NonlinearMerge | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/merge.py:: nonlinear_merge_bound; L (mid) ≤ (L1+L2)/2 + δ + δ₂/2» |
+| NonlinearMerge | — | не сверено: якорь в текущем коде не найден; прежняя запись — «nonlinear_merge_bound; L (mid) ≤ (L1+L2)/2 + δ + δ₂/2» |
 | STEStep per-row ternary (b1.58) | — | не сверено: якорь в текущем коде не найден; прежняя запись — «ByteLM.ternary_ + CertifiedStepLM.ternary_; per-row scale s=среднее по строке, eps-floor» |
-| Hadamard incoherence gate | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/hadamard.py: Sylvester H, cohSq, гейт «поворот только если измеримо лучше»; rotate_hurts_constant» |
+| Hadamard incoherence gate | — | не сверено: якорь в текущем коде не найден; прежняя запись — «Sylvester H, cohSq, гейт «поворот только если измеримо лучше»; rotate_hurts_constant» |
 | Hadamard quantize_rows_with_gate | — | не сверено: якорь в текущем коде не найден; прежняя запись — «per-row поворот+b1.58, гейт-флаги де-/квантизации; не идемпотентно» |
 | Диагноз→Поиск _ranked_quotients(hints) | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hints переупорядочивают перебор, verdict/биты не меняются» |
 | data-born маска derive_mask_quotient | — | не сверено: якорь в текущем коде не найден; прежняя запись — «аналитический вывод маски из φ (x)=x&M, QUOTIENTS растёт с дедупом» |
 | reifier save/restore_reified_ops_state | — | не сверено: якорь в текущем коде не найден; прежняя запись — «source-based; lambda — honest skip; rewrite.py --resume восстанавливает REIFIED_OPS» |
-| FullPipeline.lean | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/full_pipeline.py: TRAIN→EF21→HADAMARD-TERN→GROW→MERGE→STOP, reject-hold, Ville-stop» |
+| FullPipeline.lean | — | не сверено: якорь в текущем коде не найден; прежняя запись — «TRAIN→EF21→HADAMARD-TERN→GROW→MERGE→STOP, reject-hold, Ville-stop» |
 | v2 full_pipeline_sound, stop_never_commits | — | не сверено: якорь в текущем коде не найден; прежняя запись — «full_pipeline.py: delta_per_phase = delta_total/6, telescope_ok» |
 | CommitGate | — | не сверено: якорь в текущем коде не найден; прежняя запись — «строже теории: transfer_eval 4 условия сильнее gate ⟺ win > cost» |
 | AnytimeMartingale | — | не сверено: якорь в текущем коде не найден; прежняя запись — «spend_anytime + Hoeffding» |
@@ -652,8 +652,8 @@
 | RationalSoftmax Bernoulli mono | — | не сверено: якорь в текущем коде не найден; прежняя запись — «отражён в adaptive nm» |
 | GPMRelaxed rank-truncated GPM | — | не сверено: якорь в текущем коде не найден; прежняя запись — «production energy_thresh=0.995 rank-truncation; cert-rule min k — bench-side пин» |
 | GPM A-GEM conditional | — | не сверено: якорь в текущем коде не найден; прежняя запись — «строже теории: per-step ортогонализация, zero forgetting полнее AGEM-гарантии» |
-| GrowTrunkBlock | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/growth.py:: ResidualBlock + grow_trunk + obj_invariant_check; identity только через residual-zero гейт» |
-| GrowTrunkBlock repeat grow_blocks_repeat_sound | — | не сверено: якорь в текущем коде не найден; прежняя запись — «hagi/growth.py:: trainable_blocks; certified-обучение только нового блока» |
+| GrowTrunkBlock | — | не сверено: якорь в текущем коде не найден; прежняя запись — «ResidualBlock + grow_trunk + obj_invariant_check; identity только через residual-zero гейт» |
+| GrowTrunkBlock repeat grow_blocks_repeat_sound | — | не сверено: якорь в текущем коде не найден; прежняя запись — «trainable_blocks; certified-обучение только нового блока» |
 | Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | — | не сверено: якорь в текущем коде не найден; прежняя запись — «конфликтов с кодом нет» |
 | Rollback инвариант (holdSafe) | — | не сверено: якорь в текущем коде не найден; прежняя запись — «paired gate» |
 | GatePipeline false-commit ≤ δ | — | не сверено: якорь в текущем коде не найден; прежняя запись — «Σδ_i ≤ delta_total» |
