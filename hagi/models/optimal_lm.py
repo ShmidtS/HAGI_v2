@@ -86,6 +86,36 @@ def lag_mi(va: np.ndarray, max_lag: int = 64) -> dict:  # взаимная ин�
     return out  # лаг -> Î_MM
 
 
+def conjugate_scan(va: np.ndarray, max_lag: int = 12, top: int = 3) -> list:  # сопряжение по лагу: XOR-зависимость при нулевой парной информации
+    """Сопряжение по одному лагу вскрывает XOR-зависимость (conjugate_lag_reveals): если цель есть XOR
+    двух лагов, парная информация с каждым лагом нулевая, а с сопряжением (x_{t−a} XOR x_{t−b}) — ln 2.
+    Для пар лагов a < b <= max_lag с нулевой парной информацией считается информация битов цели
+    y_t (по каждому биту) с сопряжением z = x_{t−a} XOR x_{t−b} (тоже побитно). Возвращаются top пар
+    (a, b, бит) с наибольшей информацией — кандидаты XOR-признаков. Диагностика: обучение не меняет."""
+    import numpy as _np  # массивы
+    v = _np.asarray(va, dtype=_np.uint8); out = []  # байты и накопитель
+    if len(v) < 256: return out  # коротко
+    def _mi_bits(z: _np.ndarray, y: _np.ndarray) -> float:  # побитная информация (сумма по 8 битам, нат): Σ_b H(y_b) − H(y_b | z_b)
+        tot = 0.0  # накопитель
+        for q in range(8):  # по битам
+            zb, yb = (z >> q) & 1, (y >> q) & 1  # биты
+            p = float(yb.mean()); pz = float(zb.mean()); p11 = float((zb & yb).mean())  # частоты
+            pz1 = max(pz, 1e-9); pz0 = max(1.0 - pz, 1e-9)  # защиты от нуля
+            p1 = max(p11 / pz1, 1e-9); p0 = max((p - p11) / pz0, 1e-9)  # условные частоты
+            hy = -(p * _np.log(p) + (1 - p) * _np.log(1 - p)) if 0 < p < 1 else 0.0  # энтропия бита цели
+            hyz = pz1 * (-(p1 * _np.log(p1) + (1 - p1) * _np.log(1 - p1)) if 0 < p1 < 1 else 0.0) + pz0 * (-(p0 * _np.log(p0) + (1 - p0) * _np.log(1 - p0)) if 0 < p0 < 1 else 0.0)  # условная
+            tot += max(0.0, hy - hyz)  # информация бита
+        return tot  # нат
+    for a in range(1, max_lag + 1):  # первый лаг
+        for b in range(a + 1, max_lag + 1):  # второй лаг
+            xa, xb, y = v[max_lag - a:len(v) - a], v[max_lag - b:len(v) - b], v[max_lag:]  # выровненные срезы
+            if _mi_bits(xa, y) > 0.02 or _mi_bits(xb, y) > 0.02: continue  # парная информация не нулевая — сопряжение не нужно
+            z = xa ^ xb  # сопряжение
+            mi = _mi_bits(z, y)  # информация с сопряжением
+            if mi > 0.02: out.append((a, b, round(float(mi), 4)))  # кандидат
+    return sorted(out, key=lambda q: -q[2])[:top]  # сильнейшие пары
+
+
 def loss_spectrum(va: np.ndarray, pos_ce: np.ndarray, top: int = 3) -> dict:  # спектр профиля потерь контроля: топ периодов rfft(ℓ) с информацией лага
     """AC-энергия профиля — разброс информативности по позициям, не ошибка. Пик на периоде P —
     нестационарность профиля; период оценён с погрешностью P²/N. pos_ce — потери по позициям
@@ -105,7 +135,7 @@ def loss_spectrum(va: np.ndarray, pos_ce: np.ndarray, top: int = 3) -> dict:  # 
         if len(picks) >= top: break  # достаточно
     lags = sorted((q for q in mi if q >= 3), key=lambda q: -mi[q])[:top]  # лаги вне окна в 2 байта с наибольшей информацией
     ac = float(((ell - ell.mean()) ** 2).sum()); dc = float(n * ell.mean() ** 2)  # энергии переменной и постоянной составляющих
-    return {"n": int(n), "ac_frac": round(ac / max(ac + dc, 1e-12), 4), "top": picks, "best_lags": [(q, round(mi[q], 4)) for q in lags], "lag_mi_max": round(max(mi.values()), 4)}  # итог
+    return {"n": int(n), "ac_frac": round(ac / max(ac + dc, 1e-12), 4), "top": picks, "best_lags": [(q, round(mi[q], 4)) for q in lags], "lag_mi_max": round(max(mi.values()), 4), "conjugate": (conjugate_scan(va) if CONJ_SCAN else [])}  # итог (+ сопряжение лагов — диагностика XOR-зависимости)
 
 
 def rms_norm(x: t.Tensor, g: t.Tensor, eps: float = 1e-6) -> t.Tensor:
@@ -2230,6 +2260,7 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
 
 
 SAM_RHO = float(os.environ.get("HAGI_SAM_RHO", "0.0"))  # ρ > 0 — шаг по градиенту в возмущённой точке (SAM: ε = ρ·g/‖g‖,‖ε‖ ≤ ρ), второй прямой и обратный проход; A/B
+CONJ_SCAN = int(os.environ.get("HAGI_CONJ_SCAN", "0"))  # 1 — в loss_spectrum искать XOR-зависимости цели от сопряжения лагов при нулевой парной информации (conjugate_lag_reveals; диагностика, A/B)
 _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
