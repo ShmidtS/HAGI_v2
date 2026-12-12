@@ -11,6 +11,7 @@
 Пункт теории реализован; якорь `файл::имя` существует в текущем коде.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | train_certified rotating holdout_seed | `hagi/models/optimal_lm.py::train_certified` | rotating holdout — модель движется по CE |
 | Contracts/AuditLedger spent exact | `hagi/core/memory/audit.py::AuditLedger.spend_anytime`, `hagi/core/memory/audit.py::AuditLedger.remaining` | remaining уменьшается ровно на α |
 | CortexFiber fiberParamCount | `hagi/models/optimal_lm.py::CortexFiber` | r*d < d² |
@@ -177,6 +178,7 @@
 Код требует больше, чем теорема: запас больше, гейт уже.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | RepairForgetting.lean (итеративный ремонт) | `_repair_forgetting`, `trunk_ops.paired_margin_eb` | принятие раунда по эмпирической-Бернштейн границе с union bound; линейная граница теории при tol 1e-4 пуста |
 | paired_lcb_false_grow_le_alpha | `paired_margin_eb` | эмпирический Бернштейн вместо Хёфдинга |
 
@@ -185,6 +187,7 @@
 Проверено замером или A/B; в основной путь не включено — причина в статусе.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | majorant_rho_term_insufficient: дополнить C перекрёстным и остаточным членами | `hagi/models/optimal_lm.py::certified_step` | 12 шагов блока: мажоранта верна 12/12 (прежде 11/12), все шаги с гарантией, но сумма выигрыша 0.45 против 2.21, медиана шага 0.55 против 1.57; строгость против скорости — решение за владельцем |
 | step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | `hagi/models/optimal_lm.py::certified_step` | на 12 шагах блока выигрыш ×25, но на 9 шагах мажоранта занижена: при η ≈ 2–3·η₀ шаг перелетает минимум вдоль луча (dirAction в конце шага меняет знак), а мажоранта стоит на dirAction в нуле; шаг оставлен не правее η_cert. Удлинение возможно только как испытательный шаг с приёмкой по фактическому убыванию (ArmijoAcceptance) — другой сертификат |
 | RoPE-изометрия + premise-форма | `hagi/models/lm.py::RopeAttentionByteLM` | CE 0.37 vs 0.031 hash-bag, recall 0/8; фронт для скейла |
@@ -311,6 +314,7 @@
 Явной реализации нет; честная граница, а не дефект.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | ComputeScaling (оптимум a/m + b/n, пропорция √a : √b) в живом пути | — | ремонт забывания делит байты минимаксно (водонапорение, `hagi/selfdev/unified.py::_repair_bytes`, режим `REPAIR_SHARE = "wf"`), а не по сумме Σ cᵢ/nᵢ |
 | compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | — | нечего оценивать: гарантированная доля худшему домену выключена (`REPAIR_TOP_SHARE = 0`), отклонения от оптимума нет |
 | ALGORITHMS.md §9 thermostat_stop | — | фронт для внешнего цикла |
@@ -368,6 +372,7 @@
 К условиям этого проекта не относится.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | ALGORITHMS.md §6 квантование/HNet | — | нет тензоров для квантования |
 | ALGORITHMS.md §6 ternary | `_legacy`, `test_byte_lm` | порт в `_legacy`, подтверждён численно |
 | AdamW.adamw_shrink | torch AdamW | torch масштабирует decay на lr; на certified-step не влияет |
@@ -405,6 +410,7 @@
 Реализация была и снята.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | hybrid GPM + adaptive threshold | — | ZERO вызовов в production; теория остаётся pin-ом для mechanism-selector |
 | Мёртвый код без primes-anchors | `certificates.export_portable_certificates`, `genesis.ec_*`, `invention.WhileLoop*`, `core.adjacent_pairs`, `lm.save_rope`, `fabric.eval_mask` | 217 недостижимых строк; мосты с маркерами primes оставлены |
 
@@ -413,6 +419,7 @@
 Перенесено из прежней версии файла; якорь в текущем коде не найден (код прежних поколений либо якоря не было). Сверенным не считается.
 
 | Пункт теории | Код | Статус |
+| --- | --- | --- |
 | R223 — сертифицированная остановка со сменой рычага | — | LEVER_CHANGE 200→50→20 вместо повтора рычага; маржа 2% инженерная, не из формулы δ/n |
 | ALGORITHMS.md §14b audit ledger | — | построчный порт |
 | ALGORITHMS.md §9 router_regret_bound | — | eta=0.5, экспоненциальные веса со снапшотом; гарантия только regret, не снижение CE |
