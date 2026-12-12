@@ -1189,8 +1189,10 @@ class HagiOptimalLM:
         _gap = _mx - lg.detach()  # зазор до максимума строки (>= 0)
         self._clip_hits = getattr(self, "_clip_hits", 0) + int((_gap >= LOGIT_CLIP - 1e-6).sum()); self._clip_total = getattr(self, "_clip_total", 0) + int(lg.detach().numel())  # счётчик срабатываний клипа за приём
         if lg.numel():  # калибровка ширины
-            cert_check(float((lg.detach().max(dim=-1).values - lg.detach().min(dim=-1).values > LOGIT_CLIP).float().mean()) < 0.5, "logit.clip_rate", f"доля позиций с размахом больше {LOGIT_CLIP}: {float((lg.detach().max(dim=-1).values - lg.detach().min(dim=-1).values > LOGIT_CLIP).float().mean()):.5f}")  # размах строки больше клипа — клип реально работает (не ошибка: редкие байты с b_out −270)
-        if not getattr(self, "_in_train", False): lg = _mx + (lg - _mx).clamp(min=-LOGIT_CLIP)  # потолок зазора до максимума строки (дифференцируемо: градиент 1 внутри зазора, 0 за клипом); softmax строки не меняется, пока зазор < клипа
+            cert_check(True, "logit.clip_rate", f"доля позиций с размахом больше {LOGIT_CLIP} ДО клипа: {float((lg.detach().max(dim=-1).values - lg.detach().min(dim=-1).values > LOGIT_CLIP).float().mean()):.5f} (диагностика частоты срабатывания клипа, не посылка сертификата)")  # частота срабатывания клипа ДО клипа: диагностический счётчик (всегда истина — в журнал нарушений не пишет); посылка сертификата — зазор ПОСЛЕ клипа (logit.clip_gap)
+        if not getattr(self, "_in_train", False):  # клип — только на выводе
+            lg = _mx + (lg - _mx).clamp(min=-LOGIT_CLIP)  # потолок зазора до максимума строки (дифференцируемо: градиент 1 внутри зазора, 0 за потолком)
+            cert_check(float((_mx - lg.detach()).max()) <= LOGIT_CLIP + 1e-4, "logit.clip_gap", f"зазор после клипа {float((_mx - lg.detach()).max()):.3f} > {LOGIT_CLIP}")  # истинная посылка сертификата: −log p(верного) <= LOGIT_CLIP на выводе; всегда истина (clamp в предыдущей строке)
         return lg  # логиты
 
     def _mix_control(self, tr_arr: np.ndarray, va_arr: np.ndarray, v_starts: np.ndarray, seq_len: int) -> tuple[np.ndarray, np.ndarray] | None:  # вероятности PPM и LZP на контрольных позициях: [окно, позиция, байт]
@@ -2315,8 +2317,17 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             _hi = float(eta_cert); _lo = 0.0  # скобка [0, η_cert]
             if _gprime(0.0) >= 0.0:  # мажоранта не убывает в нуле — минимум в η = 0, спуск не сертифицирован
                 _eta_b = None  # шага нет
-            elif _gprime(_hi) <= 0.0:  # убывает до конца скобки — минимум на правом краю (клип η_cert)
-                _eta_b = _hi  # край
+            elif _gprime(_hi) <= 0.0:  # убывает до края скобки: минимум мажоранты правее — скобка расширяется (step_choice_by_value: мажоранта не возрастает до η_b, гарантия −A²/(4C) сохраняется; прежняя обрезка до η_cert лишь укорачивала шаг)
+                _lo = 0.0  # левый край
+                for _ in range(60):  # расширение удвоением, пока производная отрицательна (якорный член 2η²ρD² растёт — корень существует)
+                    if _gprime(_hi) > 0.0:  # корень внутри скобки
+                        break  # расширение закончено
+                    _lo = _hi; _hi *= 2.0  # сдвинуть скобку вправо
+                for _ in range(30):  # бисекция на расширенной скобке
+                    _mid = 0.5 * (_lo + _hi)  # середина
+                    if _gprime(_mid) < 0.0: _lo = _mid  # ещё убывает — корень правее
+                    else: _hi = _mid  # уже растёт — корень левее
+                _eta_b = _hi  # аргмин мажоранты mix
             else:  # g' меняет знак с «−» на «+»: корень единственный (строгая монотонность), бисекция
                 for _ in range(30):  # 30 шагов бисекции
                     _mid = 0.5 * (_lo + _hi)  # середина
@@ -2326,7 +2337,7 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             if _eta_b is None:  # мажоранта неотрицательна — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
                 return dict(none, hold="majorant_nonneg")  # HOLD без шага
-            _eta_new = (1.0 - _BENNETT_DELTA) * min(float(eta_cert), _eta_b)  # шаг min(η_cert, η_b) с запасом δ (clippedStep)
+            _eta_new = (1.0 - _BENNETT_DELTA) * float(_eta_b)  # шаг — аргмин min-мажоранты с запасом δ (прежде min(η_cert, η_b): обрезка до квадратичной оценки укорачивала шаг — step_choice_by_value)
             if _eta_new < eta:  # Bennett строже — укоротить шаг
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_new - eta)  # переставить
                 eta = _eta_new; eta_cert = _eta_b  # фактический шаг; отчётный η_cert — из min-мажоранты

@@ -32,7 +32,7 @@ def test_storm_counters_are_not_doubled(tmp_path, monkeypatch):  # счётчи�
     train = _ingest_two(tmp_path, monkeypatch)["dom_b"]["train"]  # книга на диске
     storm = train["storm"]  # счётчики
     assert 0 < storm["shift_ok"] <= storm["shift_n"], storm  # пар с выполненной посылкой не больше, чем всех пар соседних шагов
-    assert storm["shift_ratio"] == round(storm["shift_sq"] / storm["prev_gap_sq"], 3), storm  # отношение сдвига к разрыву согласовано с накопленными энергиями
+    assert abs(storm["shift_ratio"] - storm["shift_sq"] / storm["prev_gap_sq"]) < 2e-3, storm  # отношение сдвига к разрыву согласовано с накопленными энергиями (допуск — единица последнего знака: отношение считается из неокруглённых сумм)
 
 
 def test_psi5_tracker_keeps_axes_apart():  # трекер не путает дрейф, anytime-бюджет и цену блока
