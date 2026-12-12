@@ -6,12 +6,13 @@
 
 Пунктов: {n}. в коде: {в_коде}, в коде, строже теории: {в_коде,_строже_теории}, измерено — не принято: {измерено__не_принято}, не в коде: {не_в_коде}, не применимо: {не_применимо}, удалено: {удалено}, не сверено: {не_сверено}
 
-## в коде (150)
+## в коде (151)
 
 Пункт теории реализован; якорь `файл::имя` существует в текущем коде.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| rho_endpoint_scheme_needs_monotone / remainder_point_insufficient_right (остаток на отрезке шага) | `hagi/models/optimal_lm.py::certified_step` | ρ — максимум по отрезку в шкале η₀ (конец шага и середина, если шаг правее η₀); шаг не правее η_cert; 12 из 12 шагов с гарантией, выигрыш 2.21 против 0.094 |
 | CertifiedLoop/CommitGate — Commit/Hold гейт поколения | `hagi/selfdev/loop.py::run_self_development` | COMMIT при superset + accuracy 1.0 + relief ≥ 2%, иначе HOLD/LEVER_CHANGE; телескоп CertStepGen без clamp |
 | AuditLedger.lean — AuditStream/AuditLedger | `hagi/selfdev/loop.py::ParallelLearner`, `hagi/selfdev/loop.py::_merge` | построчный порт; траты α и срезы disjoint; мост «α-трата → выигрыш пола» не заявляется |
 | AuditLedger.lean audit_consume_alpha_exact | `hagi/core/memory/audit.py::spend_anytime` | возвращает (ok, hoeffding_radius) |
@@ -155,7 +156,6 @@
 | softmaxCE_perturb_le, remainder_bound_of_deriv2 | `certified_step` (`C = R²/8 + 2ρD²`) | добавки ε²/2 нет; ρD² максимум 0.0031 — менее 0.1%, правка не требуется |
 | Кусочная выпуклость min-мажоранты | `certified_step` (бисекция по g′) | невыпуклость только в точке склейки |
 | certified_step_potential, certified_loop_potential | `certified_step` в `_maybe_grow` | соответствует по смыслу (γ = gain, λ·ΔC = mem_cost) |
-| step_choice_by_value | `certified_step` (расширяющаяся скобка, шаг `(1−δ)·η_b`) | gain первого блока 0.024 → 1.64, CE новых доменов ≈ в 3 раза ниже; на живой книге не измерено |
 | transfer_step_bound / transfer_descent | `derived_lipschitz`, `NegativeTransfer.nlDrop_le_optimal` | — |
 | loop_potential_mono, rollback_restores | `incumbent_state`, `_restore_blocks`, `bypass_rollback`, `_widen_undo` | по состоянию следующих шагов; служебные записи книги не восстанавливаются |
 | potentialVec_dup_axis (удвоенная цена двух осей) | `Psi5Tracker` (`λ_B·δB`, `mem_cost`), `_maybe_widen` | двойного счёта нет (обе оси не заполнены ни в одной из 228 записей); цена расширения в Ψ₅ не попадает (TO-CODE 21b) |
@@ -172,12 +172,13 @@
 | RepairForgetting.lean (итеративный ремонт) | `_repair_forgetting`, `trunk_ops.paired_margin_eb` | принятие раунда по эмпирической-Бернштейн границе с union bound; линейная граница теории при tol 1e-4 пуста |
 | paired_lcb_false_grow_le_alpha | `paired_margin_eb` | эмпирический Бернштейн вместо Хёфдинга |
 
-## измерено — не принято (119)
+## измерено — не принято (121)
 
 Проверено замером или A/B; в основной путь не включено — причина в статусе.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | `hagi/models/optimal_lm.py::certified_step` | на 12 шагах блока выигрыш ×25, но на 9 шагах фактическое убывание меньше обещанного мажорантой; шаг оставлен не правее η_cert |
 | RoPE-изометрия + premise-форма | `hagi/models/lm.py::RopeAttentionByteLM` | CE 0.37 vs 0.031 hash-bag, recall 0/8; фронт для скейла |
 | Audit.lean aitken_exact | `AdaptiveScheduleLM.aitken_final` | предсказание расходится с финалом, траектория не строго геометрична |
 | LLRD | `` | монотонность lr по слоям |
@@ -409,287 +410,287 @@
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
-| AuditLedger.lean audit_false_harm_bounded | — | прежняя запись — «через commit-гейт и `verify_disjoint_and_clean`; held-out диапазон не расходуется» |
-| R223 — сертифицированная остановка со сменой рычага | — | прежняя запись — «LEVER_CHANGE 200→50→20 вместо повтора рычага; маржа 2% инженерная, не из формулы δ/n» |
-| ALGORITHMS.md §14b audit ledger | — | прежняя запись — «построчный порт» |
-| ALGORITHMS.md §9 router_regret_bound | — | прежняя запись — «eta=0.5, экспоненциальные веса со снапшотом; гарантия только regret, не снижение CE» |
-| ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | — | прежняя запись — «16 масок, аnf Жегалкина; единственный NN-символьный мост» |
-| CurriculumCert — curriculumTotal | — | прежняя запись — «Δ₁/d₁+Δ₂/d₂, anchor_total=30» |
-| CurriculumCert — curriculumTotal_comm | — | прежняя запись — «order-free фазовая запись в self_state, коммутативность тестом» |
-| CertifiedLoop gate_never_increases | — | прежняя запись — «cert_log + MIN_RELIEF» |
-| GatePipeline (δ-расписание) | — | прежняя запись — «δ-schedule; явный δ-бюджет в self-edit — фронт» |
-| Структура: один источник истины | — | прежняя запись — «без дублей-шим» |
-| Insight.experience_cycle_bound | — | прежняя запись — «строже теории, патч принимается только при строгом улучшении» |
-| TTTStability.ttt_bibo | — | прежняя запись — «нормированные веса ≤1» |
-| Audit.lean aitken_consistency | — | прежняя запись — «None на вырожденном окне, consistency-тест обязателен» |
-| Core/Ambig.lse_shift | — | прежняя запись — «softmax-нормировки инвариантны к сдвигу logsumexp» |
-| GatedCEStep (frozen backbone + additive adapters) | — | прежняя запись — «архитектура соответствует теореме строгого спуска gated-CE» |
-| GatedCEStep | — | прежняя запись — «frozen backbone + additive adapters + safe step точно соответствуют теореме» |
-| Lookahead | — | прежняя запись — «якорь = выпуклая комбинация» |
-| Model/Logic/VennHead vennHead_exact | — | прежняя запись — «python-порт vAtom = relu (±A±B−1), все 64 проверки точны» |
-| Data/BoolVenn | — | прежняя запись — «Venn-порт численно идентичен теории» |
-| ANF python-порт (инволюция, полином) | — | прежняя запись — «`anf_inversion` и полином точны на 98 проверках (n=1, 2, 3)» |
-| AnfDispatch | — | прежняя запись — «dispatch с отказом при конфликте» |
-| Data/AnfTransform | — | прежняя запись — «Venn→TT→ANF-порт численно идентичен теории» |
-| CanaryRamp linearRamp | — | прежняя запись — «δ-расписание (Σ6/ (π²k²)≤1) — операционный аналог монотонного ramp» |
-| Takeoff/Saturation | — | прежняя запись — «forever-цикл с потоком новых программ — операционная форма» |
-| Growth/SelfDevelopment self_development_find | — | прежняя запись — «принимаются только safeCandidates со строгим положительным гейном» |
-| Growth/search_cost_bound | — | прежняя запись — «стоимость измерения ограничена малым m» |
-| Dynamics/ProxyGap BudgetAlive / guarantee_horizon_bound | — | прежняя запись — «максимум 3 кандидата/цикл (eps=6, c=2)» |
-| Dynamics/ProxyGap budget_consumed | — | прежняя запись — «gate-трата в forever только растёт суммарно» |
-| Foundations/Telescope telescope_le_sub | — | прежняя запись — «sub-форма — базис всех гейтов» |
-| Foundations/Ortho ortho_norm_sq | — | прежняя запись — «базис аналога GatingTailBound в head-гейтах» |
-| Foundations/Potential sq_decomp | — | прежняя запись — «разложение дисперсии — базис variance-гейтов» |
-| Cert/CertifiedArgmax certified_argmax_strict | — | прежняя запись — «self-edit работает в strict-зоне, принимает только кандидатов с зазором» |
-| Cert/CertifiedArgmax certified_argmax_ambiguity | — | прежняя запись — «гейт не полагается на почти равные сравнения, dispatch-отказ в ANF» |
-| Generalization/ModeState Qgen_drop_bound | — | прежняя запись — «качество генерализации = взвешенная сумма по зондам с измеренным ε» |
-| Generalization/ModeState generalization_safe_step / hagiPotential | — | прежняя запись — «Lyapunov-паттерн, совпадающий с CurriculumCert» |
-| Growth/GainDecomposition | — | прежняя запись — «merge=mean, merge дубликатов не теряет энергию, отклонения ортогональны среднему» |
-| Cert/Core CertStepDelta.deltaBound + delta_telescope | — | прежняя запись — «δ-телескоп в операциональной форме» |
-| Growth/IntegrationOrder negative_expert_hurts_any_order | — | прежняя запись — «теоретическое обоснование удаления дубликатов и псевдо-экспертов» |
-| Growth/IntegrationOrder sum_perm_invariant | — | прежняя запись — «сумма инвариантна к порядку, anchor_total=30 сходится» |
-| StateBinding candidate_completeness_find | — | прежняя запись — «declared candidates only, forever» |
-| FiberNecessity (configs_injective_on_separated → fiber_params_floor) | — | прежняя запись — «дубликаты экспертов не добавляют покрытие — обоснование MDL-prune» |
-| Spectral/Sparsity sparse_step0 | — | прежняя запись — «нулевой шаг по невыбранным направлениям согласован с gated-градиентом» |
-| Learning/SleepingRouter | — | прежняя запись — «маршрутизация реализует sleeping-EW контракт, спящие эксперты не получают веса» |
-| FOOF (foof_normal_eq / step_identity) | — | прежняя запись — «согласовано с регрессией в hagi_ingest» |
-| Learning/RegCovPD regCov_posDef | — | прежняя запись — «фундамент детерминированной ridge-регрессии FOOF/ridge-памяти» |
-| HRCN cross_talk_zero | — | прежняя запись — «ортогональные Hadamard-проекторы, ‖P2·shift‖=0» |
-| Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | — | прежняя запись — «скаляризация (точность, relief, no-regression) с гарантированным зазором» |
-| Step/GradClip (clip_norm_le/idem/dir) | — | прежняя запись — «защитная нормировка шага сохраняет направление, уменьшает норму» |
-| MDLObjective (mdlObjective_nonincreasing / tradeoff / neg_lambda_forbidden) | — | прежняя запись — «MDL-prune, λ<0 запрещено» |
-| CompressionCert merged_bound / deltaCost_sum | — | прежняя запись — «слитый эксперт не хуже худшего источника — фундамент MDL-prune» |
-| CertifiedLoopKernel (kernel_core / certified_loop_kernel / kernel_anchor_quad) | — | прежняя запись — «телескоп + floors + budget/risk ledger» |
-| CertifiedLoopKernel legacy_obj_anti | — | прежняя запись — «измеренное ≠ legacy objective» |
-| RoundViability safe_consensus_harmless / dominated_collateral_bound | — | прежняя запись — «reject безопасен» |
-| RoundViability (round_viable / cycle_criterion) | — | прежняя запись — «gate passes ⟹ round принят» |
-| Growth/SeedOnly greedy_strict_search_terminates | — | прежняя запись — «поиск по конечному knob-space терминируется, не циклит» |
-| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | — | прежняя запись — «loop-driven самоулучшение даёт inj>0, сатурации нет» |
-| Autonomy/SupervisorViability ternary_beats_binary | — | прежняя запись — «HOLD при противоречии реализует третью ветку» |
-| EnergyCoordinateStep serial_divergence_cap | — | прежняя запись — «параллельные воркеры — термодинамически sound ось» |
-| EnergyCoordinateStep coordinate_kl_nonneg | — | прежняя запись — «KL не растёт при координатной оптимизации, согласовано с гейтами» |
-| Unified/CostComposition hybrid_cost_lt / hybrid_ratio_le | — | прежняя запись — «EXACT/NEURAL гибридная маршрутизация, дорогое EXACT только на отобранных» |
-| BatchRangeBF16Cert | — | прежняя запись — «строже теории: вычисления в float32, сертификат BF16 выполняется a fortiori» |
-| Unified/Robust robust_eligible_iff_radius_le_margin | — | прежняя запись — «no-regression margin в self-edit гейтах» |
-| gate_pipeline_budget ↔ серия reject'ов | — | прежняя запись — «сброс ровно при MAX_GATE_RUNS=6, внутри сертифицированного диапазона» |
-| §3.9 certified step (ре-верификация) | — | прежняя запись — «после консолидации сертификат пересверен (CE 5.52→4.66, сертификат 0.43)» |
-| Venn 64/64 (ре-верификация) | — | прежняя запись — «сверено на новом коде после консолидации» |
-| ANF 98/98 (ре-верификация) | — | прежняя запись — «сверено на новом коде после консолидации» |
-| EC group law (N*G=O) | — | прежняя запись — «групповой закон выполнен» |
-| §3.9 certified step | — | прежняя запись — «certified step CE 5.52→4.66, сертификат 0.43» |
-| Venn AND-mask | — | прежняя запись — «64/64 масок» |
-| ANF | — | прежняя запись — «98/98» |
-| characterization tests | — | прежняя запись — «13/13 золотые числа» |
-| curriculum commutativity | — | прежняя запись — «0.8==0.8» |
-| forever cycle (ProductiveTransition) | — | прежняя запись — «rounds/rewrites рост, failures=0» |
-| ProductiveTransition idle_not_productive | — | прежняя запись — «цикл принимается только при росте rounds/rewrites» |
-| MergePrice price_zero_iff_ker | — | прежняя запись — «дубликат эксперта = нулевая цена» |
-| Probability/CertifiedEstimator prodPq ≤ 1 | — | прежняя запись — «форма e-process гейтов» |
-| Numerics/SoftmaxFix ce_grad_sum_zero | — | прежняя запись — «logit-shift стабильная CE» |
-| SoftmaxFix ce_loss_margin | — | прежняя запись — «margin-форма CE» |
-| Dynamics/ControllerPolicy budget_allocation_dominance | — | прежняя запись — «бюджет доминирующему направлению» |
-| Architecture/CascadeLeak cascade_leak_bound | — | прежняя запись — «pert_telescope + DepthExitCert» |
-| CortexFiber IsOrthoCol | — | прежняя запись — «QR-консолидация UᵀU=I» |
-| CortexFiber fiberPythagoras | — | прежняя запись — «энергия без cross-term» |
-| CortexFiber fiberParamCount | — | прежняя запись — «r*d < d²» |
-| Configuration config_storage_beats_dense | — | прежняя запись — « (N*r)*d < d*d в структуре fibers» |
-| Configuration selector_never_flips_verdict | — | прежняя запись — «селектор не меняет вердикт» |
-| Configuration switchable_beats_naive_dense | — | прежняя запись — «арифметика гипотезы N*r<d» |
-| Heterarchy disagreement_survives_configs | — | прежняя запись — «энергия несогласия 2‖d‖² > 0» |
-| Heterarchy no_global_ranking, cycle_breaks_ranking | — | прежняя запись — «ранжирование контекст-зависимо» |
-| IsoFrobCascade isoFrobEnergy, columnEnergy_basis | — | прежняя запись — «энергия = frob/d» |
-| Information/Capacity counting floor | — | прежняя запись — «пропуск при K больше размера множества S найден» |
-| Capacity no_free_recovery (DPP) | — | прежняя запись — «DPP на квантайзере» |
+| AuditLedger.lean audit_false_harm_bounded | — | через commit-гейт и `verify_disjoint_and_clean`; held-out диапазон не расходуется |
+| R223 — сертифицированная остановка со сменой рычага | — | LEVER_CHANGE 200→50→20 вместо повтора рычага; маржа 2% инженерная, не из формулы δ/n |
+| ALGORITHMS.md §14b audit ledger | — | построчный порт |
+| ALGORITHMS.md §9 router_regret_bound | — | eta=0.5, экспоненциальные веса со снапшотом; гарантия только regret, не снижение CE |
+| ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | — | 16 масок, аnf Жегалкина; единственный NN-символьный мост |
+| CurriculumCert — curriculumTotal | — | Δ₁/d₁+Δ₂/d₂, anchor_total=30 |
+| CurriculumCert — curriculumTotal_comm | — | order-free фазовая запись в self_state, коммутативность тестом |
+| CertifiedLoop gate_never_increases | — | cert_log + MIN_RELIEF |
+| GatePipeline (δ-расписание) | — | δ-schedule; явный δ-бюджет в self-edit — фронт |
+| Структура: один источник истины | — | без дублей-шим |
+| Insight.experience_cycle_bound | — | строже теории, патч принимается только при строгом улучшении |
+| TTTStability.ttt_bibo | — | нормированные веса ≤1 |
+| Audit.lean aitken_consistency | — | None на вырожденном окне, consistency-тест обязателен |
+| Core/Ambig.lse_shift | — | softmax-нормировки инвариантны к сдвигу logsumexp |
+| GatedCEStep (frozen backbone + additive adapters) | — | архитектура соответствует теореме строгого спуска gated-CE |
+| GatedCEStep | — | frozen backbone + additive adapters + safe step точно соответствуют теореме |
+| Lookahead | — | якорь = выпуклая комбинация |
+| Model/Logic/VennHead vennHead_exact | — | python-порт vAtom = relu (±A±B−1), все 64 проверки точны |
+| Data/BoolVenn | — | Venn-порт численно идентичен теории |
+| ANF python-порт (инволюция, полином) | — | `anf_inversion` и полином точны на 98 проверках (n=1, 2, 3) |
+| AnfDispatch | — | dispatch с отказом при конфликте |
+| Data/AnfTransform | — | Venn→TT→ANF-порт численно идентичен теории |
+| CanaryRamp linearRamp | — | δ-расписание (Σ6/ (π²k²)≤1) — операционный аналог монотонного ramp |
+| Takeoff/Saturation | — | forever-цикл с потоком новых программ — операционная форма |
+| Growth/SelfDevelopment self_development_find | — | принимаются только safeCandidates со строгим положительным гейном |
+| Growth/search_cost_bound | — | стоимость измерения ограничена малым m |
+| Dynamics/ProxyGap BudgetAlive / guarantee_horizon_bound | — | максимум 3 кандидата/цикл (eps=6, c=2) |
+| Dynamics/ProxyGap budget_consumed | — | gate-трата в forever только растёт суммарно |
+| Foundations/Telescope telescope_le_sub | — | sub-форма — базис всех гейтов |
+| Foundations/Ortho ortho_norm_sq | — | базис аналога GatingTailBound в head-гейтах |
+| Foundations/Potential sq_decomp | — | разложение дисперсии — базис variance-гейтов |
+| Cert/CertifiedArgmax certified_argmax_strict | — | self-edit работает в strict-зоне, принимает только кандидатов с зазором |
+| Cert/CertifiedArgmax certified_argmax_ambiguity | — | гейт не полагается на почти равные сравнения, dispatch-отказ в ANF |
+| Generalization/ModeState Qgen_drop_bound | — | качество генерализации = взвешенная сумма по зондам с измеренным ε |
+| Generalization/ModeState generalization_safe_step / hagiPotential | — | Lyapunov-паттерн, совпадающий с CurriculumCert |
+| Growth/GainDecomposition | — | merge=mean, merge дубликатов не теряет энергию, отклонения ортогональны среднему |
+| Cert/Core CertStepDelta.deltaBound + delta_telescope | — | δ-телескоп в операциональной форме |
+| Growth/IntegrationOrder negative_expert_hurts_any_order | — | теоретическое обоснование удаления дубликатов и псевдо-экспертов |
+| Growth/IntegrationOrder sum_perm_invariant | — | сумма инвариантна к порядку, anchor_total=30 сходится |
+| StateBinding candidate_completeness_find | — | declared candidates only, forever |
+| FiberNecessity (configs_injective_on_separated → fiber_params_floor) | — | дубликаты экспертов не добавляют покрытие — обоснование MDL-prune |
+| Spectral/Sparsity sparse_step0 | — | нулевой шаг по невыбранным направлениям согласован с gated-градиентом |
+| Learning/SleepingRouter | — | маршрутизация реализует sleeping-EW контракт, спящие эксперты не получают веса |
+| FOOF (foof_normal_eq / step_identity) | — | согласовано с регрессией в hagi_ingest |
+| Learning/RegCovPD regCov_posDef | — | фундамент детерминированной ridge-регрессии FOOF/ridge-памяти |
+| HRCN cross_talk_zero | — | ортогональные Hadamard-проекторы, ‖P2·shift‖=0 |
+| Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | — | скаляризация (точность, relief, no-regression) с гарантированным зазором |
+| Step/GradClip (clip_norm_le/idem/dir) | — | защитная нормировка шага сохраняет направление, уменьшает норму |
+| MDLObjective (mdlObjective_nonincreasing / tradeoff / neg_lambda_forbidden) | — | MDL-prune, λ<0 запрещено |
+| CompressionCert merged_bound / deltaCost_sum | — | слитый эксперт не хуже худшего источника — фундамент MDL-prune |
+| CertifiedLoopKernel (kernel_core / certified_loop_kernel / kernel_anchor_quad) | — | телескоп + floors + budget/risk ledger |
+| CertifiedLoopKernel legacy_obj_anti | — | измеренное ≠ legacy objective |
+| RoundViability safe_consensus_harmless / dominated_collateral_bound | — | reject безопасен |
+| RoundViability (round_viable / cycle_criterion) | — | gate passes ⟹ round принят |
+| Growth/SeedOnly greedy_strict_search_terminates | — | поиск по конечному knob-space терминируется, не циклит |
+| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | — | loop-driven самоулучшение даёт inj>0, сатурации нет |
+| Autonomy/SupervisorViability ternary_beats_binary | — | HOLD при противоречии реализует третью ветку |
+| EnergyCoordinateStep serial_divergence_cap | — | параллельные воркеры — термодинамически sound ось |
+| EnergyCoordinateStep coordinate_kl_nonneg | — | KL не растёт при координатной оптимизации, согласовано с гейтами |
+| Unified/CostComposition hybrid_cost_lt / hybrid_ratio_le | — | EXACT/NEURAL гибридная маршрутизация, дорогое EXACT только на отобранных |
+| BatchRangeBF16Cert | — | строже теории: вычисления в float32, сертификат BF16 выполняется a fortiori |
+| Unified/Robust robust_eligible_iff_radius_le_margin | — | no-regression margin в self-edit гейтах |
+| gate_pipeline_budget ↔ серия reject'ов | — | сброс ровно при MAX_GATE_RUNS=6, внутри сертифицированного диапазона |
+| §3.9 certified step (ре-верификация) | — | после консолидации сертификат пересверен (CE 5.52→4.66, сертификат 0.43) |
+| Venn 64/64 (ре-верификация) | — | сверено на новом коде после консолидации |
+| ANF 98/98 (ре-верификация) | — | сверено на новом коде после консолидации |
+| EC group law (N*G=O) | — | групповой закон выполнен |
+| §3.9 certified step | — | certified step CE 5.52→4.66, сертификат 0.43 |
+| Venn AND-mask | — | 64/64 масок |
+| ANF | — | 98/98 |
+| characterization tests | — | 13/13 золотые числа |
+| curriculum commutativity | — | 0.8==0.8 |
+| forever cycle (ProductiveTransition) | — | rounds/rewrites рост, failures=0 |
+| ProductiveTransition idle_not_productive | — | цикл принимается только при росте rounds/rewrites |
+| MergePrice price_zero_iff_ker | — | дубликат эксперта = нулевая цена |
+| Probability/CertifiedEstimator prodPq ≤ 1 | — | форма e-process гейтов |
+| Numerics/SoftmaxFix ce_grad_sum_zero | — | logit-shift стабильная CE |
+| SoftmaxFix ce_loss_margin | — | margin-форма CE |
+| Dynamics/ControllerPolicy budget_allocation_dominance | — | бюджет доминирующему направлению |
+| Architecture/CascadeLeak cascade_leak_bound | — | pert_telescope + DepthExitCert |
+| CortexFiber IsOrthoCol | — | QR-консолидация UᵀU=I |
+| CortexFiber fiberPythagoras | — | энергия без cross-term |
+| CortexFiber fiberParamCount | — | r*d < d² |
+| Configuration config_storage_beats_dense | — | (N*r)*d < d*d в структуре fibers |
+| Configuration selector_never_flips_verdict | — | селектор не меняет вердикт |
+| Configuration switchable_beats_naive_dense | — | арифметика гипотезы N*r<d |
+| Heterarchy disagreement_survives_configs | — | энергия несогласия 2‖d‖² > 0 |
+| Heterarchy no_global_ranking, cycle_breaks_ranking | — | ранжирование контекст-зависимо |
+| IsoFrobCascade isoFrobEnergy, columnEnergy_basis | — | энергия = frob/d |
+| Information/Capacity counting floor | — | пропуск при K больше размера множества S найден |
+| Capacity no_free_recovery (DPP) | — | DPP на квантайзере |
 | Capacity router K ≤ 2^B | — | якорь в текущем коде не найден |
-| Capacity GainRecoverability | — | прежняя запись — «recoverable_avg ≥ E/N» |
-| Capacity repRate trichotomy | — | прежняя запись — «5/5, 3/7, 0/4» |
-| FannesPinsker Pinsker KL ≥ 2t² | — | прежняя запись — «неравенство выполнено» |
+| Capacity GainRecoverability | — | recoverable_avg ≥ E/N |
+| Capacity repRate trichotomy | — | 5/5, 3/7, 0/4 |
+| FannesPinsker Pinsker KL ≥ 2t² | — | неравенство выполнено |
 | FannesPinsker shannon_le_log_card | — | якорь в текущем коде не найден |
-| FannesPinsker mix_entropy_lower | — | прежняя запись — «вогнутость энтропии» |
-| Azuma adaptive_success | — | прежняя запись — «эмпирически выполнено» |
-| Azuma azuma_tail | — | прежняя запись — «эмпирический хвост ≤ границы» |
-| ChernoffCGF kl_dv_attained | — | прежняя запись — «Donsker 200/200 распределений» |
-| ChernoffCGF Hellinger H²=1−BC | — | прежняя запись — «тождество и мост H²≤KL/2» |
-| Cert/CertifiedArgmax strict 2ε-gap | — | прежняя запись — «0 нарушений на 5000 испытаниях» |
-| CertifiedArgmax certified_selection_slack | — | прежняя запись — «0 нарушений» |
-| CertifiedArgmax 3ε-форма | — | прежняя запись — «2ε-конвенция» |
-| Contracts/AuditLedger spent exact | — | прежняя запись — «remaining уменьшается ровно на α» |
-| AuditLedger streamsDisjoint | — | прежняя запись — «полуинтервалы [lo, hi) не пересекаются» |
-| AuditLedger floors | — | прежняя запись — «reject-drop / accept-rise» |
-| AuditLedger finalTest | — | прежняя запись — «untouched init=false» |
-| BatchCEGrowth/GrowthSelection Pareto scalarization | — | прежняя запись — «profile-weighted scalarization» |
-| BatchCEGrowth strict-gap adopt | — | прежняя запись — «rel_gain ≥ MIN_TARGET_GAIN» |
-| BatchCEGrowth no-regression margin | — | прежняя запись — «margin 5%» |
-| Cert/StepGen riskRem | — | прежняя запись — «риск-остаток и delta-бюджет в audit ledger» |
-| BatchRangeBF16Cert BF16 eps-gate | — | прежняя запись — «4eps < drop ⟹ Δ>0, 2x margin» |
-| IdentityMomentConvergence | — | прежняя запись — «градиентный спуск сошёлся к эмпирическому таргету» |
+| FannesPinsker mix_entropy_lower | — | вогнутость энтропии |
+| Azuma adaptive_success | — | эмпирически выполнено |
+| Azuma azuma_tail | — | эмпирический хвост ≤ границы |
+| ChernoffCGF kl_dv_attained | — | Donsker 200/200 распределений |
+| ChernoffCGF Hellinger H²=1−BC | — | тождество и мост H²≤KL/2 |
+| Cert/CertifiedArgmax strict 2ε-gap | — | 0 нарушений на 5000 испытаниях |
+| CertifiedArgmax certified_selection_slack | — | 0 нарушений |
+| CertifiedArgmax 3ε-форма | — | 2ε-конвенция |
+| Contracts/AuditLedger spent exact | — | remaining уменьшается ровно на α |
+| AuditLedger streamsDisjoint | — | полуинтервалы [lo, hi) не пересекаются |
+| AuditLedger floors | — | reject-drop / accept-rise |
+| AuditLedger finalTest | — | untouched init=false |
+| BatchCEGrowth/GrowthSelection Pareto scalarization | — | profile-weighted scalarization |
+| BatchCEGrowth strict-gap adopt | — | rel_gain ≥ MIN_TARGET_GAIN |
+| BatchCEGrowth no-regression margin | — | margin 5% |
+| Cert/StepGen riskRem | — | риск-остаток и delta-бюджет в audit ledger |
+| BatchRangeBF16Cert BF16 eps-gate | — | 4eps < drop ⟹ Δ>0, 2x margin |
+| IdentityMomentConvergence | — | градиентный спуск сошёлся к эмпирическому таргету |
 | Cert/Adapters risk-polarity | — | якорь в текущем коде не найден |
-| EndpointContraction contraction_limit | — | прежняя запись — «E∞=δ/ (1−γ)» |
-| GrowthBridge takeoff_counted | — | прежняя запись — «экспонента по успехам» |
-| ControllerPolicy ratio_dominance | — | прежняя запись — «allocate-семантика» |
-| ProxyGap budget monotone | — | прежняя запись — «Σ (e+δ) неубывает» |
-| ProxyGap horizon actual ≤ eps | — | прежняя запись — «цена self-shift оплачена из eps» |
-| AdamBias const-gradient unbiased | — | прежняя запись — «m_t=g (1−βᵗ) exact» |
-| AdaGrad accumulator monotone | — | прежняя запись — «аккумулятор монотонен» |
-| EF21Quantizer scaling instance | — | прежняя запись — «compressor C=0.5·Id, точное равенство» |
-| EF21Quantizer ternary/TopK | — | прежняя запись — «α=0, не претендует на контрактивность» |
-| InexactContraction | — | прежняя запись — «квантованный останов τ > ε/ (1−q)» |
-| GradAccum | — | прежняя запись — «fullGrad = Σ microGrad при общем знаменателе N» |
-| Lion ‖sign step‖ = η√d | — | прежняя запись — «точное равенство» |
-| RobbinsMonro | — | прежняя запись — «Ση=∞, Ση²<∞, сходимость эмпирически» |
+| EndpointContraction contraction_limit | — | E∞=δ/ (1−γ) |
+| GrowthBridge takeoff_counted | — | экспонента по успехам |
+| ControllerPolicy ratio_dominance | — | allocate-семантика |
+| ProxyGap budget monotone | — | Σ (e+δ) неубывает |
+| ProxyGap horizon actual ≤ eps | — | цена self-shift оплачена из eps |
+| AdamBias const-gradient unbiased | — | m_t=g (1−βᵗ) exact |
+| AdaGrad accumulator monotone | — | аккумулятор монотонен |
+| EF21Quantizer scaling instance | — | compressor C=0.5·Id, точное равенство |
+| EF21Quantizer ternary/TopK | — | α=0, не претендует на контрактивность |
+| InexactContraction | — | квантованный останов τ > ε/ (1−q) |
+| GradAccum | — | fullGrad = Σ microGrad при общем знаменателе N |
+| Lion ‖sign step‖ = η√d | — | точное равенство |
+| RobbinsMonro | — | Ση=∞, Ση²<∞, сходимость эмпирически |
 | SAM ‖perturb‖ ≤ ρ | — | якорь в текущем коде не найден |
-| PolyStep p>0.5 | — | прежняя запись — «сходится; softmax-веса согласованы с MWU» |
-| MomentumHB | — | прежняя запись — «модуль корней согласован при D<0» |
-| PLConvergence | — | прежняя запись — «dominance gate» |
-| LRSchedule | — | прежняя запись — «cosine decay монотонно, warmup ramp» |
-| AdamW decoupled decay | — | прежняя запись — «фактор 1−lr·λ» |
-| CautiousOptimizer | — | прежняя запись — «маска согласия, min_dot в StepResult» |
-| Growth/GainRenewal gain_renewal_floor_pos | — | прежняя запись — «relief-механика согласована, G (t≥1) ≥ γ (inj−ξ)» |
-| GainRenewal closed form | — | прежняя запись — «relief-механика согласована» |
-| GainRenewal bounded_frontier | — | прежняя запись — «cap γD̄/α» |
-| Growth/Ceilings gain_product_bound | — | прежняя запись — «‖T2∘T1‖≤‖T2‖‖T1‖» |
-| Ceilings gain_stack_ceiling | — | прежняя запись — «q^L при per-layer ≤ q» |
-| CapabilityLocal | — | прежняя запись — «α·C≤growGain ⟹ геометрический рост» |
-| train_certified rotating holdout_seed | — | прежняя запись — «rotating holdout — модель движется по CE» |
-| GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | — | прежняя запись — «разложение слияния точно» |
-| GainDecomposition pairwise_variance_identity | — | прежняя запись — «тождество точно» |
+| PolyStep p>0.5 | — | сходится; softmax-веса согласованы с MWU |
+| MomentumHB | — | модуль корней согласован при D<0 |
+| PLConvergence | — | dominance gate |
+| LRSchedule | — | cosine decay монотонно, warmup ramp |
+| AdamW decoupled decay | — | фактор 1−lr·λ |
+| CautiousOptimizer | — | маска согласия, min_dot в StepResult |
+| Growth/GainRenewal gain_renewal_floor_pos | — | relief-механика согласована, G (t≥1) ≥ γ (inj−ξ) |
+| GainRenewal closed form | — | relief-механика согласована |
+| GainRenewal bounded_frontier | — | cap γD̄/α |
+| Growth/Ceilings gain_product_bound | — | ‖T2∘T1‖≤‖T2‖‖T1‖ |
+| Ceilings gain_stack_ceiling | — | q^L при per-layer ≤ q |
+| CapabilityLocal | — | α·C≤growGain ⟹ геометрический рост |
+| train_certified rotating holdout_seed | — | rotating holdout — модель движется по CE |
+| GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | — | разложение слияния точно |
+| GainDecomposition pairwise_variance_identity | — | тождество точно |
 | GammaDeficit γ_min=αC*/D̄ | — | якорь в текущем коде не найден |
-| Grow certifiedGain monotone, ε-stop | — | прежняя запись — «selection по измеренному CE, не по bound» |
-| IntegrationOrder | — | прежняя запись — «удаление отрицательного члена селекции увеличивает сумму» |
-| FiberNecessity configs injective | — | прежняя запись — «counting floor из Capacity» |
-| SigmaKernel quad_form_factorization | — | прежняя запись — «v·Σv=‖Av‖² exact, kernel_interference_zero» |
-| PolicyCompatibility MOPDApproved | — | прежняя запись — «net gain>0 ∧ divergence≤cap, far-teacher rejection» |
-| QFormerBridge punctured_expectation | — | прежняя запись — «несмещённость E[S_b]=p·Σx, Hoeffding концентрация» |
-| HadamardParseval | — | прежняя запись — «HᵀH=I exact» |
-| PertTelescope | — | прежняя запись — «telescope sum identity exact» |
-| BitBudget | — | прежняя запись — «тернарный слой m·r·log₂3, network_bit_error» |
-| NetworkBudget | — | прежняя запись — «network_bit_error форма» |
-| RCDL gauge_shift | — | прежняя запись — «разностная инвариантность точна» |
-| RegCovPD regCov_quad | — | прежняя запись — «тождество exact» |
-| LogicChoiceCert | — | прежняя запись — «маска исполняется exhaustively, choice-CE reuse §3.9» |
-| ChainUnification measurement-tail chain | — | прежняя запись — «G_cap=eta_p*eta_o*eta_s*E_dev 100/100» |
-| InterpretiveGrowth | — | прежняя запись — «passive carrier = нулевой причинный эффект» |
-| RouterMix switch | — | прежняя запись — «cross-talk end-to-end 0» |
-| SleepingRouter | — | прежняя запись — «сводится к MWU, swWeight=ewWeight» |
-| SoftRouterMix soft_router_ce_bound, mixture_ce_le | — | прежняя запись — «lse-Jensen 200/200» |
-| SpectralBudget | — | прежняя запись — «Parseval-декомпозиция энергии по доменам» |
-| fabric implication oracle | — | прежняя запись — «256/256 после emulate guard» |
-| Data/AnfTransform ANF butterfly | — | прежняя запись — «ANF-алгебра logic.py и fabric.MASKS: инволюция и roundtrip 16/16» |
-| Semantics/Split combineObjective | — | прежняя запись — «CertifiedStepLM logits+CE; identity head × CE» |
-| State/Transition TrainingInput | — | прежняя запись — «контракт §3.9 certified step» |
-| Theory/MasterTheorem MasterStepCert | — | прежняя запись — «guarded_optimizer_step: COMMIT или HOLD, certified 0.0615» |
-| Theory/MasterTheorem master_trajectory_bound | — | прежняя запись — «telescope terminal ≤ initial − Σdrops» |
-| Theory/MasterTheorem master_union_bound | — | прежняя запись — «AuditLedgerV9 spend chain» |
-| Theory/MasterTheorem MasterBudgetCert | — | прежняя запись — «честный пин: Σcost≤B через alpha-spend» |
-| Theory/OnlinePL tracking | — | прежняя запись — «аффинная рекурсия d (t+1)≤q·d (t)+Δ; SC⊂PL честный пин» |
-| Theory/CEChain universal safe step | — | прежняя запись — «η=A/2C → drop A²/4C, носитель §3.9» |
-| Theory/LogitGrowth | — | прежняя запись — «budget/eta = model charge; spine certified_guarantee per-step; бюджет — честный пин» |
-| TwoDomainConfidence | — | прежняя запись — «union-bound allowance: guarded non-regression + observed margin» |
-| StochasticSafeStep | — | прежняя запись — «η= (Â−r)/ (2 (Ĉ+u)), hold_refusal_safe; 98/100 (whp, good-event)» |
-| CompressedSafeStep | — | прежняя запись — «compressedRefusal — единственно корректный Hold; drop=A²/4C−2L_lip·ε_q» |
-| Training/Admission noAdmitWithoutPositiveMargin | — | прежняя запись — «refuse при неположительной марже; Ville e-process через audit chain» |
-| Theory/Interpretability rebuildable_of_compressible | — | прежняя запись — «ε_rebuild = lip·δ при явной нормировке; counting negative result» |
-| Theory/MasterEF | — | прежняя запись — «концевая коррекция e (T)−e (0), без двойного счёта drops» |
-| Training/Admission rule | — | прежняя запись — «строгий порог estimatedGain − r_conf − lam_M*memCost − lam_R*risk > 0» |
-| Training TTCAT joint theorem | — | прежняя запись — «union bound микро-delta + макро-checkpoints» |
-| Training CRMSM skeleton | — | прежняя запись — «структурно: core+fabric+ledger» |
-| Training TransitionCert FourCert | — | прежняя запись — «CertifiedStep + ledger + growth + macro» |
-| Model/SoftmaxHead | — | прежняя запись — «ceOneHot reparametrization, согласовано с CEChain» |
-| Model/Routing ratchet_advantage_step | — | прежняя запись — «HedgeRouter; A+_j−A_j = η·a_j·‖δ‖² per-key» |
-| Model/Routing deadlock_witness | — | прежняя запись — «anti-lock-in guard: query-grad ≤ ε·M» |
-| Model/TanhCEStep | — | прежняя запись — «affine embedding, стыковка с tanh fiber в core» |
-| Model/HypothesisCompetition DHC step | — | прежняя запись — «HedgeRouter: инерция + поддержка + подавление» |
-| Model/AlignmentRisk kl_budget_risk_bound | — | прежняя запись — «risk ≤ c·sqrt (KL) через Pinsker; alignment-штраф = риск-сертификат» |
-| Model/MeasuredEffects | — | прежняя запись — «измеряемые эффекты как premise-канал» |
-| Generalization/ModeState hagiPotential, generalization_safe_step | — | прежняя запись — «scalarization Phi = energy + lambda*protectedRisk + nu*max (0, Qtarget−Qgen)» |
-| Semantics/MemorySemantics RamWriteCert, GDN bridge | — | прежняя запись — «GDNRAM в core: updateRow, чужие адреса нетронуты» |
-| Theory/FlowMatching | — | прежняя запись — «sqDiffObjective bridge: CFM sample loss форма» |
-| Theory/MasterBudget budget_from_resource_ledger | — | прежняя запись — «ledger instantiation: Σcosts = budget0 − budgetT; cap из остатка» |
-| Semantics/StateUnification tie/invariant | — | прежняя запись — «слой 5 структурно согласован» |
-| Model/GDNTransfer | — | прежняя запись — «GDNRAM несёт RAM-форму; hybrid stack submultiplicative» |
-| Benchmarks/QuadraticEndToEnd | — | прежняя запись — «qLoss/qGrad/qStep: минимальный сертифицированный цикл, сходимость за 50 шагов» |
-| Benchmarks/TernaryWitness | — | прежняя запись — «тернарная проекция to_symbolic; jump-drop ≥ 0» |
-| Cert/Telescope additive_ledger_telescope | — | прежняя запись — «terminal−initial = Σdrops; certs_telescope конъюнкция» |
-| Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | — | прежняя запись — «CortexFiber, fabric, ANF, concRadius==hoeffding, certified step, full-adder GA» |
-| Model/BatchCEDescent* SSOT | — | прежняя запись — «_certified_step = 2A²/R'², direction=−grad, R'²-JVP; расхождение было артефактом теста» |
-| Cert/Core CertStep COMMIT | — | прежняя запись — «падение L сохранено» |
-| GrowthBridge growth_state_geometric_growth_probabilistic | — | прежняя запись — «детерминистская часть (experts счётчик); вероятностная — premise s_t измеримых» |
-| Semantics/FunctionalState | — | прежняя запись — «FunState = weights+budget+stepCount, энергия — функция весов» |
-| Semantics/DerivedStateCoherence | — | прежняя запись — «мутация derived-поля не меняет энергию» |
-| Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | — | прежняя запись — «покрыты формами §3.9 и BudgetedPareto, регрессий нет» |
-| OOS-бенчмарк | — | прежняя запись — «scripts/oos_bench.py: фиксированные out-of-sample тексты» |
-| EF21 in-step quantized training | — | прежняя запись — «hagi/models/lm.py:: CertifiedStepLM._ef21_step + train_ef21; hagi/models/lm.py: Fixed-scale PIN, reject → HOLD; sign bug исправлён (θ−ηd)» |
-| / budget allocation + Fisher tolerances | — | прежняя запись — «weightedExpAllocation, fisher_tolerances, fisher_alloc_mono; изотропный случай → uniform» |
-| AdaptiveMajorizer adaptive_descent | — | прежняя запись — «hagi/models/lm.py:: CertifiedStepLM._adaptive_step; η*=A/ (2C), drop A²/ (4C), кап η≤1» |
-| NonlinearMerge | — | прежняя запись — «nonlinear_merge_bound; L (mid) ≤ (L1+L2)/2 + δ + δ₂/2» |
-| STEStep per-row ternary (b1.58) | — | прежняя запись — «ByteLM.ternary_ + CertifiedStepLM.ternary_; per-row scale s=среднее по строке, eps-floor» |
-| Hadamard incoherence gate | — | прежняя запись — «Sylvester H, cohSq, гейт «поворот только если измеримо лучше»; rotate_hurts_constant» |
-| Hadamard quantize_rows_with_gate | — | прежняя запись — «per-row поворот+b1.58, гейт-флаги де-/квантизации; не идемпотентно» |
-| Диагноз→Поиск _ranked_quotients(hints) | — | прежняя запись — «hints переупорядочивают перебор, verdict/биты не меняются» |
-| data-born маска derive_mask_quotient | — | прежняя запись — «аналитический вывод маски из φ (x)=x&M, QUOTIENTS растёт с дедупом» |
-| reifier save/restore_reified_ops_state | — | прежняя запись — «source-based; lambda — honest skip; rewrite.py --resume восстанавливает REIFIED_OPS» |
-| FullPipeline.lean | — | прежняя запись — «TRAIN→EF21→HADAMARD-TERN→GROW→MERGE→STOP, reject-hold, Ville-stop» |
-| v2 full_pipeline_sound, stop_never_commits | — | прежняя запись — «full_pipeline.py: delta_per_phase = delta_total/6, telescope_ok» |
-| CommitGate | — | прежняя запись — «строже теории: transfer_eval 4 условия сильнее gate ⟺ win > cost» |
-| AnytimeMartingale | — | прежняя запись — «spend_anytime + Hoeffding» |
-| DescentCore descent_drop | — | прежняя запись — «§3.9/adaptive» |
-| GrowthState potential_joint | — | прежняя запись — «MIN_RELIEF margin» |
-| Liveness | — | прежняя запись — «покрыт более сильными гейтами» |
-| Probability/Azuma | — | прежняя запись — «Hoeffding radius формула совпадает с классикой» |
-| loop.py двойное применение diff | — | прежняя запись — «guard по (version, task) первого cert + skip fresh-slot в merge» |
-| lm.train_minibatch утечка holdout | — | прежняя запись — «train_idx = setdiff1d» |
-| verify_blueprint PROVEN_EXACT | — | прежняя запись — «PROVEN только при полном покрытии метками, иначе PARTIAL_COVERAGE; cegis сертификация размечает весь домен» |
-| genesis.evolve score/genome mismatch | — | прежняя запись — «fitness и genome одного genome» |
-| Unified.to_symbolic payload | — | прежняя запись — «добавлен payload mask+scale+schema, артефакт реконструируем» |
-| selfedit._gate_tests | — | прежняя запись — «adoption требует characterization-гейт» |
-| ContinualGPMMemoryV9 zero-forgetting | — | прежняя запись — «ContinualGPMMemoryV9: full-span при thresh>=1.0, обрезка строго по max_basis; loss (A) инвариантен» |
-| HoldoutWithoutReplacement | — | прежняя запись — «hoeffding_radius в `hagi/core/memory/audit.py::hoeffding_radius` консервативен (with-replacement); сплиты без возвращения» |
-| CapabilityMeter | — | прежняя запись — «ANY structural на контроле = ложный → ROLLBACK» |
-| diagnosis noise gate | — | прежняя запись — «honest noise gate: residual≥0.9, нет симметрий, switch-rate≥0.7» |
-| cegis cert_queries | — | прежняя запись — «cert_queries отдельный счётчик; контрпример финального аудита → feedback в train» |
-| reifier HMAC integrity tag | — | прежняя запись — «HMAC при save (machine-bound), fail-closed при restore (require_tag=True)» |
-| SandwichMonotone | — | прежняя запись — «hagi/base/sandwich.py: lo/hi bounds, cert_pred_adaptive с nm-удвоением» |
-| RationalSoftmax Bernoulli mono | — | прежняя запись — «отражён в adaptive nm» |
-| GPMRelaxed rank-truncated GPM | — | прежняя запись — «production energy_thresh=0.995 rank-truncation; cert-rule min k — bench-side пин» |
-| GPM A-GEM conditional | — | прежняя запись — «строже теории: per-step ортогонализация, zero forgetting полнее AGEM-гарантии» |
-| GrowTrunkBlock | — | прежняя запись — «ResidualBlock + grow_trunk + obj_invariant_check; identity только через residual-zero гейт» |
-| GrowTrunkBlock repeat grow_blocks_repeat_sound | — | прежняя запись — «trainable_blocks; certified-обучение только нового блока» |
-| Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | — | прежняя запись — «конфликтов с кодом нет» |
-| Rollback инвариант (holdSafe) | — | прежняя запись — «paired gate» |
-| GatePipeline false-commit ≤ δ | — | прежняя запись — «Σδ_i ≤ delta_total» |
+| Grow certifiedGain monotone, ε-stop | — | selection по измеренному CE, не по bound |
+| IntegrationOrder | — | удаление отрицательного члена селекции увеличивает сумму |
+| FiberNecessity configs injective | — | counting floor из Capacity |
+| SigmaKernel quad_form_factorization | — | v·Σv=‖Av‖² exact, kernel_interference_zero |
+| PolicyCompatibility MOPDApproved | — | net gain>0 ∧ divergence≤cap, far-teacher rejection |
+| QFormerBridge punctured_expectation | — | несмещённость E[S_b]=p·Σx, Hoeffding концентрация |
+| HadamardParseval | — | HᵀH=I exact |
+| PertTelescope | — | telescope sum identity exact |
+| BitBudget | — | тернарный слой m·r·log₂3, network_bit_error |
+| NetworkBudget | — | network_bit_error форма |
+| RCDL gauge_shift | — | разностная инвариантность точна |
+| RegCovPD regCov_quad | — | тождество exact |
+| LogicChoiceCert | — | маска исполняется exhaustively, choice-CE reuse §3.9 |
+| ChainUnification measurement-tail chain | — | G_cap=eta_p*eta_o*eta_s*E_dev 100/100 |
+| InterpretiveGrowth | — | passive carrier = нулевой причинный эффект |
+| RouterMix switch | — | cross-talk end-to-end 0 |
+| SleepingRouter | — | сводится к MWU, swWeight=ewWeight |
+| SoftRouterMix soft_router_ce_bound, mixture_ce_le | — | lse-Jensen 200/200 |
+| SpectralBudget | — | Parseval-декомпозиция энергии по доменам |
+| fabric implication oracle | — | 256/256 после emulate guard |
+| Data/AnfTransform ANF butterfly | — | ANF-алгебра logic.py и fabric.MASKS: инволюция и roundtrip 16/16 |
+| Semantics/Split combineObjective | — | CertifiedStepLM logits+CE; identity head × CE |
+| State/Transition TrainingInput | — | контракт §3.9 certified step |
+| Theory/MasterTheorem MasterStepCert | — | guarded_optimizer_step: COMMIT или HOLD, certified 0.0615 |
+| Theory/MasterTheorem master_trajectory_bound | — | telescope terminal ≤ initial − Σdrops |
+| Theory/MasterTheorem master_union_bound | — | AuditLedgerV9 spend chain |
+| Theory/MasterTheorem MasterBudgetCert | — | честный пин: Σcost≤B через alpha-spend |
+| Theory/OnlinePL tracking | — | аффинная рекурсия d (t+1)≤q·d (t)+Δ; SC⊂PL честный пин |
+| Theory/CEChain universal safe step | — | η=A/2C → drop A²/4C, носитель §3.9 |
+| Theory/LogitGrowth | — | budget/eta = model charge; spine certified_guarantee per-step; бюджет — честный пин |
+| TwoDomainConfidence | — | union-bound allowance: guarded non-regression + observed margin |
+| StochasticSafeStep | — | η= (Â−r)/ (2 (Ĉ+u)), hold_refusal_safe; 98/100 (whp, good-event) |
+| CompressedSafeStep | — | compressedRefusal — единственно корректный Hold; drop=A²/4C−2L_lip·ε_q |
+| Training/Admission noAdmitWithoutPositiveMargin | — | refuse при неположительной марже; Ville e-process через audit chain |
+| Theory/Interpretability rebuildable_of_compressible | — | ε_rebuild = lip·δ при явной нормировке; counting negative result |
+| Theory/MasterEF | — | концевая коррекция e (T)−e (0), без двойного счёта drops |
+| Training/Admission rule | — | строгий порог estimatedGain − r_conf − lam_M*memCost − lam_R*risk > 0 |
+| Training TTCAT joint theorem | — | union bound микро-delta + макро-checkpoints |
+| Training CRMSM skeleton | — | структурно: core+fabric+ledger |
+| Training TransitionCert FourCert | — | CertifiedStep + ledger + growth + macro |
+| Model/SoftmaxHead | — | ceOneHot reparametrization, согласовано с CEChain |
+| Model/Routing ratchet_advantage_step | — | HedgeRouter; A+_j−A_j = η·a_j·‖δ‖² per-key |
+| Model/Routing deadlock_witness | — | anti-lock-in guard: query-grad ≤ ε·M |
+| Model/TanhCEStep | — | affine embedding, стыковка с tanh fiber в core |
+| Model/HypothesisCompetition DHC step | — | HedgeRouter: инерция + поддержка + подавление |
+| Model/AlignmentRisk kl_budget_risk_bound | — | risk ≤ c·sqrt (KL) через Pinsker; alignment-штраф = риск-сертификат |
+| Model/MeasuredEffects | — | измеряемые эффекты как premise-канал |
+| Generalization/ModeState hagiPotential, generalization_safe_step | — | scalarization Phi = energy + lambda*protectedRisk + nu*max (0, Qtarget−Qgen) |
+| Semantics/MemorySemantics RamWriteCert, GDN bridge | — | GDNRAM в core: updateRow, чужие адреса нетронуты |
+| Theory/FlowMatching | — | sqDiffObjective bridge: CFM sample loss форма |
+| Theory/MasterBudget budget_from_resource_ledger | — | ledger instantiation: Σcosts = budget0 − budgetT; cap из остатка |
+| Semantics/StateUnification tie/invariant | — | слой 5 структурно согласован |
+| Model/GDNTransfer | — | GDNRAM несёт RAM-форму; hybrid stack submultiplicative |
+| Benchmarks/QuadraticEndToEnd | — | qLoss/qGrad/qStep: минимальный сертифицированный цикл, сходимость за 50 шагов |
+| Benchmarks/TernaryWitness | — | тернарная проекция to_symbolic; jump-drop ≥ 0 |
+| Cert/Telescope additive_ledger_telescope | — | terminal−initial = Σdrops; certs_telescope конъюнкция |
+| Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | — | CortexFiber, fabric, ANF, concRadius==hoeffding, certified step, full-adder GA |
+| Model/BatchCEDescent* SSOT | — | _certified_step = 2A²/R'², direction=−grad, R'²-JVP; расхождение было артефактом теста |
+| Cert/Core CertStep COMMIT | — | падение L сохранено |
+| GrowthBridge growth_state_geometric_growth_probabilistic | — | детерминистская часть (experts счётчик); вероятностная — premise s_t измеримых |
+| Semantics/FunctionalState | — | FunState = weights+budget+stepCount, энергия — функция весов |
+| Semantics/DerivedStateCoherence | — | мутация derived-поля не меняет энергию |
+| Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | — | покрыты формами §3.9 и BudgetedPareto, регрессий нет |
+| OOS-бенчмарк | — | scripts/oos_bench.py: фиксированные out-of-sample тексты |
+| EF21 in-step quantized training | — | hagi/models/lm.py:: CertifiedStepLM._ef21_step + train_ef21; hagi/models/lm.py: Fixed-scale PIN, reject → HOLD; sign bug исправлён (θ−ηd) |
+| / budget allocation + Fisher tolerances | — | weightedExpAllocation, fisher_tolerances, fisher_alloc_mono; изотропный случай → uniform |
+| AdaptiveMajorizer adaptive_descent | — | hagi/models/lm.py:: CertifiedStepLM._adaptive_step; η*=A/ (2C), drop A²/ (4C), кап η≤1 |
+| NonlinearMerge | — | nonlinear_merge_bound; L (mid) ≤ (L1+L2)/2 + δ + δ₂/2 |
+| STEStep per-row ternary (b1.58) | — | ByteLM.ternary_ + CertifiedStepLM.ternary_; per-row scale s=среднее по строке, eps-floor |
+| Hadamard incoherence gate | — | Sylvester H, cohSq, гейт «поворот только если измеримо лучше»; rotate_hurts_constant |
+| Hadamard quantize_rows_with_gate | — | per-row поворот+b1.58, гейт-флаги де-/квантизации; не идемпотентно |
+| Диагноз→Поиск _ranked_quotients(hints) | — | hints переупорядочивают перебор, verdict/биты не меняются |
+| data-born маска derive_mask_quotient | — | аналитический вывод маски из φ (x)=x&M, QUOTIENTS растёт с дедупом |
+| reifier save/restore_reified_ops_state | — | source-based; lambda — honest skip; rewrite.py --resume восстанавливает REIFIED_OPS |
+| FullPipeline.lean | — | TRAIN→EF21→HADAMARD-TERN→GROW→MERGE→STOP, reject-hold, Ville-stop |
+| v2 full_pipeline_sound, stop_never_commits | — | full_pipeline.py: delta_per_phase = delta_total/6, telescope_ok |
+| CommitGate | — | строже теории: transfer_eval 4 условия сильнее gate ⟺ win > cost |
+| AnytimeMartingale | — | spend_anytime + Hoeffding |
+| DescentCore descent_drop | — | §3.9/adaptive |
+| GrowthState potential_joint | — | MIN_RELIEF margin |
+| Liveness | — | покрыт более сильными гейтами |
+| Probability/Azuma | — | Hoeffding radius формула совпадает с классикой |
+| loop.py двойное применение diff | — | guard по (version, task) первого cert + skip fresh-slot в merge |
+| lm.train_minibatch утечка holdout | — | train_idx = setdiff1d |
+| verify_blueprint PROVEN_EXACT | — | PROVEN только при полном покрытии метками, иначе PARTIAL_COVERAGE; cegis сертификация размечает весь домен |
+| genesis.evolve score/genome mismatch | — | fitness и genome одного genome |
+| Unified.to_symbolic payload | — | добавлен payload mask+scale+schema, артефакт реконструируем |
+| selfedit._gate_tests | — | adoption требует characterization-гейт |
+| ContinualGPMMemoryV9 zero-forgetting | — | ContinualGPMMemoryV9: full-span при thresh>=1.0, обрезка строго по max_basis; loss (A) инвариантен |
+| HoldoutWithoutReplacement | — | hoeffding_radius в `hagi/core/memory/audit.py::hoeffding_radius` консервативен (with-replacement); сплиты без возвращения |
+| CapabilityMeter | — | ANY structural на контроле = ложный → ROLLBACK |
+| diagnosis noise gate | — | honest noise gate: residual≥0.9, нет симметрий, switch-rate≥0.7 |
+| cegis cert_queries | — | cert_queries отдельный счётчик; контрпример финального аудита → feedback в train |
+| reifier HMAC integrity tag | — | HMAC при save (machine-bound), fail-closed при restore (require_tag=True) |
+| SandwichMonotone | — | hagi/base/sandwich.py: lo/hi bounds, cert_pred_adaptive с nm-удвоением |
+| RationalSoftmax Bernoulli mono | — | отражён в adaptive nm |
+| GPMRelaxed rank-truncated GPM | — | production energy_thresh=0.995 rank-truncation; cert-rule min k — bench-side пин |
+| GPM A-GEM conditional | — | строже теории: per-step ортогонализация, zero forgetting полнее AGEM-гарантии |
+| GrowTrunkBlock | — | ResidualBlock + grow_trunk + obj_invariant_check; identity только через residual-zero гейт |
+| GrowTrunkBlock repeat grow_blocks_repeat_sound | — | trainable_blocks; certified-обучение только нового блока |
+| Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | — | конфликтов с кодом нет |
+| Rollback инвариант (holdSafe) | — | paired gate |
+| GatePipeline false-commit ≤ δ | — | Σδ_i ≤ delta_total |
 | paired regression gate (P0.3) | — | якорь в текущем коде не найден |
-| AdapterBank (isolation, warm_transfer_sound, train_isolation, composition) | — | прежняя запись — «dict-семантика; transfer-качество = эмпирика, ленивый слот = B=0» |
-| GrowthGate (n·G²/(2L) > c_add) | — | прежняя запись — «путь роста ранга есть (условный адаптер), но решение эмпирическое, не Lean-сертификат» |
-| NegativeTransfer (sufficient gate) | — | прежняя запись — «warm-start fresh-адаптера iff источник ce≤0.5» |
-| Условный адаптер (ранги 1/2/4, HOLD = B=0) | — | прежняя запись — «приёмка по paired per-example validation CE (lower bound > 0.005); GROW 2/5, rank 4 хуже всегда» |
-| MergeQuant.lean merge_bound (L1+ в delta_mid) | — | прежняя запись — «1.0/15.0 бит-в-бит с nonlinear_merge_bound; вызовов нет» |
-| AdapterBank в eval («слоты не применяются») | — | прежняя запись — «live paired-гейт: 1/3 обученных адаптеров вредит (до −0.103), KEEP 3/3 верных» |
-| PARTIAL_LAW против baseline моды | — | прежняя запись — «закон обязан бить долю моды на OOS-целях минимум на 0.10» |
-| Аудит мёртвого кода | — | прежняя запись — «statement уровня модуля — узел, модульный код — точка входа» |
-| ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | — | прежняя запись — «range coder 32/16 бит, lossless 11/11; неравенство на реальных данных не проверяемо (CE_bits 8.5–8.8, архив stored)» |
-| Независимые блоки кодера вместо потокового контекста | — | прежняя запись — «цена против полного потокового контекста +0.04 ната (Rope), +0.13 (HNet)» |
-| Хвостовой holdout | — | прежняя запись — «tail holdout завышал на 0.5 ната» |
-| HAGI_EXACT_GENERATION_V3: контекстная таблица (q = (1−λ)p + λr) | — | прежняя запись — «формат HAGI4; 6.00 → 2.19 b/B, zlib 1.75, lossless 6/6» |
+| AdapterBank (isolation, warm_transfer_sound, train_isolation, composition) | — | dict-семантика; transfer-качество = эмпирика, ленивый слот = B=0 |
+| GrowthGate (n·G²/(2L) > c_add) | — | путь роста ранга есть (условный адаптер), но решение эмпирическое, не Lean-сертификат |
+| NegativeTransfer (sufficient gate) | — | warm-start fresh-адаптера iff источник ce≤0.5 |
+| Условный адаптер (ранги 1/2/4, HOLD = B=0) | — | приёмка по paired per-example validation CE (lower bound > 0.005); GROW 2/5, rank 4 хуже всегда |
+| MergeQuant.lean merge_bound (L1+ в delta_mid) | — | 1.0/15.0 бит-в-бит с nonlinear_merge_bound; вызовов нет |
+| AdapterBank в eval («слоты не применяются») | — | live paired-гейт: 1/3 обученных адаптеров вредит (до −0.103), KEEP 3/3 верных |
+| PARTIAL_LAW против baseline моды | — | закон обязан бить долю моды на OOS-целях минимум на 0.10 |
+| Аудит мёртвого кода | — | statement уровня модуля — узел, модульный код — точка входа |
+| ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | — | range coder 32/16 бит, lossless 11/11; неравенство на реальных данных не проверяемо (CE_bits 8.5–8.8, архив stored) |
+| Независимые блоки кодера вместо потокового контекста | — | цена против полного потокового контекста +0.04 ната (Rope), +0.13 (HNet) |
+| Хвостовой holdout | — | tail holdout завышал на 0.5 ната |
+| HAGI_EXACT_GENERATION_V3: контекстная таблица (q = (1−λ)p + λr) | — | формат HAGI4; 6.00 → 2.19 b/B, zlib 1.75, lossless 6/6 |
 | TO-CODE 17r consolidate_subspace | — | якорь в текущем коде не найден |
 | TO-CODE 17x масштаб Muon max(1, r/c)^0.5 | — | якорь в текущем коде не найден |
 | TO-CODE 18b linear decay | — | якорь в текущем коде не найден |
-| TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | — | прежняя запись — «только запись» |
-| TO-CODE 17s BitAlloc после Fisher-эквализации | — | прежняя запись — «биты равномерны, выполнено построением» |
+| TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | — | только запись |
+| TO-CODE 17s BitAlloc после Fisher-эквализации | — | биты равномерны, выполнено построением |
 | TO-CODE 17w(1) importance по входным активациям | — | якорь в текущем коде не найден |
 | TO-CODE 19p c_block | — | якорь в текущем коде не найден |
-| Ремонт забывания: механизм hurt после отката | — | прежняя запись — «по умолчанию 0; hurt принял 0 из 414 раундов» |
-| Равный повтор старых доменов (REPLAY_FRAC·L на все домены) | — | прежняя запись — «при 1546 доменах ~175 байт на домен — повтор фактически отсутствует» |
-| 20am–20ao сброс GDN-состояния на маскированных шагах | — | прежняя запись — «сброс снят, маска словаря осталась; доля раундов без выигрыша 0.33 → 0.86» |
+| Ремонт забывания: механизм hurt после отката | — | по умолчанию 0; hurt принял 0 из 414 раундов |
+| Равный повтор старых доменов (REPLAY_FRAC·L на все домены) | — | при 1546 доменах ~175 байт на домен — повтор фактически отсутствует |
+| 20am–20ao сброс GDN-состояния на маскированных шагах | — | сброс снят, маска словаря осталась; доля раундов без выигрыша 0.33 → 0.86 |
 | 20ar/20ad раунд ремонта отклоняется по доказанному вреду (клип-радиус с поправкой на число доменов) | — | якорь в текущем коде не найден |
-| 20au/20aw доля окон с вредом > 2 нат | — | прежняя запись — «ловит с n ≥ 100 окон» |
-| 20ax/20ay/20bb единичный домен не блокирует приём (worst-гейт, якорный гейт) | — | прежняя запись — «блокируют ≥ 2 доменов с доказанным вредом либо катастрофа; default BONF=16, A/B на 2 доменах без различий» |
-| 20ax застрявший домен: пере-опора | — | прежняя запись — «катастрофа от опоры три приёма подряд → пере-опора один раз» |
+| 20au/20aw доля окон с вредом > 2 нат | — | ловит с n ≥ 100 окон |
+| 20ax/20ay/20bb единичный домен не блокирует приём (worst-гейт, якорный гейт) | — | блокируют ≥ 2 доменов с доказанным вредом либо катастрофа; default BONF=16, A/B на 2 доменах без различий |
+| 20ax застрявший домен: пере-опора | — | катастрофа от опоры три приёма подряд → пере-опора один раз |
 | 20bc ce_trained в записи домена | — | якорь в текущем коде не найден |
-| 20ac/20ad поправка Бонферрони | — | прежняя запись — «панель есть; для решения по BONF нужно ≥ 6 доменов с реальным вредом» |
-| HAGI_RisingCore_v0_6: неделимые действия при точном бюджете (пороговая защита 20y(а)) | — | прежняя запись — «0/1-ранец блоков 2048 байт для доли хвоста повтора, 10 тестов против перебора» |
-| 20bi катастрофа по сырой доле окон | — | прежняя запись — «доказанная доля (Хефдинг с поправкой) и положительный клип-прирост в якорном и worst-гейте» |
-| 20ca DualTrust: диагностика момента | — | прежняя запись — «только диагностика; контроль по ΔΦ не внедрён, `HAGI_DUAL_TRUST` выключен» |
-| 20cc storm_gap_budget | — | прежняя запись — «только диагностика» |
-| LogitCEAccept ce_storm_accept | — | прежняя запись — «только диагностика; shift_ratio ≈ 2.7, посылка при κ = 1 выполнена на ~4% пар» |
-| polar_lemma_counterexample | — | прежняя запись — «выравнивание проверяется явно по измеренному ⟨g, d⟩» |
-| Реестр ALGORITHMS §28: #49 Net2Widen rms_eps | — | прежняя запись — «Δlogit 3.6e-7» |
+| 20ac/20ad поправка Бонферрони | — | панель есть; для решения по BONF нужно ≥ 6 доменов с реальным вредом |
+| HAGI_RisingCore_v0_6: неделимые действия при точном бюджете (пороговая защита 20y(а)) | — | 0/1-ранец блоков 2048 байт для доли хвоста повтора, 10 тестов против перебора |
+| 20bi катастрофа по сырой доле окон | — | доказанная доля (Хефдинг с поправкой) и положительный клип-прирост в якорном и worst-гейте |
+| 20ca DualTrust: диагностика момента | — | только диагностика; контроль по ΔΦ не внедрён, `HAGI_DUAL_TRUST` выключен |
+| 20cc storm_gap_budget | — | только диагностика |
+| LogitCEAccept ce_storm_accept | — | только диагностика; shift_ratio ≈ 2.7, посылка при κ = 1 выполнена на ~4% пар |
+| polar_lemma_counterexample | — | выравнивание проверяется явно по измеренному ⟨g, d⟩ |
+| Реестр ALGORITHMS §28: #49 Net2Widen rms_eps | — | Δlogit 3.6e-7 |
