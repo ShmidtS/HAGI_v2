@@ -98,7 +98,12 @@ def _clone(model):  # копия модели с теми же весами
     import types  # типы
     import copy  # копия
     m = object.__new__(type(model))  # пустой экземпляр того же класса
-    m.__dict__.update({k: (v if isinstance(v, types.ModuleType) else copy.deepcopy(v)) for k, v in model.__dict__.items()})  # модули — по ссылке, остальное — глубоко
+    # Словари обхода и базисы защиты фитнесу не нужны (ствол без словаря и буста, gpm_left = {}), а копируются
+    # дорого: на рабочей книге deepcopy словарей обхода — 36.6 + 6.9 + 6.1 с из 44 с на один клон;
+    # популяция и парный гейт — до 10 клонов, это минуты простоя ускорителя. Поэтому они не копируются,
+    # а передаются пустыми.
+    _skip = ("bypass_t5", "bypass_t3", "bypass_l", "bypass_fail", "gpm_left", "gpm_right")  # не копировать
+    m.__dict__.update({k: ({} if (k in _skip and isinstance(v, dict)) else (v if isinstance(v, types.ModuleType) else copy.deepcopy(v))) for k, v in model.__dict__.items()})  # модули — по ссылке, словари обхода — пустые, остальное — глубоко
     return m  # копия
 
 

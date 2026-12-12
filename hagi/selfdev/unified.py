@@ -336,6 +336,14 @@ class Unified:
             source = safe  # использовать безопасное имя
 
         sha = _sha(data)  # отпечаток новых байтов
+        # Точный дубль живого домена — приём не выполняется. Курсор цикла сохраняется, а множества
+        # просмотренных путей и содержимого живут только в памяти процесса: после перезапуска цикл
+        # набирает тот же проект с тех же файлов, и один текст принимается повторно (замер по книге:
+        # 10 групп, 22 живых домена, последние три приёма — трижды один текст). Повтор откатанного
+        # домена (retry) не задет: у оригинала rolled_back, живого с тем же отпечатком нет.
+        _dup = next((nm for nm, e_ in self.domains.items() if isinstance(e_, dict) and nm != source and not e_.get("rolled_back") and e_.get("sha") == sha and e_.get("ce") is not None), None) if self.DEDUP_EXACT else None  # живой домен с теми же байтами
+        if _dup is not None:  # байты уже в книге
+            return {"source": source, "bytes": len(data), "new": False, "skipped": "duplicate", "duplicate_of": _dup}  # итог без обучения и без записи
         _first = not self.domains  # первый домен книги (до регистрации записи)
         entry = self.domains.setdefault(source, {"sha": sha, "bytes": 0, "ce": None})  # запись домена; нового — создать с этими полями
         is_new = entry["sha"] != sha  # данные новые: прежний отпечаток отличается
@@ -1057,6 +1065,7 @@ class Unified:
     MERGE_MAX_BYTES = int(os.environ.get("HAGI_MERGE_MAX_BYTES", "8192"))  # кандидаты — домены не длиннее (микро-домены critique 4 КБ)
     MERGE_TARGET_BYTES = int(os.environ.get("HAGI_MERGE_TARGET", "65536"))  # целевой размер составного домена
     MERGE_EVERY = int(os.environ.get("HAGI_MERGE_EVERY", "1"))  # период (приёмов); 0 — выключено
+    DEDUP_EXACT = os.environ.get("HAGI_DEDUP_EXACT", "1") == "1"  # точный дубль живого домена (тот же отпечаток байтов) не принимается: без обучения, без записи, без роста параметров
     SHRINK_EVERY = int(os.environ.get("HAGI_SHRINK_EVERY", "8"))  # период проверки сокращения (приёмов)
     SHRINK = True  # самооптимизация размера: сокращение глубины по MDL-сертификату (всегда включено)
     ANCHOR_GATE = os.environ.get("HAGI_ANCHOR_GATE", "1") == "1"  # гейт по опоре (включён): прирост CE старого домена считается от его CE при приёме (gate_anchor), а не от «до этого приёма» — видит накопление за много приёмов; только домены с опорой
