@@ -2229,7 +2229,7 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
     return ok  # посылка выполнена?
 
 
-SAM_RHO = float(os.environ.get("HAGI_SAM_RHO", "0.05"))  # ρ > 0 — шаг по градиенту в возмущённой точке (SAM: ε = ρ·g/‖g‖,‖ε‖ ≤ ρ), второй прямой и обратный проход; A/B
+SAM_RHO = float(os.environ.get("HAGI_SAM_RHO", "0.0"))  # ρ > 0 — шаг по градиенту в возмущённой точке (SAM: ε = ρ·g/‖g‖,‖ε‖ ≤ ρ), второй прямой и обратный проход; A/B
 _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
