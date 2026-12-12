@@ -324,6 +324,7 @@ class Unified:
             Возвращает словарь: source, bytes, new, replay_domains, replay_bytes,
             holdout_ce, old_ce, growth, repair, regression, seconds. Для куска
             короче 4096 байт обучение не идёт, возвращается skipped="too_small"."""
+        self._INGEST_T0 = time.time()  # начало приёма (для timing.ingest_sec)
         import numpy as np  # численные массивы
 
         # Защита от выхода за пределы каталога: имя вида "../../evil" выводило
@@ -688,7 +689,7 @@ class Unified:
             _P = sum(q.numel() for q in self.model.params())  # число параметров после приёма
             _dE = float(new_ce_before - entry["tail_ce"])  # измеренный выигрыш (нат)
             _thr = 2.0 * ADMIT_MEM_COST * widen.get("dparams", 0) / max(1, _P)  # порог: 2·λ_B·δB
-            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr)}  # итог оплаты роста
+            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr), "dparams": int(widen.get("dparams", 0) or 0), "mem_cost": round(float(ADMIT_MEM_COST) * float(widen.get("dparams", 0) or 0) / max(1, _P), 6)}  # итог оплаты роста; цена расширения λ_B·δB и его параметры — прежде в Ψ₅ попадали только блоки
             if _dE < _thr:  # рост не оплачен обучением
                 self._WIDEN_UNPAID = getattr(self, "_WIDEN_UNPAID", 0) + 1  # счётчик (откат widen необратим при RMSNorm: обнуление новых осей меняет rms старых — Net2Shrink 14l верен только для линейных слоёв)
         entry["old_ce"] = old_ce  # записать CE на старых доменах
@@ -719,6 +720,7 @@ class Unified:
                 self.model.gpm_left = {}  # пустой словарь
             if not regression and USE_GPM:  # домен принят и защита GPM включена (HAGI_GPM=1) — его входы защищаются при следующих приёмах
                 update_gpm_bases(self.model, data, self.model.gpm_left)  # SVD входов матриц, 90% энергии
+                self._gpm_tail_last = dict(getattr(self.model, "gpm_tail", None) or {})  # диагностика усечения базисов потолком ранга (Eckart–Young) — в запись приёма
                 self.model.sync_device()  # новые базисы созданы на процессоре — перенести на устройство модели (иначе следующий шаг падает на GPU)
                 _ln = (getattr(self, "_worst_decision", None) or {}).get("lone_name") if (getattr(self, "_worst_decision", None) or {}).get("lone_harm") else None  # жертва: единственный домен с доказанным вредом, не заблокировавший приём
                 if _ln and _ln in self.domains:  # защита жертвы: без неё вред накапливается по одному домену за приём
@@ -794,13 +796,16 @@ class Unified:
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
             entry["train"] = {k: reps[-1].get(k) for k in ("anytime_stopped", "anytime_sum", "anytime_checks", "anytime_kappa", "anytime_tkappa", "anytime_sigma2", "steps", "steps_done", "step_efficiency", "val_ce_before", "val_ce_after",  # по последнему повтору
-                                                                                                                                 "storm", "loss_spectrum", "phi_gap_sq", "phi_m_sq", "phi_g_sq") if k in reps[-1]}  # диагностики обучения (шторм-бюджет и сдвиг градиента, спектр потерь, разрыв Φ) — прежде в книгу не попадали: ключей не было в списке
+                                                                                                                                 "storm", "loss_spectrum", "phi_gap_sq", "phi_m_sq", "phi_g_sq", "pick") if k in reps[-1]}  # диагностики обучения (шторм-бюджет и сдвиг градиента, спектр потерь, разрыв Φ) — прежде в книгу не попадали: ключей не было в списке
         entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # записать время обучения
         entry["panel"] = getattr(self, "_panel", None)  # панель CE одних доменов после приёма (разделение дрейфа и композиции)
         if growth.get("status") != "SKIP" or growth.get("reason") == "cap":  # блок прогрет (принят или снят) либо рост остановлен лимитом слотов
             entry["growth"] = growth  # записать итог роста: причину остановки лимитом видно по книге
         if repair["rounds"]:  # были раунды ремонта
             entry["repair"] = repair  # записать итог ремонта
+        if getattr(self, "_gpm_tail_last", None):  # потолок ранга отбросил энергию новых направлений хотя бы у одной матрицы
+            entry["gpm_tail"] = self._gpm_tail_last; self._gpm_tail_last = None  # доля отброшенной энергии по именам весов (19g: усечение по убыванию S оптимально)
+        entry["timing"] = {"ingest_sec": round(time.time() - self._INGEST_T0, 1) if getattr(self, "_INGEST_T0", None) else None, "save_sec": getattr(self, "last_save_sec", None)}  # длительность приёма и прошлого сохранения (прошлого — та же операция)
         self.save()  # сохранить веса и книгу
         return {  # итог ingest
             "source": source,  # имя домена
@@ -2641,6 +2646,7 @@ class Unified:
     # ---- сохранение и загрузка ----
 
     def save(self) -> None:  # сохранить модель и книгу доменов
+        self._SAVE_T0 = time.time()  # начало сохранения — первой строкой: ниже есть ранние выходы (guard, песочница)
         import torch as _t  # локальный импорт torch
         _guard_prod_write()  # запрет записи в рабочую книгу из теста — ДО любых записей (бинарные словари писались раньше проверки и затёрли bypass_t5/t3.bin)
         if os.environ.get("HAGI_SANDBOX") == "1": raise RuntimeError("save() запрещён в песочнице (HAGI_SANDBOX=1)")  # песочница модели: живую книгу не трогать
@@ -2724,6 +2730,7 @@ class Unified:
         tmp_l.write_text(_ledger_text(self.domains), encoding="utf-8")  # книга: одна запись на строку, 6 значащих цифр
         _replace_with_retry(tmp_l, _ledger_js())  # атомарно заменить файл книги (с повторами)
         self._live_backup()  # резервная копия вне checkpoints/
+        self.last_save_sec = round(time.time() - getattr(self, "_SAVE_T0", time.time()), 1)  # длительность сохранения — в следующую запись приёма (timing.save_sec)
 
     def _live_backup(self) -> None:
         """Скопировать модель и книгу в <проект>/.omc/backup_live/ (два поколения: prev/ и текущее).

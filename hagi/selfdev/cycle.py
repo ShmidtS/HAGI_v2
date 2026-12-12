@@ -33,6 +33,76 @@ TAPEOUT = CKPT_DIR / "processor_netlist.json"  # файл списка схем 
 
 # ---------- ВЫВОД: задачи для схем ----------
 
+def derive_data_tasks(data: bytes, ctx_bytes: int = 2, max_arity: int = 3,  # байты домена, длина контекста, наибольшая арность
+                      max_tasks: int = 3, max_scan: int = 20000, max_period: int = 4) -> list[dict]:  # предел задач и байтов, наибольший период записей; итог — список задач
+    """Задачи для символьной фазы ИЗ ДАННЫХ домена: точные битовые законы потока.
+
+        Закон — функция k бит контекста (биты последних ctx_bytes байтов) -> бит следующего
+        байта, верная на ВСЕХ наблюдённых входах, с ПОЛНОЙ таблицей (все 2^k наборов входов
+        встретились — иначе сертифицировать нечего) и нетривиальная: непостоянна и зависит
+        не менее чем от двух входов. Вырожденные законы кодировки (старший бит ASCII всегда 0)
+        отсеиваются. Такие законы — материал Шага 12 (ANF, точное исполнение под guard).
+        Возвращается не более max_tasks задач; пустой список — честный ответ «в данных нет
+        законов»: символьная фаза пропускается и время достаётся нейронной части. Раньше цикл
+        решал синтетическую лестницу (псевдослучайные функции, 412 из 418 схем netlist —
+        «bool6»), не связанную с данными: 69 доменов книги — в 68 нетривиальных законов нет.
+        Закон ищется на каждой фазе потока отдельно (позиция цели mod P, P от 1 до max_period):
+        законы записей фиксированной длины верны только на выровненных позициях, остальные
+        позиции — шум (та же конструкция слоёв, что в invent_multi). Задача несёт найденный
+        период и фазу в meta (period, phase): исполнять закон можно только на них.
+        Формат задачи как у derive_tasks: name, n_inputs, truth (кортеж входов -> [выход]),
+        ins (ключ -> список входов), meta.source = "data"."""
+    import itertools  # комбинации битов
+    import numpy as np  # массивы
+    b = bytes(data[:max_scan])  # первые max_scan байтов домена
+    tasks: list[dict] = []  # накопитель задач
+    if len(b) < ctx_bytes + 64:  # данных слишком мало для закона
+        return tasks  # пустой список
+    idx = np.frombuffer(b, dtype=np.uint8)  # байты как числа
+    pos_bits = [(j, ob) for j in range(ctx_bytes) for ob in range(7)]  # кандидаты входов: (позиция от конца контекста, бит 0..6); бит 7 не берём: у ASCII он всегда 0
+    rows_of = {n: [tuple((v >> i) & 1 for i in range(n)) for v in range(1 << n)] for n in range(2, max_arity + 1)}  # все наборы входов по арности
+    codes = np.arange(len(idx) - ctx_bytes)  # позиции целей (0 — первая цель)
+    for nbits in range(2, max_arity + 1):  # арность от 2 до max_arity
+        for combo in itertools.combinations(pos_bits, nbits):  # по наборам входных битов
+            ctx = np.stack([idx[ctx_bytes - 1 - j:len(idx) - 1 - j] >> ob & 1 for j, ob in combo], axis=1)  # матрица входов (N, k): бит ob байта j контекста
+            X_all = ctx @ (1 << np.arange(nbits))  # код набора входов: число 0..2^k−1
+            n_sets = 1 << nbits  # число наборов входов
+            for period in range(1, max_period + 1):  # по периодам записей
+                for phase in range(period):  # по фазам внутри периода
+                    sel = codes % period == phase  # маска целей одной фазы
+                    X = X_all[sel]  # входы слоя
+                    if len(X) < 64 or not np.all(np.bincount(X, minlength=n_sets) > 0):  # мало наблюдений или таблица неполная — сертифицировать нечего
+                        continue  # следующая фаза
+                    targets = idx[ctx_bytes:][sel]  # байты-цели слоя
+                    for out_bit in range(7):  # по битам выхода (старший не берём)
+                        y = (targets >> out_bit) & 1  # выходной бит следующего байта на этой фазе
+                        tab = np.zeros(n_sets, dtype=np.int64)  # значение выхода для каждого набора входов
+                        first = np.zeros(n_sets, dtype=bool)  # набор уже встретился
+                        ok = True  # консистентность: каждый набор входов даёт один выход
+                        for xv, yv in zip(X.tolist(), y.tolist()):  # по наблюдениям слоя
+                            if first[xv] and tab[xv] != yv:  # противоречие: тот же вход — другой выход
+                                ok = False; break  # закон не выполняется
+                            first[xv] = True; tab[xv] = yv  # запомнить выход набора
+                        if not ok or len(set(tab.tolist())) < 2:  # противоречие или постоянная функция
+                            continue  # следующий бит выхода
+                        flips = np.arange(n_sets)[:, None] ^ (1 << np.arange(nbits))[None, :]  # для каждого набора — соседние наборы с одним изменённым входом
+                        dep = sum(1 for q in range(nbits) if np.any(tab != tab[flips[:, q]]))  # число входов, от которых функция зависит
+                        if dep < 2:  # зависит от одного входа — не закон, а проекция
+                            continue  # следующий бит выхода
+                        fn = tuple(int(v) for v in tab)  # канонический ключ функции: значения по наборам входов
+                        if any(t["truth_hash"][0] == fn and t["truth_hash"][1] <= period for t in tasks):  # та же функция уже найдена с меньшим или равным периодом
+                            continue  # без дублей (кратный период — то же место потока)
+                        key = (fn, period, phase)  # ключ: функция, период и фаза
+                        truth = {r: [int(tab[v])] for r, v in zip(rows_of[nbits], range(n_sets))}  # полная таблица истинности
+                        tasks.append({"name": "data_law_%d_%s_b%d" % (nbits, "".join("%d%d" % c for c in combo), out_bit),  # имя: арность, входы, выход
+                                      "n_inputs": nbits, "truth": truth, "ins": lambda key: list(key),  # входы — сам ключ
+                                      "meta": {"stage": 0, "source": "data", "inputs": list(combo), "out_bit": out_bit, "period": period, "phase": phase},  # откуда закон: входы, выход, период и фаза
+                                      "truth_hash": key})  # ключ для дедупликации
+                        if len(tasks) >= max_tasks:  # достаточно задач на одну итерацию
+                            return tasks  # вернуть накопленное
+    return tasks  # найденные законы (возможно, пусто)
+
+
 def derive_tasks(model, k: int, n_tasks: int = 3, seed: int = 13) -> list[dict]:
     """Выдать список из одной булевой задачи по текущей ступени сложности.
 

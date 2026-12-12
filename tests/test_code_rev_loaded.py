@@ -16,6 +16,7 @@ def test_code_rev_is_frozen_for_loaded_process(monkeypatch):  # правка ф�
 
 
 def test_code_rev_changes_between_processes(tmp_path):  # в свежем процессе отпечаток равен независимому пересчёту по файлам
+    U._CODE_REV = None  # «свежий процесс»: кэш отпечатка пуст (соседний тест мог оставить чужой уровень)
     import hashlib  # хеш
     h = hashlib.sha1()  # независимый пересчёт по тем же файлам
     for f in (pathlib.Path(U.__file__), pathlib.Path(U.__file__).parent.parent / "models" / "optimal_lm.py"):  # unified и модель

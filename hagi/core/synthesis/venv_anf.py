@@ -379,20 +379,8 @@ def unpack_bitalloc_records(buf: bytes, D: int) -> np.ndarray:
         out[np.array(idx_sorted, dtype=np.int64)] = wq_s  # развернуть сжатые значения по их индексам: out[idx_i] = wq_s_i
     return out  # вернуть вектор
 
-def anf_support_vars(coeffs: Sequence[int], n_vars: int) -> tuple[int, ...]:
-    """Номера переменных, входящих хотя бы в один моном полинома.
-
-        coeffs: коэффициенты полинома, n_vars: число переменных. Номер монома s —
-        битовая маска переменных: переменная i соответствует биту n_vars − 1 − i.
-        used = OR всех s с c_s = 1; возврат — кортеж i, у которых бит i установлен."""
-    used = 0  # объединение масок мономов
-    for s, c in enumerate(coeffs):  # по мономам
-        if c:  # коэффициент равен 1
-            used |= s  # объединение used = used OR s
-    return tuple(i for i in range(n_vars) if (used >> (n_vars - 1 - i)) & 1)  # переменные, чей бит в used равен 1
-
 __all__ = [  # публичные имена модуля: только определённые здесь (импортированные не выносит `from <модуль> import *`)
-    'venn_atoms', 'venn_head_eval', 'pack_venn_16_flat', 'unpack_venn_16_flat', 'anf_transform', 'anf_support_vars', 'anf_eval',  # имя интерфейса
+    'venn_atoms', 'venn_head_eval', 'pack_venn_16_flat', 'unpack_venn_16_flat', 'anf_transform', 'anf_eval',  # имя интерфейса
     'anf_compose3', 'anf_to_expr', 'sylvester_hadamard', 'block_hadamard_rotate', 'block_hadamard_unrotate',  # имя интерфейса
     'quantize_5block_exact', 'pack_vector_dyadic5', 'unpack_vector_dyadic5', 'pack_bitalloc_records', 'unpack_bitalloc_records',  # имя интерфейса
 ]  # конец перечня

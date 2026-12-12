@@ -230,6 +230,11 @@ MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас �
 MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
 DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
 DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
+VEC_OPT = os.environ.get("HAGI_VEC_OPT", "adamw")  # способ шага векторов и таблиц: adamw (основной) | lion (шаг по знаку интерполированного момента, Lion.sgn/signStep; A/B)
+CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
+LION_LR = float(os.environ.get("HAGI_LION_LR", "3e-3"))  # шаг Lion для векторов и таблиц
+LOOKAHEAD = int(os.environ.get("HAGI_LOOKAHEAD", "0"))  # k > 0 — медленные веса: каждые k шагов быстрые веса заменяются средним (Lookahead.slowStep; A/B)
+POLY_P = float(os.environ.get("HAGI_POLY_P", "0.0"))  # p > 0 — поли-расписание после прогрева, масштаб (1 + step/warmup)^(−p) (PolyStep; A/B)  # шаг Lion для векторов (обычно в 3–10 раз выше Adam)
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
@@ -455,6 +460,7 @@ class HybridMuonAdamW:
                         self._chi_hist.setdefault(idx, []).append(chi_spec(_ca[0] / _ca[2], _ca[1] / _ca[2], min(p.shape[0], p.shape[1]))); del self._chi_hist[idx][:-8]  # хранить до 8 окон
                 _fo = free_orth(_v, (Ul if (Ul is not None and Ul.numel() > 0) else Ur)) if (MUON_FREE and (Ul is not None or Ur is not None)) else None  # в свободном подпространстве (если включено)
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
+                if CAUTIOUS: upd = t.where(upd * g < 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B)
                 self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
@@ -530,6 +536,8 @@ class HybridMuonAdamW:
                 mh = self.v_m[idx] / (1.0 - b1 ** ts)  # коррекция смещения
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
+                if VEC_OPT == "lion": upd_v = LION_LR * self._scale * t.sign(b1 * mh + (1.0 - b1) * g)  # Lion: шаг по знаку b1·m̂ + (1−b1)·g (A/B)
+                if CAUTIOUS: upd_v = t.where(upd_v * g < 0.0, t.zeros_like(upd_v), upd_v)  # осторожный шаг: компоненты против градиента зануляются (A/B)
                 self._accum_step(len(self.mats) + idx, p, p.float() - upd_v)  # записать через аккумулятор
                 if (idx & 7) == 0 and Ul is None and Ur is None:  # диагностика (не клип), каждая 8-я таблица: граница шага Adam по t; только без проекции GPM: после _proj_out поэлементный max|·| может вырасти (proj_step_norm_le — о квадрате нормы, не о координатах)
                     # Посылка adam_step_bound — m_t² ≤ v_t; она следует из weighted_cs_le_one лишь при β₁ = β₂ (общие веса). При β₁ ≠ β₂
@@ -1393,6 +1401,12 @@ class HagiOptimalLM:
                     _bc_k = bcrit_from_halves(_tr, _gn, batch) if _gn > 0.0 else math.inf  # B_crit = s/(q − s/B): _gn = ‖ḡ_B‖² уже в шкале q (потеря — среднее по батчу; деление на B² занижало q и давало ложный +∞ — исправление 18k)
                     opt._bn_hist = getattr(opt, "_bn_hist", []) + [_bc_k]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16 (q ≤ s/B — запас +∞: истинный градиент ниже шума, батч далеко за пределом)
                 if math.isfinite(float(loss.detach())): opt.step()  # шаг — только при конечной потере
+                if LOOKAHEAD and (step + 1) % LOOKAHEAD == 0:  # Lookahead: k шагов сделано — медленные веса обновить, быстрые вернуть к ним
+                    _ps_all = opt.mats + opt.vecs  # все параметры
+                    if not hasattr(opt, "_slow"): opt._slow = [w.detach().clone() for w in _ps_all]  # медленные веса — копия текущих (первый раз)
+                    with t.no_grad():  # без графа
+                        for q, sl in zip(_ps_all, opt._slow):  # по параметрам и медленным весам
+                            sl.mul_(0.5).add_(q, alpha=0.5); q.copy_(sl)  # медленные ← полусумма, быстрые ← медленные
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
                     opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
                     if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
@@ -1517,21 +1531,6 @@ class HagiOptimalLM:
                 "phi_gap_sq": (None if not getattr(opt, "phi_gap_sq", None) or not opt.step_count else round(opt.phi_gap_sq / opt.step_count, 6)), "phi_m_sq": (None if not getattr(opt, "phi_m_sq", None) or not opt.step_count else round(opt.phi_m_sq / opt.step_count, 6)), "phi_g_sq": (None if not getattr(opt, "phi_g_sq", None) or not opt.step_count else round(opt.phi_g_sq / opt.step_count, 6)),  # потенциал момента, в среднем на шаг: Σ‖m − g‖², Σ‖m‖², Σ‖g‖² (каждая 8-я таблица, без тяжёлых проходов)
                 "spike_zero_frac": ((int(self.spike_zeros) + int(self._spike_zeros_t)) / self.spike_total) if self.spike_total else 0.0, "dual_trust_damps": int(getattr(opt, "dual_trust_damps", 0)), "dual_trust_beta_sum": float(getattr(opt, "dual_trust_beta_sum", 0.0)), "lr_clipped": int(getattr(opt, "lr_clipped", 0))}  # доля нулей на прокинутом входе за доводку
 
-
-def eval_oos_exact(model: HagiOptimalLM, raw: bytes, stride: int = 4) -> float:  # контрольная кросс-энтропия вне выборки
-    """CE по позициям вне выборки: окно k, шаг stride, одна цель на окно (как у HNetByteLM — для честного сравнения)."""
-    import numpy as np  # массивы
-    k = model.k  # контекст
-    pos = np.arange(k, len(raw), stride)  # позиции целей
-    idx = np.frombuffer(raw, dtype=np.uint8).astype(np.int64)  # байты
-    tot = cnt = 0.0  # сумма и счётчик
-    with t.no_grad():  # без графа
-        for i in range(0, len(pos), 128):  # пакетами
-            p = pos[i:i + 128]  # пакет позиций
-            X = t.as_tensor(idx[p[:, None] - k + np.arange(k)[None, :]], dtype=t.long, device=model.device)  # окна
-            y = t.as_tensor(idx[p], dtype=t.long, device=model.device)  # цели
-            tot += float(t.nn.functional.cross_entropy(model.logits(X), y, reduction="sum")); cnt += len(p)  # накопить
-    return tot / max(1.0, cnt)  # средняя CE
 
 
 def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
@@ -1661,7 +1660,8 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
     gpm_right = getattr(model, "gpm_right", None)  # правые базисы модели (имя -> базис)
     if gpm_right is None:  # ещё нет
         gpm_right = model.gpm_right = {}  # создать
-    names.update({id(p): f"blk{i}.{nm}" for i, (Wg, Wu, Wd) in enumerate(getattr(model, "blocks", [])) for p, nm in ((Wg, "Wg"), (Wu, "Wu"), (Wd, "Wd"))})  # блоки роста
+    names.update({id(p): f"blk{i}.{nm}" for i, (Wg, Wu, Wd) in enumerate(getattr(model, "blocks", [])) for p, nm in ((Wg, "Wg"), (Wu, "Wu"), (Wd, "Wd"))})  # имена весов блоков роста
+    model.gpm_tail = {}  # диагностика этого обновления: имя веса → доля энергии новых направлений, отброшенной потолком ранга (пусто — ранг уложился)  # блоки роста
     for k, A in acts.items():  # по матрицам
         k = names.get(k, k)  # ключ — имя параметра
         X = A.double().cpu().numpy(); d_in = X.shape[1]  # активации (N·T, d_in)
@@ -1675,10 +1675,14 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
             X = X - (X @ Uo) @ Uo.T  # убрать уже защищённое
         _, S, Vt = np.linalg.svd(X, full_matrices=False)  # сингулярное разложение
         e = S * S; cum = np.cumsum(e) / (float(np.sum(e)) + 1e-12)  # накопленная энергия
-        k_new = int(np.searchsorted(cum, energy_thresh) + 1)  # сколько новых направлений
+        k90 = int(np.searchsorted(cum, energy_thresh) + 1)  # сколько новых направлений нужно для 90 % энергии
+        k_new = k90  # до обрезки потолком ранга
         cur_r = Uo.shape[1] if Uo is not None else 0  # текущий ранг
         max_k = max(1, int(d_in * max_rank_frac))  # предел
         k_new = max(0, min(k_new, max_k - cur_r))  # не больше предела
+        tail = getattr(model, "gpm_tail", None)  # диагностика усечения (Eckart–Young: доля энергии новых направлений, не вошедших из-за потолка ранга)
+        if tail is not None and k_new < k90:  # потолок обрезал направления
+            tail[k] = round(float(e[k_new:].sum() / (float(np.sum(e)) + 1e-12)), 4)  # доля отброшенной энергии новых направлений
         if k_new <= 0:  # нечего добавлять
             continue  # дальше
         U_add = Vt[:k_new].T  # новые направления
@@ -1694,10 +1698,14 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
             X = X - (X @ Uo) @ Uo.T  # убрать уже защищённое
         _, S, Vt = np.linalg.svd(X, full_matrices=False)  # сингулярное разложение
         e = S * S; cum = np.cumsum(e) / (float(np.sum(e)) + 1e-12)  # накопленная энергия
-        k_new = int(np.searchsorted(cum, energy_thresh) + 1)  # сколько новых направлений
+        k90 = int(np.searchsorted(cum, energy_thresh) + 1)  # сколько новых направлений нужно для 90 % энергии
+        k_new = k90  # до обрезки потолком ранга
         cur_r = Uo.shape[1] if Uo is not None else 0  # текущий ранг
         max_k = max(1, int(d_r * max_rank_frac))  # предел
         k_new = max(0, min(k_new, max_k - cur_r))  # не больше предела
+        tail = getattr(model, "gpm_tail", None)  # диагностика усечения (как для левых базисов)
+        if tail is not None and k_new < k90:  # потолок обрезал направления
+            tail[nm] = round(float(e[k_new:].sum() / (float(np.sum(e)) + 1e-12)), 4)  # доля отброшенной энергии
         if k_new <= 0:  # нечего добавлять
             continue  # дальше
         U_add = Vt[:k_new].T  # новые направления
@@ -2007,37 +2015,6 @@ def dequant_per_row(par: dict, Q: np.ndarray) -> np.ndarray:
     return R  # восстановленная матрица
 
 
-def gauge_balance(model: "HagiOptimalLM") -> dict[str, float]:
-    """Калибровка некомпактных симметрий масштабирования: функция модели НЕ меняется (сдвиг логитов
-    ~1e-6), а нормы сомножителей выравниваются.
-
-    Симметрии:
-      - SwiGLU (основная и блоки роста): столбец j матрицы up × c_j, строка j матрицы down / c_j;
-        баланс c_j = sqrt(||down_j|| / ||up_j||) — норма строки и столбца становится средней
-        геометрической (arXiv:2611.27889, Sec. 5);
-      - скип биграмм B_u @ B_v: перенос масштаба между сомножителями, чтобы нормы столбцов B_u
-        и строк B_v совпали (диагональная балансировка ранга 8).
-    Зачем: при затухании весов, стремящемся к 0, параметры уходят по этим слоям на бесконечность,
-    раздувая динамический диапазон строк — а он напрямую портит построчное троичное/4-битное
-    квантование. Калибровка возвращает параметры в сбалансированные координаты перед экспортом.
-
-    model — модель. Возвращает словарь: максимальный |log(c_j)| по SwiGLU-парам и по биграммам."""
-    with t.no_grad():  # без графа
-        max_sw = 0.0  # наибольший сдвиг масштаба в SwiGLU
-        for W_up, W_down in [(model.W_up, model.W_down)] + [(b[1], b[2]) for b in model.blocks]:  # все SwiGLU
-            cu = t.linalg.norm(W_up.detach(), dim=0).clamp_min(1e-12); cd = t.linalg.norm(W_down.detach(), dim=1).clamp_min(1e-12)  # нормы столбцов up и строк down
-            c = t.sqrt(cd / cu)  # баланс: c_j = sqrt(||down_j|| / ||up_j||)
-            max_sw = max(max_sw, float(c.log().abs().max()))  # учесть сдвиг
-            W_up.mul_(c[None, :]); W_down.mul_(1.0 / c[:, None])  # применить: up · c, down / c (функция та же)
-        Bu, Bv = getattr(model, "B_u", None), getattr(model, "B_v", None)  # скип биграмм
-        max_bg = 0.0  # наибольший сдвиг в биграммах
-        if Bu is not None and Bv is not None:  # скип есть
-            nu = t.linalg.norm(Bu.detach(), dim=0).clamp_min(1e-12); nv = t.linalg.norm(Bv.detach(), dim=1).clamp_min(1e-12)  # нормы
-            c = t.sqrt(nv / nu)  # перенос масштаба
-            Bu.mul_(c[None, :]); Bv.mul_(1.0 / c[:, None])  # применить
-            max_bg = float(c.log().abs().max())  # сдвиг
-    return {"max_log_shift_swiglu": max_sw, "max_log_shift_bigram": max_bg}  # итог
-
 
 def quantize_model(model: "HagiOptimalLM", bits: int = 4, use_had: bool = True, row_score: dict[str, np.ndarray] | None = None, inputs: dict[str, np.ndarray] | None = None) -> tuple[dict, int]:
     """Квантовать все 2D-веса per-row; таблицу emb (256 строк — словарь) — без поворота строк.
@@ -2238,6 +2215,9 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
 
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
+_STEP_EXTEND = int(os.environ.get("HAGI_STEP_EXTEND", "0"))  # пробное удлинение шага правее η_cert (noisy_armijo_accept, TO-CODE 21u): 0 — выключено, 1 — пробовать α из {3, 2}; по умолчанию выключено — A/B на обучении обязателен
+_STEP_EXTEND_C = float(os.environ.get("HAGI_STEP_EXTEND_C", "0.25"))  # параметр достаточного убывания c: удлинение принято, если доказанное убывание D̂ − r ≥ c·α·η₀·Σ‖D‖²·B⁻¹
+_STEP_EXTEND_CLIP = float(os.environ.get("HAGI_STEP_EXTEND_CLIP", "1.0"))  # клип разностей потерь по образцам (нат), как WORST_CLIP у гейта
 def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float) -> float:
     """Производная мажоранты Bennett-mix g(η) = Σ_b min(f_b(η), h_b(η)) + 2η²ρD², где f_b = −ηA_b + Var_b/M_b²·(e^{ηM}−1−ηM),
     h_b = −ηA_b + η²R²/8B (TO-CODE 16j, min_deriv_ne_min_derivs_at): (min f h)' = производная той ветви, что меньше
@@ -2247,40 +2227,6 @@ def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Ten
     db = t.where(fb <= hb, (var / M) * (eM1 - 1.0), eta * R2_sum / 4.0 / B)  # производная меньшей ветви
     return float((-a_pos + db).sum() + eta * 4.0 * rho * D_sq)  # Σ_b(−A_b + ветвь) + 4ηρD²
 
-
-def second_deriv_bound_on_ray(model, logits_fn, params: list[t.Tensor], D: list[t.Tensor], X: t.Tensor, eta: float, n: int = 8) -> float:
-    """Граница второй производной логитов вдоль луча θ + s·D на отрезке [0, η] — структурная посылка остатка.
-
-    Диагностический замер, в основной путь шага не включён. K̂ = max по сетке s ∈ {1/n … 1} из
-    ‖J(θ + sηD)[D] − J(θ)[D]‖∞ / (s·η): скорость изменения якобиана вдоль луча в sup-норме по логитам.
-    Ей соответствует константа остатка в шкале certified_step ρ = K̂/(2·‖D‖²). Замер на 12 шагах блока:
-    сетка из 8 узлов сходится к 32 узлам в пределах 4 %; на 5 шагах из 12 структурная ρ выше точечной,
-    но на длину шага это не влияет — занижение мажоранты при удлинении вызвано не остатком, а перелётом
-    минимума вдоль луча. Касательная в промежуточных точках — тем же прямым режимом, что и JD в certified_step."""
-    from torch.autograd.forward_ad import dual_level, make_dual, unpack_dual  # прямой режим
-    kind, cont, keys = _slot(model, params)  # слот параметров
-    saved = [cont[k] for k in keys]  # прежние значения θ
-    try:  # с восстановлением
-        with dual_level():  # прямой режим в нуле
-            for k, p_, d_ in zip(keys, params, D): cont[k] = make_dual(p_, d_)  # пары (θ, D)
-            JD = unpack_dual(logits_fn(X)).tangent.detach()  # касательная в нуле: якобиан, умноженный на направление
-        K = 0.0  # максимум по сетке
-        for i in range(1, n + 1):  # узлы сетки
-            s_ = i / n; h = s_ * eta  # точка θ + h·D
-            with t.no_grad():  # переставить параметры в промежуточную точку
-                for p_, d_ in zip(params, D): p_.add_(d_, alpha=h)  # сдвиг на h·D
-            try:  # касательная в промежуточной точке
-                with dual_level():  # прямой режим
-                    for k, p_, d_ in zip(keys, params, D): cont[k] = make_dual(p_, d_)  # пары (θ + hD, D)
-                    Js = unpack_dual(logits_fn(X)).tangent.detach()  # касательная в промежуточной точке
-                K = max(K, float((Js - JD).abs().max()) / max(1e-30, h))  # скорость изменения якобиана
-            finally:  # всегда вернуть параметры в θ
-                with t.no_grad():  # без графа
-                    for p_, d_ in zip(params, D): p_.add_(d_, alpha=-h)  # назад в θ
-    finally:  # всегда
-        for k, v in zip(keys, saved): cont[k] = v  # вернуть слот
-        if kind == "block" and isinstance(cont, list): model.blocks[model.blocks.index(cont)] = tuple(cont)  # кортеж обратно
-    return K  # граница второй производной (sup-норма)
 
 
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
@@ -2415,13 +2361,41 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                     if _eta_r < eta:  # строже — укоротить
                         for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_r - eta)  # укоротить шаг
                         eta = _eta_r; eta_cert = _hi  # фактический шаг; отчётный аргмин — из мажоранты с новой ρ
+        _ext = {"tried": False, "alpha": None, "accepted": False, "proven": None}  # диагностика пробного удлинения (noisy_armijo_accept)
+        if _STEP_EXTEND and _okC and A_pos > 0 and eta > 0.0:  # сертификат нулевого порядка для шага правее η_cert: мажоранта стоит на кривизне в нуле и при 2–3·η₀ занижена, поэтому гладкость не посылка, а парный замер по образцам
+            from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc_ext  # радиус и хвост парной разности
+            _ce_b0 = t.nn.functional.cross_entropy(logits_fn(X), y, reduction="none").detach()  # потери по образцам до шага (θ)
+            for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуться в θ: удлинение меряется от исходной точки, а не от η_cert
+            _eta_base = float(eta)  # базовый шаг (η_cert), от него меряется удлинение
+            _ext["eta_base"] = _eta_base  # базовый шаг — в отчёт
+            for _al in (3.0, 2.0):  # от большего к меньшему, по одной пробе
+                with t.no_grad():  # пробный шаг α·η_cert·D
+                    for p_, d_ in zip(params, D): p_.add_(d_, alpha=_al * _eta_base)  # поставить удлинённый шаг
+                    _ce_b1 = t.nn.functional.cross_entropy(logits_fn(X), y, reduction="none").detach()  # потери по образцам после шага
+                _d_ext = (_ce_b1 - _ce_b0).cpu().numpy().astype(float)  # разность потерь по образцам, одна выборка
+                _r_ext, _tl_ext = _pmc_ext(_d_ext, c=_STEP_EXTEND_CLIP, n_states=2, delta=_BENNETT_DELTA)  # радиус (2 состояния: обе пробы) и хвост
+                _dhat = -float(_d_ext.mean()) - _tl_ext  # измеренное убывание с вычетом хвоста: D̂ = −mean(d) − tail
+                _need = _STEP_EXTEND_C * _al * _eta_base * D_sq / B  # порог достаточного убывания c·α·η₀·Σ‖D‖² на образец
+                if _dhat - _r_ext >= _need:  # доказанное убывание не меньше порога (noisy_armijo_accept): шаг принимается независимо от кривизны вдоль луча
+                    eta = _al * _eta_base  # принять удлинение
+                    _ext.update({"tried": True, "alpha": _al, "accepted": True, "proven": round(_dhat - _r_ext, 6), "need": round(_need, 6)})  # отчёт
+                    break  # первое прошедшее правило
+                for p_, d_ in zip(params, D): p_.add_(d_, alpha=-_al * _eta_base)  # отказ: вернуть θ
+                _ext.update({"tried": True, "proven": round(_dhat - _r_ext, 6), "need": round(_need, 6)})  # отчёт по отказу
+            if not _ext["accepted"]:  # ни одна проба не принята — вернуть базовый шаг
+                with t.no_grad():  # без градиентов
+                    for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_base)  # базовый шаг η_cert
+                eta = _eta_base  # фактический шаг — базовый
+            _ext["alpha"] = _ext["alpha"] if _ext["accepted"] else None  # α принятой пробы или ничего
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
         step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if _okC and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): в (0, 1]
+        _eta_eff = (float(_ext.get("eta_base")) if _ext.get("tried") else eta)  # эффективность шага — по базовому η_cert: свойство мажоранты на её аргмине, удлинение её не меняет
+        step_eff = ((_eta_eff * A_pos - _eta_eff * _eta_eff * C) / (A_pos * A_pos / (4.0 * C))) if _okC and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): в (0, 1]
         if _okC and A_pos > 0: cert_check(0.0 < step_eff <= 1.0 + 1e-9, "certified_step.step_eff_le_1", f"step_eff={step_eff:.4f} eta={eta:.4g} eta_cert={eta_cert:.4g}")  # certified_drop_decomposition: доля сертифицированного убывания в (0, 1]  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)
         if ce1 > ce0:  # убывания нет (округление) — откат
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть
             ce1 = ce0  # CE прежняя
-    return {"eta": eta, "gain_pred": gain_cert, "ce_before": ce0, "ce_after": ce1, "gain": ce0 - ce1, "grad_norm_sq": A, "rho": rho, "eta_linear": -4.0 * a_sum / R2_sum, "step_efficiency": float(step_eff), "dir": [d.detach() for d in D]}  # итог (dir — направление, для расширения шага)
+        return {"eta": eta, "gain_pred": gain_cert, "ce_before": ce0, "ce_after": ce1, "gain": ce0 - ce1, "grad_norm_sq": A, "rho": rho, "eta_linear": -4.0 * a_sum / R2_sum, "step_efficiency": float(step_eff), "dir": [d.detach() for d in D], "extend": _ext}  # итог (dir — направление, для расширения шага)
 
 
 
@@ -2462,40 +2436,4 @@ def derived_lipschitz(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: 
     return {"L": L, "gamma": 1.0 / L, "eta": -4.0 * a_sum / R2_sum, "drop": 2.0 * a_sum ** 2 / R2_sum / X.shape[0]}  # γ* = 1/L, η*, спуск на образец
 
 
-def derived_probe_size(N: int, delta: float, eps: float, B: float) -> int:
-    """Минимальный размер пробы по теории: k ≥ ln(2N/δ) / (2·(ε/B)²).
 
-        N — число проверяемых гипотез (состояний блока), δ — вероятность ложного приёма,
-        ε — различие, которое надо заметить (нат CE), B — граница |выигрыш| на пробе (Hoeffding)."""
-    import math as _m  # логарифм
-    if eps <= 0 or B <= 0 or N <= 0:  # некорректные входы
-        return 1  # нейтрально
-    return int(_m.ceil(_m.log(2.0 * N / delta) / (2.0 * (eps / B) ** 2)))  # минимальный размер пробы
-
-
-def ef21_qat(model: "HagiOptimalLM", data: bytes, steps: int = 35, lr_muon: float = 0.01, lr_adam: float = 1.5e-3) -> dict:
-    """Квантование с обучением (EF21-QAT): градиент берётся на КВАНТОВАННЫХ весах, шаг применяется
-        к полноточным master-весам; масштаб шага линейно гасится. Перенесено с numpy-шима аудита
-        (run_ef21_qat_q4). Возвращает потери CE до/после квантования (float и QAT)."""
-    arr = np.frombuffer(data, dtype=np.uint8).astype(np.int64)  # индексы
-    if len(arr) < 70:  # мало
-        arr = np.tile(arr, max(2, 128 // max(1, len(arr))))  # повторить
-    mats, vecs = model.matrix_and_vec_params()  # группы
-    opt = HybridMuonAdamW(mats, vecs, lr_muon=lr_muon, lr_adam=lr_adam, wd=0.0)  # оптимизатор без затухания
-    opt.names.update({id(p): n for n, p in model.__dict__.items() if isinstance(p, t.nn.Parameter)})  # имена
-    rng = np.random.default_rng(77)  # выборка
-    master = {n: p.detach().clone() for n, p in model.__dict__.items() if isinstance(p, t.nn.Parameter)}  # полноточные веса
-    for stp in range(int(steps)):  # шаги доводки
-        q, _ = quantize_model(model, bits=4)  # квантовать текущие
-        dequantize_into(model, q)  # веса → квантованные (прямник видит их)
-        starts = rng.integers(0, len(arr) - 65, size=16)  # старты
-        X = t.as_tensor(np.stack([arr[s: s + 64] for s in starts]), dtype=t.long); y = t.as_tensor(np.stack([arr[s + 1: s + 65] for s in starts]))  # батч
-        loss = t.nn.functional.cross_entropy(model.forward_seq(X).reshape(-1, 256), y.reshape(-1))  # CE на квантованных
-        opt.zero_grad(); loss.backward()  # градиент
-        with t.no_grad():  # восстановить master
-            for n, w in master.items(): getattr(model, n).copy_(w)  # вернуть
-        opt.set_lr_scale(1.0 - stp / max(1, steps))  # линейное затухание масштаба
-        opt.step()  # шаг по master
-        master = {n: p.detach().clone() for n, p in model.__dict__.items() if isinstance(p, t.nn.Parameter)}  # новый master
-    q, nbytes = quantize_model(model, bits=4)  # финальное квантование
-    return {"q": q, "bytes": nbytes}  # параметры и объём

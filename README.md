@@ -32,14 +32,8 @@ HAGI — единая модель, которая учится на любых 
 ## Быстрый старт
 
 ```bash
-python -m hagi.cli --help                       # все команды
-python -m hagi.cli core --self-test-core        # самопроверка символьного ядра
-python -m hagi.cli execute --list               # 1000+ программ-экспертов
-python -m hagi.cli ingest path/to/data.csv      # извлечь точные программы из данных
-python -m hagi.cli lm train README.md           # обучить байтовую модель
-python -m hagi.cli lm generate "HAGI — " --n 120
-# вывод: символьно-нейронная смесь (потоковые PPM/LZP + нейрон, HAGI_GEN_SYM=0.9;
-# замер teacher-forcing на 4 доменах книги: 0.67/1.23/2.34/2.42 ната против нейрона 3.64/3.81/4.63/4.20)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start_cycle.ps1   # рабочий цикл обучения
+python scripts/cycle_health.py                                            # состояние цикла и книги
 ```
 
 Приём данных единой моделью из Python:

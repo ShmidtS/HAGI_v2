@@ -22,13 +22,14 @@ from __future__ import annotations  # отложенное вычисление 
 
 import json  # чтение и запись JSON
 import sys  # аргументы командной строки
+import os  # окружение: источник задач символьной фазы
 import time  # предельное время работы
 from pathlib import Path  # пути
 
 sys.path.insert( 0, str(Path(__file__).resolve().parent.parent) )  # добавить корень проекта в путь импорта
 from hagi.data import fabric  # эмуляция и проверка логических схем
 from hagi.selfdev import unified  # объединённая модель
-from hagi.selfdev.cycle import compose_adder2, commit, derive_tasks, weave_task  # сборка нейросимвольных задач цикла
+from hagi.selfdev.cycle import compose_adder2, commit, derive_data_tasks, derive_tasks, weave_task  # сборка нейросимвольных задач цикла
 from hagi.base.util import CKPT_DIR  # каталог контрольных точек
 from scripts.feed_all_c import CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes  # загрузчик потока данных и его настройки
 
@@ -289,7 +290,13 @@ def main() -> None:
         chunk, chunk_bytes, files_now = [], 0, 0  # обнулить накопитель куска
   # ---- 2+3. ВЫВОД + СБОРКА: самосборка схем ----
         model = u.model  # языковая модель
-        tasks = derive_tasks( model, k=u.k, seed=13 + st["chunks"] * 7, )  # вывести задачи из модели с контекстом k # зерно = 13 + 7·номер куска
+        _sym_src = os.environ.get( "HAGI_SYMBOLIC_SOURCE", "data" )  # источник задач символьной фазы: data (законы из байтов домена) | ladder (синтетическая лестница)
+        if _sym_src == "data":  # задачи из данных куска: точные битовые законы потока
+            tasks = derive_data_tasks( blob )  # пустой список — в данных законов нет
+            if not tasks:  # символьной части нечего сертифицировать
+                print( f"  symbolic: no exact bit laws in [{cid}] — phase skipped " f"(no synthetic ladder)", flush=True, )  # честный пропуск: время достаётся нейронной части
+        else:  # прежняя синтетическая лестница (A/B и воспроизведение старых прогонов)
+            tasks = derive_tasks( model, k=u.k, seed=13 + st["chunks"] * 7, )  # вывести задачи из модели с контекстом k # зерно = 13 + 7·номер куска
   # дедупликация: хеш таблицы истинности — та же булева задача даёт ту же схему;
   # честный «повтор» вместо траты бюджета поиска
         circuits, reused = [], 0  # схемы этой итерации и число повторов

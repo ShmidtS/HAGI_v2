@@ -1,12 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Радиус доли Бернулли (BernoulliKLRadius.kl_radius) в гейте катастрофы.
+"""Доказуемый радиус доли в гейте катастрофы (BernoulliKLRadius: метод типов,
+строгая монотонность KL, граница корня, событие ошибки точного корня).
 
-Гейт доказывает превышение доли катастрофических окон: p ≥ a − R. Радиус — минимум двух
-доказуемых границ при одной значимости (Хефдинг и радиус Бернулли), поэтому:
-  * не слабее прежнего радиуса Хефдинга ни при какой доле;
-  * при малой доле (область порога 0.02) — заметно сильнее;
-  * монотонен: больше наблюдений или меньше значимости — радиус не растёт.
-"""
+Гейт доказывает превышение доли катастрофических окон: p ≥ a − R. Радиус — точный корень
+уравнения klBern(a, b) = c при c = ln((n+1)·m/δ)/n, минимум с Хефдингом √(c/2) и с a."""
 import math  # логарифм и корень
 
 import numpy as np  # сетка долей
@@ -16,20 +13,39 @@ from hagi.base.trunk_ops import bernoulli_excess_radius  # проверяемы�
 M, N = 1694, 141  # число доменов и окон наихудшего домена — порядок живой книги
 
 
-def hoeffding(a, n, m, delta=0.05):  # прежний радиус гейта
-    return math.sqrt(math.log(2.0 * m / delta) / (2.0 * max(1, n)))  # корень из отношения логарифма к удвоенному числу окон
+def _kl(p, q):  # расхождение Кульбака–Лейблера Бернулли
+    if q <= 0.0 or q >= 1.0:  # вне носителя
+        return math.inf  # бесконечность
+    return p * math.log(p / q) + (1.0 - p) * math.log((1.0 - p) / (1.0 - q))  # значение
+
+
+def _c(n, m, delta=0.05):  # бюджет значимости на одно наблюдение
+    return math.log((n + 1.0) * m / delta) / n  # метод типов: множитель n+1
+
+
+def test_radius_is_the_kl_root():  # радиус — корень уравнения klBern(a, a − R) = c
+    for a in (0.05, 0.13, 0.2, 0.4, 0.7):  # разные доли
+        r = bernoulli_excess_radius(a, N, M)  # радиус
+        c = _c(N, M)  # бюджет
+        if r < a - 1e-12 and r < math.sqrt(c / 2.0) - 1e-12:  # активен корень, не Хефдинг и не a
+            assert abs(_kl(a, a - r) - c) < 1e-9  # уравнение выполнено
+
+
+def test_budget_matches_method_of_types():  # бюджет значимости: (n+1)·e^(−n·c)·m = δ
+    n, m = 282, 1694  # окна и домены
+    c = _c(n, m)  # бюджет
+    assert abs((n + 1.0) * math.exp(-n * c) * m - 0.05) < 1e-9  # ровно δ на домен
 
 
 def test_not_weaker_than_hoeffding():  # минимум не слабее Хефдинга при любой доле
     for a in np.linspace(0.0, 1.0, 101):  # доля от 0 до 1
-        assert bernoulli_excess_radius(float(a), N, M) <= hoeffding(a, N, M) + 1e-12  # не слабее
+        assert bernoulli_excess_radius(float(a), N, M) <= math.sqrt(_c(N, M) / 2.0) + 1e-12  # не слабее
 
 
-def test_stronger_at_small_share():  # в области порога гейта радиус примерно вдвое меньше
-    r_old, r_new = hoeffding(0.13, N, M), bernoulli_excess_radius(0.13, N, M)  # прежний и новый радиус
-    assert r_new < 0.6 * r_old  # меньше 60 % прежнего
-    # доказано превышение 0.02 при доле 0.13 — прежде не доказывалось
-    assert 0.13 - r_new > 0.02 and 0.13 - r_old <= 0.02  # порог достигается только новым радиусом
+def test_stronger_than_hoeffding_at_gate_thresholds():  # порог гейта вдвое ниже
+    thr = lambda n: next(a / 10000 for a in range(1, 10000) if a / 10000 - bernoulli_excess_radius(a / 10000, n, M) > 0.02)  # порог по наблюдаемой доле
+    assert abs(thr(141) - 0.114) < 0.002 and abs(thr(282) - 0.083) < 0.002  # как в TO-CODE 21t (доп. 2)
+    assert thr(141) < 0.55 * (0.02 + math.sqrt(math.log(2 * M / 0.05) / (2 * 141)))  # вдвое лучше прежнего Хефдинга
 
 
 def test_radius_never_exceeds_share():  # истинная доля неотрицательна
@@ -40,12 +56,6 @@ def test_radius_never_exceeds_share():  # истинная доля неотри
 def test_monotone_in_sample_and_alpha():  # больше наблюдений или строже значимость — радиус не растёт
     assert bernoulli_excess_radius(0.2, 2 * N, M) <= bernoulli_excess_radius(0.2, N, M) + 1e-12  # вдвое больше окон — не больше
     assert bernoulli_excess_radius(0.2, N, M, delta=0.01) >= bernoulli_excess_radius(0.2, N, M) - 1e-12  # строже значимость — не меньше
-
-
-def test_matches_kl_radius_formula():  # формула теоремы, пока она сильнее Хефдинга
-    a = 0.13  # доля
-    c = math.log(2.0 * M / 0.05) / N  # бюджет значимости
-    assert abs(bernoulli_excess_radius(a, N, M) - (math.sqrt(c * c + 8.0 * a * c) - c) / 2.0) < 1e-12  # формула теоремы
 
 
 def test_degenerate_inputs():  # нет наблюдений или нулевая доля — превышение не доказано

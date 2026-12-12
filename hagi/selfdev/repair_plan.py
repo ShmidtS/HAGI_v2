@@ -29,44 +29,6 @@ import math  # квадратный корень, потолок
 import numpy as np  # массивы
 
 
-def replay_widen_plan(c_w: float, c_r: float, C: float, k_mem: float | None = None, atp: float | None = None) -> dict:
-    """Оптимальный план (k*, T*) и дискретный рецепт (m, n) при цене такта c_w·k + c_r·T и допуске k·T ≥ C.
-
-    c_w — цена одного защищённого направления за такт, c_r — цена одного периода реплея,
-    C — требуемое произведение k·T, k_mem — потолок числа направлений по памяти (None — без потолка),
-    atp — бюджет такта (None — без потолка): план осуществим ⇔ 2·√(c_w·c_r·C) ≤ atp (atp_feasible_iff);
-    иначе — давление > 1 («голодание»), потолки осей k ≤ atp/c_w, n ≤ atp/c_r, максимально
-    допустимая интерференция C_max = atp²/(4·c_w·c_r). Цены измеримы в любых единицах —
-    оптимум инвариантен к их общему масштабу (replay_widen_scale_invariant).
-    Возвращает непрерывный оптимум, целые m = ⌈kc⌉ (kc = min(k*, k_mem)), n = ⌈C/m⌉,
-    их цену и надбавку округления против 2·√(c_w·c_r·C)."""
-    if not (c_w > 0.0 and c_r > 0.0 and C > 0.0):  # невырожденные положительные параметры
-        raise ValueError("c_w, c_r, C должны быть положительными")  # отказ: модель определена только для них
-    k_star = math.sqrt(c_r * C / c_w)  # непрерывный оптимум по числу направлений
-    t_star = math.sqrt(c_w * C / c_r)  # непрерывный оптимум по периоду
-    kc = k_star if (k_mem is None or k_mem >= k_star) else float(k_mem)  # потолок памяти: kc = min(k*, k_mem)
-    m = max(1, math.ceil(kc - 1e-12))  # целое число направлений не ниже kc (m ≥ k* ⇒ округление вверх бесплатно в пределах потолка)
-    n = max(1, math.ceil(C / m - 1e-12))  # период: n ≥ C/m ⇒ допуск m·n ≥ C
-    price_opt = 2.0 * math.sqrt(c_w * c_r * C)  # нижняя граница цены (AM-GM)
-    price = c_w * m + c_r * n  # цена дискретного рецепта
-    if not (atp is None or atp > 0.0):  # бюджет такта задан, но не положительный
-        raise ValueError("atp должна быть положительной или None")  # отказ
-    feasible = (atp is None) or (price_opt <= atp * (1.0 + 1e-12))  # осуществимость: оптимум укладывается в бюджет такта
-    out = {"k_star": k_star, "t_star": t_star, "k_cap": kc, "m": m, "n": n,  # оптимум и рецепт
-           "feasible": bool(feasible), "atp": atp, "atp_pressure": (None if atp is None else round(price_opt / atp, 4)), "need_C_max": (None if atp is None else atp * atp / (4.0 * c_w * c_r)),  # энергетический потолок: давление 2√(c_w·c_r·C)/atp (> 1 — голодание) и максимально допустимая интерференция
-           "axis_caps": (None if atp is None else {"k": atp / c_w, "n": atp / c_r}),  # потолки осей: k <= atp/c_w, n <= atp/c_r
-
-            "price_opt": price_opt, "price": price,  # цены: нижняя граница и фактическая
-           "rounding_overhead": price - price_opt, "tol_ok": bool(m * n >= C * (1.0 - 1e-9)),  # надбавка округления; допуск выполнен
-           "memory_bound": bool(k_mem is not None and k_mem < k_star)}  # оптимум упирается в память
-    return out  # итог
-
-
-def widen_cost(c_w: float, c_r: float, C: float, k: float) -> float:
-    """Цена такта c_w·k + c_r·C/k при k·T = C (widenCost); минимум в k* = √(c_r·C/c_w)."""
-    if not (c_w > 0.0 and c_r > 0.0 and C > 0.0 and k > 0.0):  # проверка параметров
-        raise ValueError("c_w, c_r, C, k должны быть положительными")  # отказ
-    return c_w * k + c_r * C / k  # цена при периоде T = C/k
 
 
 def spectral_params(ev: list[float]) -> dict:
@@ -84,25 +46,4 @@ def spectral_params(ev: list[float]) -> dict:
     return {"rho0": round(1.0 - float(ev[0]) / tot, 6), "rho_lost": [round(float(v), 6) for v in tail[:-1]], "alpha_fit": (None if alpha is None else round(alpha, 4)), "energy_total": tot}  # итог
 
 
-def schedule_periods(loss: list[float], total: float) -> list[float]:
-    """Периоды чередования доменов: T_j = T·(1/L_j)/Σ(1/L_i) — чувствительные домены чаще.
 
-    Ущерб домена за период растёт квадратично (L_j·T_j²), сумма периодов фиксирована (Σ T_j = T);
-    по Коши–Буняковскому `(Σ T_j)² ≤ (Σ L_j·T_j²)·(Σ 1/L_j)`, минимум цены равен T²/Σ(1/L_j)
-    и достигается на T_j ∝ 1/L_j (schedule_cost_lower, schedule_opt_exists).
-    loss — чувствительность L_j (> 0), total — суммарный период T (> 0)."""
-    if not loss or not (total > 0.0) or not all(float(v) > 0.0 for v in loss):  # вырожденный вход
-        raise ValueError("нужны положительные чувствительности и положительный суммарный период")  # отказ
-    inv = [1.0 / float(v) for v in loss]  # обратные чувствительности
-    z = sum(inv)  # нормировка Σ 1/L_j
-    return [total * v / z for v in inv]  # периоды: сумма ровно total
-
-
-def tol_uniform(loss: float, eps: float) -> float:
-    """Равномерный допуск на долю забывания каждого домена: δ_j ≤ ε/L (tol_uniform_suffices).
-
-    loss — чувствительность средней потери к доле забывания (L), eps — бюджет качества
-    средней потери. Возвращает ε/L; растёт с бюджетом, падает с чувствительностью."""
-    if not (loss > 0.0 and eps >= 0.0):  # чувствительность положительна, бюджет неотрицателен
-        raise ValueError("loss должна быть положительной, eps — неотрицательной")  # отказ
-    return eps / loss  # допуск

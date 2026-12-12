@@ -10,17 +10,16 @@ HAGI — саморазвивающаяся модель, работающая �
 ## Слои и направление зависимостей (только вниз)
 
 ```
-интерфейс      hagi/__init__.py (явный __all__), hagi/cli.py, hagi/__main__.py
+интерфейс      hagi/__init__.py (явный __all__)
 hagi/base      фундамент: config, util, hashing, gpu, embeddings, trunk_ops,
-               sandwich, measurement, certificates
+               indivisible
 hagi/core      символьное ядро (6 групп: language, tasks, synthesis, neural,
                processor, memory)
-hagi/models    lm (RopeAttentionByteLM, CertifiedStepLM), hnet_lm (HNetByteLM),
-               quantized, archiver
+hagi/models    optimal_lm (HagiOptimalLM — рабочая модель), lm (RopeAttentionByteLM,
+               HAGI_ARCH=rope), hnet_lm (HNetByteLM, HAGI_ARCH=hnet), quantized, archiver
 hagi/invent    diagnosis, invention, invention_multi, representations
-hagi/data      io, env_lut, env_temporal, skill_engine, law_critique,
-               fabric, genesis; рядом memory_store/*
-hagi/selfdev   selfmodel, loop, school, rewrite, cycle, pipeline,
+hagi/data      skill_engine, law_critique, fabric; рядом memory_store/streaming
+hagi/selfdev   cycle, pipeline, evolve, selftrace, sandbox, repair_plan,
                unified (единая модель)
 ```
 
@@ -51,8 +50,6 @@ hagi/selfdev   selfmodel, loop, school, rewrite, cycle, pipeline,
   (`trunk_ops.LowRankAdapter`, живой гейт), `_repair_forgetting`
   (переучивание старых байт с доказательной границей `paired_margin_eb`),
   `_maybe_grow`, `grow_width`, save/load, `reindex_domains`.
-- `archiver.py`: арифметический кодер поверх модели (пакетный и потоковый с
-  контекстной таблицей `q = (1−λ)p + λr`).
 
 ## Конвейер приёма данных
 
@@ -71,8 +68,7 @@ hagi/selfdev/pipeline.py: unified_ingest(u, source, data)
 ## Командная строка
 
 ```
-python -m hagi.cli <команда>     core | lm | ingest | execute | loop | rewrite | genesis | certificates
-python -m hagi core --help       --self-test, --self-test-core, --self-test-optimal, --self-test-legacy, --grow, --grow-deep, --benchmark-core
+powershell -File scripts/start_cycle.ps1   рабочий цикл обучения (окружение — scripts/cycle_env.md)
 python scripts/hagi_archive.py   compress | decompress | bench   (--prefix-head F — потоковый кодек)
 python scripts/comment_audit.py  аудит комментариев (0/0/0)
 ```

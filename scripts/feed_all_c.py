@@ -233,14 +233,6 @@ if __name__ == "__main__":  # запуск файла как скрипта
 import numpy as _np  # численные массивы
 
 
-def _byte_hist( data: bytes, bins: int = 64 ) -> "_np.ndarray":  # гистограмма байтов на 64 интервала
-    """Нормированная гистограмма байтов: p_i = (число байтов в интервале i) / всего байтов; для пустых данных p_i = 1/64."""
-    if not data:  # данных нет
-        return _np.full(bins, 1.0 / bins)  # равномерное распределение p_i = 1/bins
-    h, _ = _np.histogram( _np.frombuffer( data, dtype=_np.uint8 ), bins=bins, range=(0, 256), )  # числа байтов по интервалам: значение байта / 4 # 64 интервала на диапазоне 0..256, ширина 4
-    total = h.sum()  # всего байтов
-    return ( (h / total) if total else _np.full(bins, 1.0 / bins) )  # p_i = h_i / total; при total = 0 — равномерное
-
 
 def _entropy(p) -> float:
     """Энтропия Шеннона H = −Σ_{p_i>0} p_i·log2(p_i)."""
@@ -248,39 +240,4 @@ def _entropy(p) -> float:
     return float(-(nz * _np.log2(nz)).sum())  # энтропия H = −Σ nz·log2(nz)
 
 
-def _js_div(p, q) -> float:
-    """Расхождение Дженсена — Шеннона по основанию 2, ограничено [0, 1]: JS = 0.5·KL(p‖m) + 0.5·KL(q‖m), m = (p + q)/2."""
-    m = 0.5 * (p + q)  # среднее распределение m = (p + q)/2
 
-    def _kl(a, b):
-        """Расхождение Кульбака — Лейблера KL(a‖b) = Σ_{a_i>0} a_i·log2(a_i / max(b_i, 1e-12))."""
-        mask = a > 0  # учитывать только положительные a_i
-        return float( (a[mask] * _np.log2(a[mask] / _np.maximum(b[mask], 1e-12))).sum() )  # расхождение KL = Σ a_i·log2(a_i / max(b_i, 1e-12))
-
-    return 0.5 * _kl(p, m) + 0.5 * _kl( q, m )  # расхождение JS = 0.5·KL(p‖m) + 0.5·KL(q‖m)
-
-
-def diverse_select(candidates: list[bytes], budget: int) -> list[bytes]:
-    """Жадный отбор: максимум энтропии·минимума JS; O(budget·N) расстояний только до представителей.
-
-    Первый фрагмент — с наибольшей H; каждый следующий — с наибольшим
-    score = H(p)·min_j JS(p, p_j) по уже выбранным. Возвращает не более budget фрагментов.
-    """
-    if len(candidates) <= budget:  # кандидатов не больше бюджета
-        return list(candidates)  # вернуть всех кандидатов
-    hist = [ (c, _byte_hist(c), _entropy(_byte_hist(c))) for c in candidates ]  # список (фрагмент, гистограмма p, H(p)) по кандидатам
-    selected: list[tuple[bytes, _np.ndarray]] = []  # выбранные: (фрагмент, гистограмма)
-    remaining = list(hist)  # ещё не рассмотренные кандидаты
-    while ( remaining and len(selected) < budget ):  # пока есть кандидаты и не исчерпан бюджет
-        best = None  # лучший кандидат раунда
-        for c, p, h in remaining:  # по оставшимся кандидатам
-            if not selected:  # ничего не выбрано
-                score = h  # счёт = энтропии H(p)
-            else:  # уже есть выбранные
-                min_js = min( _js_div(p, sp) for _, sp in selected )  # минимальное расстояние min_js = min_j JS(p, p_j)
-                score = h * min_js  # счёт score = H(p)·min_j JS(p, p_j)
-            if best is None or score > best[0]:  # первый кандидат или больший счёт
-                best = (score, c, p)  # запомнить (счёт, фрагмент, гистограмма)
-        selected.append((best[1], best[2]))  # добавить лучшего к выбранным
-        remaining = [ r for r in remaining if r[1] is not best[2] ]  # убрать его из оставшихся (по тем же гистограмме)
-    return [c for c, _ in selected]  # список выбранных фрагментов

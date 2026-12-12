@@ -1,31 +1,19 @@
-"""Операции над «стволом» модели: преобразование Адамара, сертифицированное
-слияние, рост остаточными блоками и адаптерами низкого ранга.
+"""Операции над «стволом» модели: преобразование Адамара, адаптеры низкого ранга и парные границы.
 
 Ключевые идеи и формулы:
-  - sylvester_mul / sylvester: матрица Адамара Сильвестра, H_0 = [1],
     H_{k+1} = [[H_k, H_k], [H_k, −H_k]], размер 2^k; H @ w — умножение
     без таблицы умножения (только сложения и вычитания).
-  - lin_at: приращение первого порядка функции L в точке w1 вдоль (w2 − w1):
-    g·(w2 − w1)·t.
-  - merge_bound: сертифицированная граница потери в середине отрезка
-    L(mid) <= (L1 + L2)/2 + δ + δ₂/2, где mid = (w1 + w2)/2,
-    δ = |L(mid) − (L1 + lin_at(0.5))|, δ₂ = |L2 − (L1 + lin_at(1.0))|.
-  - coh_sq = ‖w‖∞² / ‖w‖₂² — когерентность вектора; rotate_gate решает,
-    уменьшает ли умножение на H когерентность.
-  - ResidualBlock: y = x + γ·h(x); при γ = 0 — точное тождество.
-  - snap_rational: округление к сетке q/2^k; snap_obj_bound:
-    |(s+ds−y)² − (s−y)²| <= (2|s−y| + |ds|)·|ds|.
+  - coh_sq = ‖w‖∞² / ‖w‖₂² — когерентность вектора.
+  - rotate_gate_blocks: блочный поворот Адамара, только если он измеренно лучше.
   - LowRankAdapter: f + B(A f), A (r, d), B (d, r), B = 0 — тождество;
     AdapterBank — по одному адаптеру на домен.
+  - polar_express: приближение полярного множителя X(XᵀX)^(−1/2) (квинтическая схема).
   - paired_gain: d = before − after, нижняя граница mean(d) − z·SE.
   - paired_margin_eb: эмпирическая граница Бернстайна
     eps = √(2·sig2·L/n) + 2·b·L/n, L = ln(2·n_states/delta), b = max|d|.
-  - POLAR_EXPRESS: три шага X <- a·X + b·(X Xᵀ)X + c·(X Xᵀ)²X.
-  - projected_weight_decay: W' = W − dC − c(W − W P).
-  - pack_trits5 / unpack_trits5: пять троичных уровней в байте,
-    code = Σ_i (v_i + 1)·3^i.
-
-Экспортирует все перечисленные функции, классы и константы.
+  - paired_margin_eb_clipped: та же граница с клипом разностей и хвостом.
+  - bernoulli_excess_radius: доказуемый радиус превышения доли (минимум Хефдинга и Бернулли).
+  - pack_trits5 / unpack_trits5: упаковка пяти троичных уровней в байт.
 """
 from __future__ import annotations  # отложенное вычисление аннотаций типов
 from typing import Callable, Sequence  # типы для аннотаций
@@ -36,43 +24,12 @@ from typing import Callable, Sequence  # типы для аннотаций
 import numpy as np  # численные массивы
 
 
-def sylvester_mul(w: np.ndarray, n: int) -> np.ndarray:  # w — вектор, n — его длина (степень двойки)
-    """Умножить вектор w на целочисленную матрицу Адамара Сильвестра размера n: H @ w."""
-    return sylvester(int(np.log2(n))).astype(float) @ w  # H = матрица размера 2^k при k = log2(n); итог: H @ w в float
 
 # ---- СЕРТИФИЦИРОВАННОЕ СЛИЯНИЕ ДВУХ СОСТОЯНИЙ ----
 
 
 
-def lin_at(g: Sequence[float], w1: Sequence[float], w2: Sequence[float], t: float) -> float:  # градиент g, точки w1 и w2, параметр t вдоль отрезка
-    """Приращение первого порядка функции L в точке w1 вдоль (w2 − w1): g·(w2 − w1)·t."""
-    g = np.asarray(g)  # g в массив
-    w1 = np.asarray(w1)  # w1 в массив
-    w2 = np.asarray(w2)  # w2 в массив
-    return float(g @ (w2 - w1)) * t  # приращение: (g · (w2 − w1))·t
 
-
-def merge_bound(L: Callable[[np.ndarray], float], g: Sequence[float], w1: Sequence[float], w2: Sequence[float]) -> dict:  # L — функция потери, g — градиент в w1, w1 и w2 — сливаемые точки
-    """Измерить невязки δ (в середине) и δ₂ (в конце) и вернуть сертифицированную
-    границу L(mid) <= (L1 + L2)/2 + δ + δ₂/2.
-
-        mid = (w1 + w2)/2; L1 = L(w1); L2 = L(w2);
-        δ = |L(mid) − (L1 + lin_at(0.5))|; δ₂ = |L2 − (L1 + lin_at(1.0))|.
-        lin_at возвращает только приращение, поэтому база L1 входит в невязку
-        обеих точек; без этого граница остаётся верной, но излишне слабой.
-        Возврат: словарь L_mid, bound, delta_mid, delta_end, certified."""
-    w1 = np.asarray(w1, dtype=float)  # w1 в вещественный массив
-    w2 = np.asarray(w2, dtype=float)  # w2 в вещественный массив
-    mid = (w1 + w2) / 2.0  # середина отрезка: mid = (w1 + w2)/2
-    L1, L2 = (float(L(w1)), float(L(w2)))  # значения потери на концах: L1 = L(w1), L2 = L(w2)
-    # # lin_at возвращает ТОЛЬКО приращение; линейное приближение в точке t равно
-    # # L1 + g·(w2 − w1)·t, поэтому базовая точка входит в невязку
-    # # (в delta_end она уже была, в delta_mid — нет; без этого граница верна,
-    # # но излишне слаба: 25.0 вместо 15.0 на квадратичной функции).
-    delta_mid = abs(float(L(mid)) - (L1 + lin_at(g, w1, w2, 0.5)))  # невязка в середине: δ = |L(mid) − (L1 + lin_at(0.5))|
-    delta_end = abs(L2 - (L1 + lin_at(g, w1, w2, 1.0)))  # невязка в конце: δ₂ = |L2 − (L1 + lin_at(1.0))|
-    bound = (L1 + L2) / 2.0 + delta_mid + delta_end / 2.0  # граница: bound = (L1 + L2)/2 + δ + δ₂/2
-    return {'L_mid': float(L(mid)), 'bound': bound, 'delta_mid': delta_mid, 'delta_end': delta_end, 'certified': float(L(mid)) <= bound + 1e-12}  # словарь: L_mid, граница, обе невязки, флаг certified = L_mid <= bound + 1e-12
 
 # ---- ФИЛЬТР КОГЕРЕНТНОСТИ АДАМАРА ----
 
@@ -95,20 +52,6 @@ def coh_sq(w: np.ndarray) -> float:  # w — вектор
     return float(w.max() ** 2 if w.max() >= 0 else (-w).max() ** 2) / l2 if False else float(np.abs(w).max()) ** 2 / l2  # итог: ‖w‖∞² / ‖w‖₂², где ‖w‖∞ = max_i |w_i| (левая ветка «if False» не вычисляется)
 
 
-def rotate_gate(w: np.ndarray) -> dict:  # w — вектор длины 2^k
-    """Сравнить cohSq(w) и cohSq(H w) и принять решение. Длина w должна быть
-    степенью двойки.
-
-        Возврат: cohSq_before, cohSq_after, rotate = (after < before),
-        energy_ratio = ‖H w‖₂² / ‖w‖₂² (1 для нулевого вектора)."""
-    w = np.asarray(w, dtype=float).ravel()  # w в плоский вещественный вектор
-    n = w.size  # длина n
-    if n & n - 1:  # n не степень двойки: n & (n − 1) != 0
-        raise ValueError('w length must be a power of two')  # ошибка: длина w должна быть степенью двойки
-    H = sylvester(int(np.log2(n))).astype(float)  # H — матрица Адамара размера n = 2^(log2 n), вещественная
-    hw = H @ w  # произведение: hw = H @ w
-    before, after = (coh_sq(w), coh_sq(hw))  # когерентности до и после: (cohSq(w), cohSq(H w))
-    return {'cohSq_before': before, 'cohSq_after': after, 'rotate': after < before, 'energy_ratio': float((hw * hw).sum() / (w * w).sum()) if (w * w).sum() > 0 else 1.0}  # словарь: обе когерентности, решение rotate = after < before и отношение энергий ‖H w‖²/‖w‖² (1 при нулевой энергии)
 
 def rotate_gate_blocks(W: np.ndarray, block: int = 0) -> dict:  # W — матрица; block — размер блока входной оси (0 — наибольший из степеней двойки, делящий число столбцов, не выше 64)
     """Когерентностный гейт Адамара для МАТРИЦЫ по блокам входной оси (HadamardIncoherence.rotate_if_measured_better,
@@ -135,40 +78,12 @@ def rotate_gate_blocks(W: np.ndarray, block: int = 0) -> dict:  # W — матр
 
 # ---- РОСТ СТВОЛА ОСТАТОЧНЫМИ БЛОКАМИ ----
 
-class ResidualBlock:  # остаточный блок: y = x + γ·h(x)
-    """Остаточный блок: y = x + γ·h(x); при γ = 0 — точное тождество."""
-
-    def __init__(self, h: Callable, gamma: float=0.0):  # h — функция ветви, gamma — её вес
-        self.h = h  # запомнить функцию h
-        self.gamma = float(gamma)  # вес: γ как float
-
-    def __call__(self, x):  # x — вход
-        if self.gamma == 0.0:  # γ = 0 — блок тождественен
-            return x  # вернуть x без изменений
-        return x + self.gamma * self.h(x)  # иначе: y = x + γ·h(x)
-
-    def set_gamma(self, gamma: float) -> None:  # новое значение веса
-        self.gamma = float(gamma)  # установить γ
 
 # # ==================================================================
 # # ОКРУГЛЕНИЕ ПРИ РОСТЕ: привязка к сетке q/2^k на границах роста.
 
 from fractions import Fraction as _Fr  # дробь Fraction под именем _Fr
 
-def snap_rational(value, k: int) -> _Fr:  # значение, точность k
-    """Округлить число к сетке q/2^k (банковское округление).
-    Погрешность одного значения <= 2^(−k−1) (половина ячейки)."""
-    f = _Fr(value)  # дробь: f = Fraction(value)
-    scaled = f * (1 << k)  # масштаб: scaled = f·2^k
-    q = (scaled.numerator * 2 + scaled.denominator) // (2 * scaled.denominator)  # q = floor((2·num + den)/(2·den)) — округление к ближайшему чётному
-    return _Fr(q, 1 << k)  # результат: Fraction(q, 2^k)
-
-
-def snap_obj_bound(s_err: float, ds: float) -> float:  # ошибка s_err = s − y, сдвиг признака ds
-    """Сертифицированная граница ухудшения функции потерь на одной точке при
-    сдвиге признака на ds:
-    |(s + ds − y)² − (s − y)²| <= (2|s − y| + |ds|)·|ds|."""
-    return (2 * abs(s_err) + abs(ds)) * abs(ds)  # граница: (2|s_err| + |ds|)·|ds|
 
 
 # # ==================================================================
@@ -266,15 +181,28 @@ def bernoulli_excess_radius(a: float, n: int, m: int, delta: float = 0.05) -> fl
     """Доказуемая нижняя граница превышения доли над истиной: p ≥ a − R.
 
     a — наблюдаемая доля, n — число наблюдений, m — число доменов (поправка на множество
-    проверок). Две доказуемые границы при одной значимости, берётся сильнейшая (меньший радиус):
-    Хефдинга √(ln(2m/δ)/2n) и радиус Бернулли (√(c² + 8ac) − c)/2, c = ln(2m/δ)/n
-    (BernoulliKLRadius.kl_radius, через (a−b)²/(a+b) ≤ klBern a b). Радиус Бернулли
-    сильнее при малой доле (a < 0.30–0.35), слабее при большой — поэтому минимум.
-    """
+    проверок). Радиус — точный корень b₀ уравнения klBern(a, b₀) = c на (0, a], R = a − b₀:
+    KL Бернулли строго убывает по b на (0, a] (BernoulliKLRadius.klBern_strict_antitone),
+    корень единственный; событие «корень выше истинной доли» лежит в {klBern(a, p) > c},
+    вероятность ≤ (n+1)·e^(−n·c) = δ/m при c = ln((n+1)·m/δ)/n (kl_method_of_types).
+    Берётся минимум с Хефдингом √(c/2) и с a: сильнейшая из доказуемых границ."""
     if n <= 0 or a <= 0.0:  # нет наблюдений или нулевая доля
         return 0.0  # нет наблюдений или нулевая доля — превышение не доказано
-    c = float(np.log(2.0 * m / delta)) / n  # бюджет значимости на одно наблюдение
-    r_kl = (float(np.sqrt(c * c + 8.0 * a * c)) - c) / 2.0  # радиус Бернулли
+    c = float(np.log((n + 1.0) * m / delta)) / n  # бюджет значимости на одно наблюдение (метод типов, множитель n+1)
+    def kl(p: float, q: float) -> float:  # расхождение Кульбака–Лейблера Бернулли: p·ln(p/q) + (1−p)·ln((1−p)/(1−q))
+        if q <= 0.0:  # b = 0: вне носителя
+            return float("inf")  # предел при q → 0: p·ln(p/q) → ∞ при p > 0
+        if q >= 1.0:  # b ≥ 1: вне носителя
+            return float("inf")  # вне носителя
+        return p * float(np.log(p / q)) + (1.0 - p) * float(np.log((1.0 - p) / (1.0 - q)))  # значение KL
+    lo, hi = 0.0, float(a)  # бисекция по b ∈ (0, a]: kl(a, a) = 0 ≤ c, kl(a, 0+) = ∞ > c
+    if kl(a, hi) > c:  # даже b = a не достигает порога (c < 0 невозможно при m, δ > 0 — защита)
+        return 0.0  # превышение не доказано
+    for _ in range(60):  # 60 итераций: точность a·2⁻⁶⁰
+        mid = 0.5 * (lo + hi)  # середина
+        if kl(a, mid) > c: lo = mid  # KL убывает по b: при малом b KL велико — поднимаем нижнюю границу
+        else: hi = mid  # KL ≤ c: корень не выше mid
+    r_kl = float(a) - hi  # радиус = a − b₀, b₀ ≈ hi
     return float(min(a, r_kl, float(np.sqrt(c / 2.0))))  # сильнейшая из границ; радиус не больше наблюдаемой доли
 
 
@@ -391,16 +319,6 @@ class AdapterBank:  # банк адаптеров по доменам
 
 
 # ---- Проекционный весовой спад и точный вклад покрытия. ----
-
-def projected_weight_decay(W, P, c: float, complement_update=None):  # W — веса, P — проектор, c — скорость спада, complement_update — обновление в дополнении
-    """Спад весов с защитой: W' = W − dC − c·(W − W P); предполагается
-    dC·P = 0 и P² = P. Защищённая компонента W P сохраняется ТОЧНО
-    (утечка 5.68e-15 против 1.945 у наивного спада)."""
-    W = np.asarray(W, dtype=np.float64)  # W в float64
-    P = np.asarray(P, dtype=np.float64)  # P в float64
-    d = (np.zeros_like(W) if complement_update is None  # dC = нули, если обновление не задано,
-         else np.asarray(complement_update, dtype=np.float64))  # иначе complement_update в float64
-    return W - d - c * (W - W @ P)  # итог: W' = W − dC − c·(W − W @ P)
 
 
 # # Кодек: пять троичных уровней в одном байте (3^5 = 243 <= 2^8).

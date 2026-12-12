@@ -30,9 +30,6 @@ SKIP_DIRS = {".git", "checkpoints", ".omc", "__pycache__", "node_modules", ".ven
 NL = chr(10)  # перенос строки (для кода подпроцесса)
 
 
-def _in_sandbox() -> bool:  # признак работы внутри песочницы
-    return os.environ.get("HAGI_SANDBOX") == "1"  # переменная окружения
-
 
 class Sandbox:  # песочница
     def __init__(self, copy_ckpts: bool = False, timeout: int = 600) -> None:  # создать

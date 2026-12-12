@@ -23,7 +23,6 @@ import pytest  # параметризация и approx
 
 from hagi.invent.diagnosis import build_residual_profile, classify_hold  # профиль остатка и причина задержки
 from hagi.invent.invention import basis_out_period  # базис-период y = (x + o) mod p
-from hagi.base.trunk_ops import merge_bound  # сертифицированная граница потери в средней точке
 
 
 def _hold(y):
@@ -35,32 +34,8 @@ def _hold(y):
     return classify_hold("NO_VALIDATED_PROGRAM", p).value, p  # метка причины задержки и профиль
 
 
-# ---- 1. merge_bound: граница через линейность ℓ(t) = L1 + g·(w2−w1)·t ----
-def test_merge_bound_matches_lean_linearisation():
-    """На L(w) = 10 + Σw², w1 = (0, 0), w2 = (2, 0): g(w1) = 0, значит ℓ(t) = L1 = 10;
-    L1 = 10, L2 = 14, mid = (1, 0), L(mid) = 11; δ = |11 − 10| = 1, δ₂ = |14 − 10| = 4,
-    bound = (10 + 14)/2 + 1 + 4/2 = 15, и L(mid) ≤ bound."""
-    L = lambda w: 10.0 + float(np.sum(np.asarray(w) ** 2))  # потеря L(w) = 10 + Σ_i w_i²
-    g = lambda w: 2 * np.asarray(w, float)  # градиент g(w) = 2w
-    r = merge_bound(L, g([0., 0.]), [0., 0.], [2., 0.])  # граница для w1 = (0, 0), w2 = (2, 0)
-    assert r["delta_mid"] == pytest.approx(1.0)  # середина: δ_mid = |L(mid) − L1| = |11 − 10| = 1
-    assert r["delta_end"] == pytest.approx(4.0)  # конец: δ_end = |L2 − L1| = |14 − 10| = 4
-    assert r["bound"] == pytest.approx(15.0)  # граница: bound = (L1 + L2)/2 + δ_mid + δ_end/2 = 12 + 1 + 2 = 15
-    assert r["L_mid"] == pytest.approx(11.0) and r["certified"]  # L(mid) = 11, и граница сертифицирована
 
 
-def test_merge_bound_is_valid_on_a_nonconvex_loss():
-    """На невыпуклой L(w) = Σ tanh(3·w_i) и 200 случайных пар: L(mid) ≤ bound + 1e-9 всегда."""
-    rng = np.random.default_rng(0)  # генератор с зерном 0
-    L = lambda w: float(np.sum(np.tanh(np.asarray(w) * 3.0)))  # потеря L(w) = Σ_i tanh(3·w_i) — невыпуклая
-    for _ in range(200):  # 200 случайных проверок: ложная граница не допускается
-        w1, w2 = rng.normal(size=6), rng.normal(size=6)  # две случайные точки w1, w2 из N(0,1) в 6 измерениях
-        eps = 1e-6  # шаг численной производной eps
-        g = np.array([(L(np.where(np.arange(6) == j, w1 + eps, w1))  # градиент в w1: g_j = (L(w1 + eps·e_j) − L(w1 − eps·e_j)) / (2·eps)
-                       - L(np.where(np.arange(6) == j, w1 - eps, w1))) / (2 * eps)  # (продолжение: вычитание L со сдвигом −eps и деление на 2·eps)
-                      for j in range(6)])  # по координатам j = 0..5
-        r = merge_bound(L, g, w1, w2)  # сертифицированная граница для пары (w1, w2)
-        assert r["L_mid"] <= r["bound"] + 1e-9  # проверка: L(mid) ≤ bound + 1e-9
 
 
 # ---- 2. таксономия причин задержки ----
@@ -287,31 +262,8 @@ def test_compile_optimal_keeps_the_adder_and_is_never_worse_than_before():
             assert key(opt) <= min(key(base), key(S.compact_netlist(S.ProofCarryingANFLearner.compile(n, outs))))  # оптимальная не хуже обеих прежних схем по ключу
 
 
-# ---- 5. Сертификат polar_express: сингулярные числа лежат в заданном интервале ----
-def test_polar_express_singular_spectrum_lies_in_the_lean_box():
-    """Для диагональной матрицы с числами s ∈ [lo, 1] сингулярные числа результата лежат в интервале:
-    [0,9075; 1,0212] при lo = 0,1 и [9/512; 1049/1024] при lo = 0,001 (допуск 1e-9)."""
-    from hagi.base.trunk_ops import polar_express  # приближение полярного множителя
-    # Функция действует только на сингулярные числа; подаем её маленькой
-    # диагональной матрицей (U = V = I, спектр = диагональ) партиями.
-    # (Первая версия строила одну диагональную 20001×20001 — около 8e12 операций.)
-    for lo, box in ((0.1, (0.9075, 1.0212)), (1e-3, (9 / 512, 1049 / 1024))):  # по нижним границам спектра и допустимым интервалам
-        s = np.linspace(lo, 1.0, 20001)  # 20001 значений s от lo до 1
-        for i in range(0, len(s), 64):  # партиями по 64
-            out = np.linalg.svd(polar_express(np.diag(s[i:i + 64])), compute_uv=False)  # сингулярные числа polar_express от диагональной матрицы s
-            assert out.min() >= box[0] - 1e-9 and out.max() <= box[1] + 1e-9, (lo, out.min(), out.max())  # все сингулярные числа в интервале [box0, box1] с допуском 1e-9
 
 
-def test_polar_express_handles_wide_rank_deficient_and_zero():
-    """Широкая матрица ранга 2 сохраняет форму; наибольшее сингулярное число ≤ 1049/1024, остальные около 0;
-    нулевая матрица переходит в нулевую."""
-    from hagi.base.trunk_ops import polar_express  # приближение полярного множителя
-    r = np.random.default_rng(0)  # генератор с зерном 0
-    G = r.normal(size=(8, 2)) @ r.normal(size=(2, 64))  # широкая матрица 8×64 ранга 2
-    out = polar_express(G)  # результат
-    s = np.linalg.svd(out, compute_uv=False)  # сингулярные числа результата
-    assert out.shape == G.shape and s[0] <= 1049 / 1024 + 1e-9 and s[2:].max() < 1e-9  # форма сохранена; наибольшее число ≤ 1049/1024, остальные < 1e-9
-    assert np.array_equal(polar_express(np.zeros((3, 3))), np.zeros((3, 3)))  # нулевая матрица даёт нулевую
 
 
 # ---- 6. Слои по позиции В ПОТОКЕ, а не по номеру в списке ----
@@ -395,58 +347,8 @@ def test_invent_multi_rejects_a_mode_fit():
     assert res["status"] == "NO_LAW"  # статус — закон не найден
 
 
-# ---- 8. Кривизна адаптивного шага CertifiedStepLM._adaptive_step ----
-def test_adaptive_step_curvature_is_kappa_times_var_and_never_overclaims():
-    """Сертифицированное снижение шага никогда не завышено: из 40 шагов хотя бы один принят
-    и ни разу (до − после) < заявлено − 1e-6; константа кривизны κ(R) = (e^R − 1 − R)/R²:
-    κ(0,001) ≈ 0,5, κ(1) > 0,7, а при R = 1e-8 формула даёт отрицательное значение
-    (поэтому в коде берётся предел 1/2)."""
-    import math  # экспонента и математика
-    import torch as t  # тензоры
-    from hagi.models.lm import CertifiedStepLM  # модель с сертифицированным шагом
-    seen = {}  # словарь наблюдений (не используется)
-    orig_jvp = t.autograd.functional.jvp  # исходная функция JVP (не используется)
-    m = CertifiedStepLM(dim=32, hidden=64, seed=0)  # модель d = 32, h = 64, зерно 0
-    g = t.Generator().manual_seed(0)  # генератор с зерном 0
-    viol = taken = 0  # счётчики нарушений и принятых шагов
-    for _ in range(40):  # 40 попыток шага
-        ctx = t.randint(0, 256, (16, m.k), generator=g)  # 16 случайных контекстов длины k
-        nxt = t.randint(0, 256, (16,), generator=g)  # 16 случайных следующих байтов
-        snap = [q.detach().clone() for q in m.params()]  # снимок параметров
-        before = float(t.nn.functional.cross_entropy(m.logits(ctx), nxt))  # потеря до шага: CE(logits(ctx), nxt)
-        claimed = m._adaptive_step(ctx, nxt, lr_scale=0.05)  # адаптивный шаг с масштабом 0,05 — малый масштаб делает адаптивную ветку доступной; возврат — заявленное снижение
-        after = float(t.nn.functional.cross_entropy(m.logits(ctx), nxt))  # потеря после шага
-        with t.no_grad():  # без записи градиентов
-            for q, s in zip(m.params(), snap):  # по парам (параметр, снимок)
-                q.copy_(s)  # вернуть параметр из снимка
-        if claimed > 0:  # шаг принят (заявлено снижение > 0)
-            taken += 1  # принятых шагов + 1
-            viol += (before - after) < claimed - 1e-6  # нарушение, если фактическое снижение меньше заявленного − 1e-6
-    assert taken > 0 and viol == 0  # хотя бы один шаг принят, нарушений нет
-  # константа кривизны κ(R) = (e^R − 1 − R)/R²
-    kappa = lambda R: (math.exp(R) - 1 - R) / R ** 2  # κ(0,001) ≈ 0,5 и κ(1) > 0,7
-    assert kappa(1e-3) == pytest.approx(0.5, abs=1e-3) and kappa(1.0) > 0.7  # κ(1e-8) < 0 — поэтому в коде берётся предел 1/2
-    assert kappa(1e-8) < 0            # отрицательное значение объясняет, почему в коде берётся предел 1/2
 
 
-def test_adaptive_step_curvature_stays_positive_for_tiny_ranges():
-    """При очень малых диапазонах логитов (веса умножены на 1e-6, диапазоны около 1e-6)
-    шаг не увеличивает потерю: после ≤ до + 1e-9."""
-    import math  # экспонента и математика
-    import torch as t  # тензоры
-    from hagi.models.lm import CertifiedStepLM  # модель с сертифицированным шагом
-    m = CertifiedStepLM(dim=16, hidden=32, seed=0)  # модель d = 16, h = 32, зерно 0
-    with t.no_grad():  # без записи градиентов
-        for q in m.params():  # по всем параметрам
-            q.mul_(1e-6)  # параметр умножить на 1e-6: логиты около 0, диапазоны около 1e-6
-    g = t.Generator().manual_seed(0)  # генератор с зерном 0
-    ctx = t.randint(0, 256, (8, m.k), generator=g)  # 8 случайных контекстов длины k
-    nxt = t.randint(0, 256, (8,), generator=g)  # 8 случайных следующих байтов
-    before = float(t.nn.functional.cross_entropy(m.logits(ctx), nxt))  # потеря до шага
-    snap = [q.detach().clone() for q in m.params()]  # снимок параметров
-    m._adaptive_step(ctx, nxt)  # адаптивный шаг
-    after = float(t.nn.functional.cross_entropy(m.logits(ctx), nxt))  # потеря после шага
-    assert after <= before + 1e-9  # шаг никогда не поднимает потерю: после ≤ до + 1e-9
 
 
 def test_ladder_stage3_yields_new_tasks_and_commit_skips_repeats(tmp_path, monkeypatch):

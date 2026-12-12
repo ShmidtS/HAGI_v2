@@ -90,7 +90,7 @@ def test_prior_init_first_domain(tmp_path, monkeypatch):
 def test_widen_paid_block_runs_on_grow(tmp_path, monkeypatch):
     """Регрессия: в приёме с GROW блок widen_paid падал AttributeError 'Unified' has no attribute
     'ADMIT_MEM_COST' (константа модульная, не класса) — живой цикл останавливался на первом
-    widen. Проверка: блок выполняется, пишет widen_paid {dE, threshold, ok} в запись домена."""
+    widen. Проверка: блок выполняется, пишет widen_paid {dE, threshold, ok, dparams, mem_cost} в запись домена."""
     monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # контрольная точка := tmp_path
     monkeypatch.setattr(U.Unified, "ARCH", "optimal")  # тело с b_out
     u = U.Unified()  # свежая книга
@@ -99,7 +99,7 @@ def test_widen_paid_block_runs_on_grow(tmp_path, monkeypatch):
     data = np.random.default_rng(5).integers(32, 127, 11520, dtype=np.uint8).tobytes()  # случайный текстовый домен
     u.ingest("d1", data, epochs=1, repeat=1)  # приём: блок widen_paid должен отработать
     wp = u.domains["d1"].get("widen_paid")  # итог оплаты роста
-    assert wp is not None and set(wp) == {"dE", "threshold", "ok"} and wp["threshold"] > 0  # записан с порогом 2·λ_B·δB > 0
+    assert wp is not None and {"dE", "threshold", "ok", "dparams", "mem_cost"} <= set(wp) and wp["threshold"] > 0  # записан с порогом 2·λ_B·δB > 0
     assert getattr(u, "_widen_undo", None) is None  # одноразовый снимок расширения снят (приём не откатан — расширение остаётся)
 
 

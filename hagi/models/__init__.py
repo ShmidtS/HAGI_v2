@@ -2,5 +2,5 @@
 
 Импортируйте модули напрямую: `from hagi.models import <имя>`;^
 пакет ничего не перепродаёт, чтобы не плодить второй список имён.
-Модули группы: archiver, hnet_lm, lm, quantized.
+Модули группы: archiver, lm, optimal_lm, quantized.
 """

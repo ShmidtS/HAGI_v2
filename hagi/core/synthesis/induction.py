@@ -18,73 +18,6 @@ if TYPE_CHECKING:  # только для проверки типов аннот�
 # ------------------- решатель раскраски графа спуском по энергии ------------------
 
 
-def solve_coloring(  # найти раскраску графа: цвета концов каждого ребра различны
-    edges,  # edges — рёбра (a, b)
-    n_nodes: int,  # n_nodes — число вершин с номерами 0..n_nodes−1
-    num_colors: int,  # num_colors — число цветов
-    givens: Optional[dict[int, int]] = None,  # givens — фиксированные цвета вершин или None
-    max_sweeps: int = 10000,  # max_sweeps — предел числа проходов
-) -> dict[str, Any]:  # возвращает словарь с раскраской и её проверкой
-    """Спуск по энергии для раскраски графа: энергия E = число рёбер (a, b) с равными цветами концов.
-
-    Вершина перекрашивается только при строгом уменьшении числа её конфликтов, поэтому
-    на конечном множестве состояний спуск останавливается. Найденный минимум локальный:
-    без улучшений берётся новая случайная начальная раскраска. Результат проверяется точно.
-    Возвращает {'coloring', 'valid', 'energy', 'sweeps', 'verified', 'givens_respected'}.
-    """
-    from collections import defaultdict  # импорт словаря со значением по умолчанию
-
-    adj = defaultdict(set)  # adj[v] — множество соседей вершины v
-    for a, b in edges:  # по рёбрам (a, b)
-        adj[a].add(b)  # b — сосед a
-        adj[b].add(a)  # a — сосед b
-    rng = np.random.default_rng(42)  # генератор случайных чисел с зерном 42
-    givens = givens or {}  # пустой словарь, если givens не задан
-    y = {i: givens.get(i, int(rng.integers(0, num_colors))) for i in range(n_nodes)}  # начальная раскраска: y_i = givens[i], иначе случайный цвет из 0..num_colors−1
-
-    def energy(state) -> int:  # энергия состояния
-        return sum(1 for a, b in edges if state[a] == state[b])  # E = Σ_{(a,b)} [state[a] == state[b]] — число конфликтных рёбер
-
-    cur = energy(y)  # текущая энергия
-    sweeps = 0  # счётчик проходов
-    while sweeps < max_sweeps:  # пока проходов меньше предела
-        improved = False  # флаг: было ли улучшение в проходе
-        for i in range(n_nodes):  # по всем вершинам
-            if i in givens:  # фиксированные вершины не меняются
-                continue  # следующая вершина
-            # точное локальное поле: counts[c] = число соседей вершины i цвета c;
-            # при смене цвета на c энергия меняется на counts[c] − counts[y_i]
-            counts = {c: sum(1 for j in adj[i] if y[j] == c) for c in range(num_colors)}  # counts[c] = Σ_{j ∈ adj[i]} [y_j == c] — число соседей цвета c
-            best_c, best_conf = y[i], counts[y[i]]  # лучший цвет и число его конфликтов — текущие
-            for c in range(num_colors):  # по цветам-кандидатам
-                if counts[c] < best_conf:  # меньше конфликтов, чем у текущего лучшего
-                    best_c, best_conf = c, counts[c]  # запомнить best_c = c, best_conf = counts[c]
-            if best_conf < counts[y[i]]:  # строгое уменьшение конфликтов — шаг спуска
-                y[i] = best_c  # перекрасить вершину i
-                improved = True  # улучшение было
-        cur = energy(y)  # пересчитать энергию
-        sweeps += 1  # проходов: sweeps + 1
-        if cur == 0:  # энергия нулевая — раскраска верна
-            break  # выход из цикла
-        if not improved:  # выход из цикла
-            # координатный минимум (не глобальный): новая случайная начальная раскраска
-            y = {  # новая раскраска y
-                i: givens.get(i, int(rng.integers(0, num_colors)))  # y_i = givens[i], иначе случайный цвет
-                for i in range(n_nodes)  # по вершинам
-            }
-    # верная раскраска ⇔ энергия равна нулю: точная проверка
-    valid = all(y[a] != y[b] for a, b in edges) and all(  # valid: y_a ≠ y_b для всех рёбер и ...
-        0 <= y[i] < num_colors for i in range(n_nodes)  # ... 0 ≤ y_i < num_colors для всех вершин
-    )
-    return {  # словарь результата
-        "coloring": y,  # найденная раскраска
-        "valid": bool(valid),  # верность раскраски
-        "energy": int(cur),  # энергия
-        "sweeps": int(sweeps),  # число проходов
-        "verified": bool(valid) == (cur == 0),  # согласованность: valid ⇔ (энергия == 0)
-        "givens_respected": all(y[i] == g for i, g in givens.items()),  # фиксированные цвета сохранены: y_i == g для всех givens
-    }
-
 
 # ------------------- точная индукция формул и майнер теорем ------------------
 
@@ -407,5 +340,5 @@ class TheoremMiner:
         return found  # вернуть найденные теоремы
 
 __all__ = [  # публичные имена модуля: только определённые здесь (импортированные не выносит `from <модуль> import *`)
-    'solve_coloring', 'Theorem', 'TheoremMiner',  # имя интерфейса
+    'Theorem', 'TheoremMiner',  # имя интерфейса
 ]  # конец перечня

@@ -225,45 +225,6 @@ def test_train_optimal_reports_split_bcrit():  # регрессия: слова�
     assert bt["batch"] == 4 and 0.9 <= bt["beta2_theory"] <= 1.0 and bt["beff_mom"] > bt["batch"]  # фактический батч, теория в [0.9, 1), батч момента больше батча
 
 
-def test_replay_widen_plan():  # RepairLoop (модель 19): replay_widen_cost_lower, replay_widen_opt_exists, replay_widen_recipe, _clamped
-    """k·T ≥ C при цене c_w·k + c_r·T: оптимум 2·√(c_w·c_r·C) в k* = √(c_r·C/c_w); целые m, n дают допуск и надбавку < c_w + c_r."""
-    from hagi.selfdev.repair_plan import replay_widen_plan, tol_uniform, widen_cost  # рецепт «реплей или расширение»
-
-    rng = np.random.default_rng(0)  # воспроизводимость
-    for _ in range(300):  # случайные цены и требования
-        cw, cr, C = (float(rng.uniform(0.01, 10.0)) for _ in range(3))  # цена направления, цена реплея, требование
-        pl = replay_widen_plan(cw, cr, C)  # план
-        assert pl["tol_ok"] and pl["m"] * pl["n"] >= C  # допуск m·n ≥ C выполнен
-        assert pl["price"] >= pl["price_opt"] - 1e-9  # цена не ниже AM-GM границы
-        assert pl["rounding_overhead"] <= cw * (pl["m"] - pl["k_star"]) + cr * (pl["n"] - C / pl["m"]) + 1e-9  # и не выше оптимума плюс надбавка округления
-        assert abs(pl["k_star"] * pl["t_star"] - C) < 1e-9  # произведение оптимумов равно требованию
-        assert widen_cost(cw, cr, C, pl["k_star"]) == pytest.approx(pl["price_opt"], rel=1e-9)  # минимум цены в k*
-        for k in (pl["k_star"] / 2.0, pl["k_star"] * 2.0):  # по обе стороны от оптимума
-            assert widen_cost(cw, cr, C, k) >= pl["price_opt"] - 1e-9  # анти монотонность ниже k*: цена убывает к k*, выше — растёт
-    pl = replay_widen_plan(1.0, 4.0, 9.0)  # оптимум: шесть направлений, полтора такта
-    assert pl["k_star"] == pytest.approx(6.0) and pl["t_star"] == pytest.approx(1.5) and (pl["m"], pl["n"]) == (6, 2)  # целые m = 6, n = ⌈1.5⌉
-    capped = replay_widen_plan(1.0, 4.0, 9.0, k_mem=3.0)  # потолок памяти ниже k*
-    assert capped["memory_bound"] and capped["m"] == 3 and capped["n"] == 3 and capped["tol_ok"]  # k = k_mem, период T = C/k = 3
-    assert capped["price"] >= pl["price"]  # потолок памяти не делает дешевле оптимума без потолка
-    assert tol_uniform(2.0, 0.1) == pytest.approx(0.05) and tol_uniform(2.0, 0.2) > tol_uniform(2.0, 0.1)  # допуск ε/L растёт с бюджетом
-    assert tol_uniform(4.0, 0.1) < tol_uniform(2.0, 0.1)  # и падает с чувствительностью
-    for bad in ((0.0, 1.0, 1.0), (1.0, 1.0, 0.0)):  # вырожденные параметры
-        with pytest.raises(ValueError):  # отказ
-            replay_widen_plan(*bad)  # модель определена только для положительных
-    from hagi.selfdev.repair_plan import schedule_periods  # расписание чередования доменов
-
-    T = schedule_periods([4.0, 1.0], 10.0)  # чувствительный и устойчивый домен
-    assert T[0] == pytest.approx(2.0) and T[1] == pytest.approx(8.0) and sum(T) == pytest.approx(10.0)  # T_j ∝ 1/L_j, сумма сохранена
-    rng2 = np.random.default_rng(5)  # воспроизводимость
-    for _ in range(100):  # случайные чувствительности: цена расписания не ниже границы Коши–Буняковского
-        L = [float(v) for v in rng2.uniform(0.1, 10.0, 6)]  # чувствительности
-        Tj = schedule_periods(L, 7.0)  # оптимальное расписание
-        price = sum(l * t * t for l, t in zip(L, Tj)); bound = 7.0 ** 2 / sum(1.0 / l for l in L)  # цена и минимум T²/Σ(1/L)
-        assert price == pytest.approx(bound, rel=1e-9)  # оптимум достигается
-        for t_bad in (Tj[::-1], [7.0 / 6.0] * 6):  # перестановка и равномерное расписание не лучше
-            assert sum(l * t * t for l, t in zip(L, t_bad)) >= price - 1e-9  # граница
-    with pytest.raises(ValueError):  # нулевая чувствительность
-        schedule_periods([1.0, 0.0], 1.0)  # отказ
 
 
 def test_protect_rank_report():  # интеграция: отчёт ремонта несёт ранг защиты и период реплея
@@ -330,46 +291,6 @@ def test_generate_mixture_beats_neuron_on_repetitive_text():  # выигрыш �
     assert a.startswith(b"cabc")  # символ продолжил период (нейрон необученной модели этого не умеет)
 
 
-def test_replay_plan_atp_and_spectral():  # RepairLoop 19v/19w: энергетический потолок и спектральные параметры
-    from hagi.selfdev.repair_plan import replay_widen_plan, spectral_params  # рецепт и спектр
-
-    ok = replay_widen_plan(1.0, 4.0, 9.0, atp=20.0)  # бюджет такта больше оптимума 12
-    assert ok["feasible"] and ok["atp_pressure"] == pytest.approx(0.6)  # план осуществим, давление < 1
-    assert ok["need_C_max"] == pytest.approx(25.0) and ok["axis_caps"] == {"k": pytest.approx(20.0), "n": pytest.approx(5.0)}  # максимально допустимая интерференция и потолки осей
-    hungry = replay_widen_plan(1.0, 4.0, 9.0, atp=5.0)  # бюджета не хватает даже на оптимум
-    assert not hungry["feasible"] and hungry["atp_pressure"] == pytest.approx(2.4) and hungry["need_C_max"] == pytest.approx(25.0 / 16.0)  # «голодание»
-    assert replay_widen_plan(1.0, 4.0, 9.0)["feasible"] and replay_widen_plan(1.0, 4.0, 9.0)["atp_pressure"] is None  # без бюджета — без давления
-    with pytest.raises(ValueError):  # неположительный бюджет
-        replay_widen_plan(1.0, 4.0, 9.0, atp=0.0)  # отказ
-    ev = [float(v) for v in 9.0 / np.arange(1, 30) ** 2]  # спектр σ_i² ∝ 1/i² ⇒ α ≈ 2
-    sp = spectral_params(ev)  # параметры
-    assert sp["rho0"] == pytest.approx(1.0 - ev[0] / sum(ev), abs=1e-5)  # доля хвоста после первого направления
-    assert sp["rho_lost"][1] == pytest.approx(sp["rho_lost"][0] - ev[1] / sum(ev), abs=2e-5)  # каждый добавленный вектор срезает ровно одно собственное значение
-    assert 1.5 < sp["alpha_fit"] < 2.2, sp["alpha_fit"]  # наклон log ρ_lost по log k ≈ 2 — рецепт k* = √(c_r·C/c_w) применим
-    with pytest.raises(ValueError):  # меньше двух положительных значений
-        spectral_params([1.0])  # отказ
 
 
 
-def test_ef21_error_decomposition():  # TO-CODE 20b: msTop_error_decomp, msTop_optimal_scale
-    """Разложение ошибки top-k точно; масштаб — среднее по поддержке оптимален (любой другой хуже ровно на k·(s − m)²)."""
-    import torch as t  # тензоры
-
-    from hagi.models.lm import ef21_error_decomp, ef21_scale_support  # разложение и масштаб
-
-    rng = np.random.default_rng(0)  # воспроизводимость
-    for _ in range(100):  # случайные векторы
-        n = int(rng.integers(4, 400))  # размер
-        a = t.as_tensor(rng.normal(size=n), dtype=t.float64)  # вектор
-        s, k = ef21_scale_support(a.abs())  # оптимальный масштаб и ЕГО поддержка (масштаб соответствует переданному k)
-        d = ef21_error_decomp(a, k, s)  # разложение
-        recon = np.where(np.arange(n) < k, 0.0, 0.0)  # заглушка для восстановленного C
-        C = np.zeros(n); idx = np.argsort(-np.abs(a.numpy()))[:k]; C[idx] = s * np.sign(a.numpy()[idx])  # C: s·sign на поддержке
-        exact = float(((a.numpy() - C) ** 2).sum()) / float((a.numpy() ** 2).sum())  # точная относительная ошибка
-        assert math.isclose(d["tail_frac"] + d["spread_frac"], exact, rel_tol=1e-9, abs_tol=1e-12), (d, exact)  # ‖a − C‖² = хвост + разброс
-        assert d["tail_frac"] >= 0.0 and d["spread_frac"] >= 0.0  # обе потери неотрицательны
-    assert ef21_error_decomp(t.zeros(5), 2, 0.0) == {"tail_frac": 0.0, "spread_frac": 0.0}  # нулевой вектор
-    a = t.as_tensor([3.0, 1.0, 0.5, 0.2])  # пример
-    s, k = ef21_scale_support(a)  # масштаб и поддержка
-    best = ef21_error_decomp(a, k, s)["spread_frac"]  # при оптимальном масштабе
-    assert all(ef21_error_decomp(a, k, s + dv)["spread_frac"] > best for dv in (-0.3, 0.3))  # любой другой масштаб хуже

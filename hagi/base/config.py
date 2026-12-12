@@ -76,10 +76,6 @@ def symbolic_enabled() -> bool:
     return os.environ.get("HAGI_SYMBOLIC", "0") == "1"  # сравнение с "1"
 
 
-def train_neural_enabled() -> bool:
-    """Обучать ли нейронную часть: выключено только при HAGI_NO_NEURAL == "1"."""
-    return os.environ.get("HAGI_NO_NEURAL") != "1"  # всё, кроме "1", значит «включено»
-
 
 def model_dims(dim: int | None, hidden: int | None) -> tuple[int, int]:
     """Ширина и скрытый слой модели по аргументам и переменным HAGI_DIM / HAGI_HIDDEN.

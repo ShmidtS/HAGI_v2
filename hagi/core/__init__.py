@@ -26,7 +26,7 @@ from hagi.core.synthesis.prefilter import *  # noqa: F401,F403  — имена �
 from hagi.core.language.code_length import *  # noqa: F401,F403  — имена модуля code_length: batch_fits_safe
 from hagi.core.synthesis.best_first import *  # noqa: F401,F403  — имена модуля best_first: BINARY_OPS, CONSTS, SynthesisStats, TERNARY_PRIMS, UNARY_OPS, iter_candidates_mdl
 from hagi.core.processor.optimal_processor import *  # noqa: F401,F403  — имена модуля optimal_processor: OptimalMathProcessor, LegacyProcessor, fit_fiber_guarded
-from hagi.core.synthesis.induction import *  # noqa: F401,F403  — индукция: solve_coloring, Theorem, TheoremMiner и точная подгонка многочленов
+from hagi.core.synthesis.induction import *  # noqa: F401,F403  — индукция: Theorem, TheoremMiner и точная подгонка многочленов
 from hagi.core.processor.self_development import *  # noqa: F401,F403  — имена модуля self_development: ResourceGovernor, grow_forever, verify_growth_lineage
 from hagi.core.processor.benchmark import *  # noqa: F401,F403  — имена модуля benchmark: run_optimal_experiment, self_test_optimal, OPTIMAL_LAYER_VERSION
 from hagi.core.language.call_dag import *  # noqa: F401,F403  — имена модуля call_dag: DYADIC_LEVELS, CallDagExpr, MAX_RANGE_EVAL, CallDagProgram, TOKEN_BITS, VAR_NAMES, gamma_bits, zigzag
@@ -69,7 +69,7 @@ from hagi.core.processor.self_development import _ram_available_bytes  # noqa: F
 
 __all__ = [  # явный интерфейс: только эти имена выносит `from hagi.core import *`
     'BOOL_NAMES', 'TaskSpec', 'make_task_suite', 'Expr', 'Program', 'REIFIED_OPS',  # имя интерфейса
-    'candidate_programs', 'eval_expr_vec', 'anf_compose3', 'anf_eval', 'anf_support_vars', 'anf_to_expr',  # имя интерфейса
+    'candidate_programs', 'eval_expr_vec', 'anf_compose3', 'anf_eval', 'anf_to_expr',  # имя интерфейса
     'anf_transform', 'block_hadamard_rotate', 'block_hadamard_unrotate', 'pack_bitalloc_records', 'pack_vector_dyadic5', 'pack_venn_16_flat',  # имя интерфейса
     'quantize_5block_exact', 'sylvester_hadamard', 'unpack_bitalloc_records', 'unpack_vector_dyadic5', 'unpack_venn_16_flat', 'venn_atoms',  # имя интерфейса
     'venn_head_eval', 'CRAMEngine', 'ContinualGPMMemory', 'FactorizedAdapter', 'FactorizedSharedCore', 'batch_logit_safe_step_ce',  # имя интерфейса
@@ -80,5 +80,5 @@ __all__ = [  # явный интерфейс: только эти имена в�
     'UNARY_OPS', 'BINARY_OPS', 'COMMUTATIVE_OPS', 'CONSTS', 'TOKEN_BITS', 'VAR_NAMES',  # имя интерфейса
     'CallDagProgram', 'StoredExpert', 'GrowingMathProcessor', 'OptimalMathProcessor', 'GrowthProcessorBase', 'NeuralFiber',  # имя интерфейса
     'gamma_bits', 'zigzag', 'grow_from_suite', 'self_test', 'self_test_optimal', 'self_test_unified',  # имя интерфейса
-    'run_experiment', 'main', 'solve_coloring',  # имя интерфейса
+    'run_experiment', 'main',  # имя интерфейса
 ]  # конец перечня интерфейса
