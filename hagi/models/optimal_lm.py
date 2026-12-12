@@ -2288,6 +2288,7 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
     gain_pred = 2.0 * a_sum ** 2 / R2_sum / B  # гарантированное убывание 2·(Σa)²/ΣR², на образец
     D_sq = float(sum((d_ ** 2).sum() for d_ in D))  # Σ‖D‖² по параметрам
     lg0 = logits_fn(X).detach()  # логиты до шага (для остатка мажоризатора)
+    eta0 = float(eta)  # η₀ — точка измерения ρ: правее неё остаток не измерен
     with t.no_grad():  # применить шаг
         for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta)  # шаг по направлению (η₀ = −4Σa/ΣR², ЛИНЕЙНЫЙ мажоризатор)
         lg1 = logits_fn(X)  # логиты после η₀
@@ -2317,17 +2318,17 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             _hi = float(eta_cert); _lo = 0.0  # скобка [0, η_cert]
             if _gprime(0.0) >= 0.0:  # мажоранта не убывает в нуле — минимум в η = 0, спуск не сертифицирован
                 _eta_b = None  # шага нет
-            elif _gprime(_hi) <= 0.0:  # убывает до края скобки: минимум мажоранты правее — скобка расширяется (step_choice_by_value: мажоранта не возрастает до η_b, гарантия −A²/(4C) сохраняется; прежняя обрезка до η_cert лишь укорачивала шаг)
-                _lo = 0.0  # левый край
-                for _ in range(60):  # расширение удвоением, пока производная отрицательна (якорный член 2η²ρD² растёт — корень существует)
-                    if _gprime(_hi) > 0.0:  # корень внутри скобки
-                        break  # расширение закончено
-                    _lo = _hi; _hi *= 2.0  # сдвинуть скобку вправо
-                for _ in range(30):  # бисекция на расширенной скобке
-                    _mid = 0.5 * (_lo + _hi)  # середина
-                    if _gprime(_mid) < 0.0: _lo = _mid  # ещё убывает — корень правее
-                    else: _hi = _mid  # уже растёт — корень левее
-                _eta_b = _hi  # аргмин мажоранты mix
+            elif _gprime(_hi) <= 0.0:  # убывает до края скобки: аргмин мажоранты правее η_cert. Шаг правее η₀ НЕ сертифицирован:
+                # формула mix стоит на якобиане JD в нуле (линейность логитов вдоль луча); замер на 12 шагах блока: при η ≈ 2–3·η₀
+                # фактическое убывание меньше обещанного мажорантой на 9 шагах из 12, проверка ρ в 3 и в 16 точках отрезка
+                # не исправляет (ρ₀ уже выше любой точки сетки). Поэтому шаг = край скобки η_cert (≤ η₀, линейная зона),
+                # а аргмин правее η_cert — диагностика: certified_step.argmin_beyond_cert (TO-CODE 21n/21o).
+                _lo, _hi2 = 0.0, float(eta_cert)  # скобка для ОЦЕНКИ аргмина (диагностика, не шаг)
+                for _ in range(60):  # расширение удвоением
+                    if _gprime(_hi2) > 0.0: break  # корень внутри
+                    _lo = _hi2; _hi2 *= 2.0  # вправо
+                cert_check(False, "certified_step.argmin_beyond_cert", f"argmin правее eta_cert={eta_cert:.4g} (eta0={eta0:.4g}, скобка ≤ {_hi2:.3g}): шаг обрезан до eta_cert")  # сколько шагов упирается в край
+                _eta_b = _hi  # край скобки — сертифицированный шаг
             else:  # g' меняет знак с «−» на «+»: корень единственный (строгая монотонность), бисекция
                 for _ in range(30):  # 30 шагов бисекции
                     _mid = 0.5 * (_lo + _hi)  # середина
@@ -2337,20 +2338,48 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             if _eta_b is None:  # мажоранта неотрицательна — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
                 return dict(none, hold="majorant_nonneg")  # HOLD без шага
-            _eta_new = (1.0 - _BENNETT_DELTA) * float(_eta_b)  # шаг — аргмин min-мажоранты с запасом δ (прежде min(η_cert, η_b): обрезка до квадратичной оценки укорачивала шаг — step_choice_by_value)
-            if _eta_new < eta:  # Bennett строже — укоротить шаг
+            _eta_new = (1.0 - _BENNETT_DELTA) * float(_eta_b)  # шаг — аргмин min-мажоранты с запасом δ; правее η_cert не ставится (аргмин там не сертифицирован)
+            if _eta_new != eta:  # шаг по min-мажоранте отличается — переставить (укоротить или удлинить)
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_new - eta)  # переставить
                 eta = _eta_new; eta_cert = _eta_b  # фактический шаг; отчётный η_cert — из min-мажоранты
-                # Перепроверка остатка в конечной точке (шаг 4 алгоритма): посылка монотонности ρ вдоль луча эмпирическая —
-                # если ρ(η*) > ρ(η₀), мажоранта недействительна: один пересчёт C и η по ρ(η*) (иначе шаг перепроверить нельзя)
-                with t.no_grad():  # замер без графа
-                    _lg2 = logits_fn(X); _rho2 = float((_lg2 - lg0 - eta * JD).pow(2).sum()) / max(1e-30, eta * eta * D_sq) if eta > 0 else rho  # ρ(η*) по фактическому шагу
-                if _rho2 > rho * (1.0 + 1e-6):  # остаток вырос — пересчитать допуск по фактическому ρ
-                    C = R2_sum / 8.0 + 2.0 * _rho2 * D_sq; rho = _rho2; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
-                    _eta_r = A_pos / (2.0 * C) if _okC else eta  # argmin параболы с новым остатком
+                # Перепроверка остатка (шаг 4 алгоритма): ρ измерена в η₀, а мажоранта нужна на всём отрезке [0, η*].
+                # remainder_point_insufficient_right: измерение в η₀ не валидно правее η₀; rho_endpoint_scheme_needs_monotone:
+                # двух концов мало без монотонности. Поэтому ρ берётся как максимум по трём точкам отрезка (0.5·η*, η*; η₀ уже есть)
+                # в ОДНОЙ шкале (sup-норма остатка / (η²·‖D‖²), как в точке η₀). Если середина выше концов — ρ немонотонна:
+                # посылка не выполнена, это пишется в журнал сертификата, а шаг пересчитывается по наибольшей из трёх.
+                _rho_new = _rho_mid = rho; _rho_nonmono = False  # ρ на отрезке: η₀, середина, η*
+                if eta > 0:  # шаг ненулевой — мерить
+                    with t.no_grad():  # замер без графа
+                        _lg2 = logits_fn(X); _rho_end = float((_lg2 - lg0 - eta * JD).abs().max()) / max(1e-30, eta * eta * D_sq)  # ρ(η*) — та же шкала, что ρ(η₀)
+                    _rho_mid = _rho_end  # шаг не длиннее η₀: середина и конец внутри измеренного
+                    if eta > eta0 + 1e-12:  # шаг ПРАВЕЕ точки измерения ρ — середина отрезка [η₀, η*] обязательна
+                        _eta_m = 0.5 * (eta0 + eta); _lgm = logits_fn(X)  # середина отрезка
+                        _rho_mid = float((_lgm - lg0 - _eta_m * JD).abs().max()) / max(1e-30, _eta_m * _eta_m * D_sq)  # ρ в середине
+                        _rho_nonmono = _rho_mid > max(rho, _rho_end) * (1.0 + 1e-6)  # горб: середина выше обоих концов
+                        cert_check(not _rho_nonmono, "certified_step.rho_nonmonotone", f"rho0={rho:.4g} rho_mid={_rho_mid:.4g} rho_end={_rho_end:.4g} eta={eta:.4g} eta0={eta0:.4g}")  # посылка монотонности ρ на отрезке шага
+                _rho_new = max(rho, _rho_mid)  # допуск по наибольшей ρ на отрезке
+                if _rho_new > rho * (1.0 + 1e-6):  # остаток на отрезке больше измеренного в η₀ — мажоранта с прежней ρ недействительна
+                    C = R2_sum / 8.0 + 2.0 * _rho_new * D_sq; rho = _rho_new; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
+                    # шаг — аргмин min-мажоранты с НОВОЙ ρ (не параболы: её аргмин длиннее и гарантии не даёт); убывание гарантировано
+                    # только левее аргмина (g(η) ≤ g(argmin) < 0), поэтому шаг принимается равным min(фактический, аргмин)
+                    _gp = lambda _e: bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq)  # производная мажоранты с новой ρ
+                    _lo, _hi = 0.0, max(eta_cert, eta)  # скобка содержит прежний аргмин и фактический шаг
+                    if _gp(0.0) < 0.0 and _okC:  # в нуле мажоранта убывает — аргмин существует
+                        if _gp(_hi) <= 0.0:  # на правом краю ещё убывает — аргмин правее: расширить
+                            for _ in range(60):  # удвоением
+                                if _gp(_hi) > 0.0: break  # корень внутри
+                                _lo = _hi; _hi *= 2.0  # вправо
+                        else: _lo = 0.0  # обычная скобка [0, hi]
+                        for _ in range(30):  # бисекция
+                            _mid = 0.5 * (_lo + _hi)  # середина
+                            if _gp(_mid) < 0.0: _lo = _mid  # корень правее
+                            else: _hi = _mid  # корень левее
+                        _eta_r = (1.0 - _BENNETT_DELTA) * _hi  # аргмин с запасом δ
+                    else: _eta_r = 0.0  # спуск не сертифицирован — шага нет
+                    _eta_r = min(eta, _eta_r)  # только укоротить: правее аргмина гарантии нет
                     if _eta_r < eta:  # строже — укоротить
                         for p_, d_ in zip(params, D): p_.add_(d_, alpha=_eta_r - eta)  # укоротить шаг
-                        eta = _eta_r; eta_cert = _eta_r  # фактический шаг
+                        eta = _eta_r; eta_cert = _hi  # фактический шаг; отчётный аргмин — из мажоранты с новой ρ
         ce1 = float(t.nn.functional.cross_entropy(logits_fn(X), y))  # CE после
         step_eff = ((eta * A_pos - eta * eta * C) / (A_pos * A_pos / (4.0 * C))) if _okC and A_pos > 0 else 0.0  # эффективность шага (certified_drop_decomposition): в (0, 1]
         if _okC and A_pos > 0: cert_check(0.0 < step_eff <= 1.0 + 1e-9, "certified_step.step_eff_le_1", f"step_eff={step_eff:.4f} eta={eta:.4g} eta_cert={eta_cert:.4g}")  # certified_drop_decomposition: доля сертифицированного убывания в (0, 1]  # эффективность шага (certified_drop_decomposition): доля гарантии A²/(4C); < 0.9 — шаг срезан (клип/гейт)

@@ -1,0 +1,66 @@
+"""Остаток якобиана ρ на отрезке шага [0, η*] — в одной шкале; шаг не правее сертифицированного края.
+
+Измерение остатка в точке η₀ не валидно правее неё, а двух концов отрезка мало без монотонности
+(контрпример: ρ = 1 − (2η − 1)² даёт на концах 0, в середине 1). Прежде в certified_step:
+(1) перепроверка остатка выполнялась только при укорочении шага, а при удлинении — никогда;
+(2) ρ(η₀) считалась sup-нормой, а ρ(η*) — суммой квадратов: сравнение в разных шкалах;
+(3) на 12 шагах блока при удлинении до 2–3·η₀ фактическое убывание меньше обещанного
+мажорантой на 9 шагах, и более плотный замер остатка этого не исправляет.
+
+Теперь: шаг не ставится правее η_cert (линейная зона формулы); ρ — максимум по отрезку в шкале
+η₀: конец шага и, если шаг правее η₀, середина [η₀, η*]; горб посередине пишется в журнал."""
+import numpy as np  # массивы
+import torch as t  # тензоры
+import hagi.models.optimal_lm as M  # модель
+
+BYTES = bytes(np.random.default_rng(5).integers(0, 256, 20000, dtype=np.uint8).tobytes())  # непериодический поток
+
+
+def _case(seed: int):  # как в Unified._maybe_grow: m.grow добавляет блок-тождество, шаг по его параметрам, m.logits
+    t.manual_seed(seed)  # воспроизводимость
+    m = M.HagiOptimalLM()  # модель
+    m.grow(seed=1)  # свежий блок
+    blk = [v for v in (m.blocks[-1].values() if isinstance(m.blocks[-1], dict) else m.blocks[-1]) if isinstance(v, t.Tensor)]  # параметры блока
+    idx = np.frombuffer(BYTES, dtype=np.uint8).astype(np.int64)  # байты
+    sel = np.random.default_rng(seed).choice(np.arange(m.k, len(idx) - m.k - 1), 64, replace=False)  # начала окон
+    X = t.as_tensor(np.stack([idx[i:i + m.k] for i in sel]), dtype=t.long); y = t.as_tensor(idx[sel + m.k], dtype=t.long)  # входы и ответы
+    return m, X, y, blk  # модель, данные, параметры блока
+
+
+def test_step_never_right_of_certified_edge():  # шаг — не правее η_cert: удлинение без сертификата запрещено
+    beyond = 0; steps = 0; unguaranteed = 0  # счётчики
+    for seed in range(4):  # случаи
+        m, X, y, blk = _case(seed)  # случай
+        for _ in range(6):  # прогрев блока
+            M._CERT_VIOLATIONS.clear()  # журнал этого шага
+            r = M.certified_step(m, m.logits, blk, X, y)  # шаг
+            if r.get("hold"): continue  # шага нет
+            steps += 1  # шаг сделан
+            beyond += any(v["cert"] == "certified_step.argmin_beyond_cert" for v in M._CERT_VIOLATIONS)  # аргмин был правее — шаг обрезан
+            unguaranteed += not (0.0 < r["step_efficiency"] <= 1.0 + 1e-9)  # шаг без гарантии
+    assert steps > 0 and beyond > 0, "ни на одном шаге аргмин не оказался правее края — проверка ничего не проверяет"  # случай встречается
+    assert unguaranteed == 0  # каждый шаг — с гарантией (эффективность в (0, 1])
+
+
+def test_rho_covers_step_end_in_one_scale():  # отчётная ρ не меньше ρ в конце шага (шкала η₀ — sup-норма)
+    checked = 0  # проверено шагов
+    for seed in range(3):  # случаи
+        m, X, y, blk = _case(seed)  # случай
+        for _ in range(4):  # шаги
+            w0 = [q.detach().clone() for q in blk]  # веса до
+            with t.no_grad(): lg0 = m.logits(X).detach()  # логиты до
+            r = M.certified_step(m, m.logits, blk, X, y)  # шаг
+            eta = r["eta"]  # фактический шаг
+            if r.get("hold") or eta <= 0.0: continue  # нет шага
+            with t.no_grad(): lg1 = m.logits(X)  # логиты после
+            d = [(q - q0).detach() / eta for q, q0 in zip(blk, w0)]  # направление
+            D_sq = float(sum((q * q).sum() for q in d))  # квадрат нормы направления
+            h = 1e-2  # шаг для якобиана: крупный, чтобы разность не тонула в шуме float32
+            with t.no_grad():  # замер без графа
+                for q, d_ in zip(blk, d): q.add_(d_, alpha=h - eta)  # переставить параметры в точку малого шага
+                JD = (m.logits(X) - lg0) / h  # якобиан вдоль луча
+                for q, d_ in zip(blk, d): q.add_(d_, alpha=eta - h)  # вернуть параметры в конец шага
+            rho_end = float((lg1 - lg0 - eta * JD).abs().max()) / (eta * eta * D_sq)  # ρ(η*) — шкала кода
+            assert r["rho"] >= rho_end * 0.9, (seed, r["rho"], rho_end)  # отчётная ρ учитывает конец шага
+            checked += 1  # проверено
+    assert checked > 0  # что-то проверено
