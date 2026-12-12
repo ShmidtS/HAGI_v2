@@ -2213,6 +2213,7 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
     return ok  # посылка выполнена?
 
 
+_GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
 _STEP_EXTEND = int(os.environ.get("HAGI_STEP_EXTEND", "0"))  # пробное удлинение шага правее η_cert (noisy_armijo_accept, TO-CODE 21u): 0 — выключено, 1 — пробовать α из {3, 2}; по умолчанию выключено — A/B на обучении обязателен
@@ -2227,6 +2228,15 @@ def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Ten
     db = t.where(fb <= hb, (var / M) * (eM1 - 1.0), eta * R2_sum / 4.0 / B)  # производная меньшей ветви
     return float((-a_pos + db).sum() + eta * 4.0 * rho * D_sq)  # Σ_b(−A_b + ветвь) + 4ηρD²
 
+
+
+def bennett_mix_g(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float) -> float:
+    """Значение мажоранты Bennett-mix g(η) = Σ_b min(f_b(η), h_b(η)) + 2η²ρD² (TO-CODE 16j, 21v):
+    f_b = −ηA_b + Var_b/M_b²·(e^{ηM}−1−ηM), h_b = −ηA_b + η²R²/8B. Нужно для сетки: минимум g
+    может достигаться в двух точках (MixMajorantTwoMinima), поэтому аргмин ищется по ЗНАЧЕНИЮ."""
+    eM1 = t.exp(eta * M)  # e^{ηM} по образцам
+    fb = -eta * a_pos + (var / M ** 2) * (eM1 - 1.0 - t.log(eM1)); hb = -eta * a_pos + eta * eta * R2_sum / 8.0 / B  # значения веток
+    return float(t.minimum(fb, hb).sum() + 2.0 * eta * eta * rho * D_sq)  # сумма меньших ветвей + якорный член
 
 
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
@@ -2310,12 +2320,24 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                     _lo = _hi2; _hi2 *= 2.0  # вправо
                 cert_check(False, "certified_step.argmin_beyond_cert", f"argmin правее eta_cert={eta_cert:.4g} (eta0={eta0:.4g}, скобка ≤ {_hi2:.3g}): шаг обрезан до eta_cert")  # сколько шагов упирается в край
                 _eta_b = _hi  # край скобки — сертифицированный шаг
-            else:  # g' меняет знак с «−» на «+»: корень единственный (строгая монотонность), бисекция
-                for _ in range(30):  # 30 шагов бисекции
-                    _mid = 0.5 * (_lo + _hi)  # середина
-                    if _gprime(_mid) < 0.0: _lo = _mid  # ещё убывает — корень правее
-                    else: _hi = _mid  # уже растёт — корень левее
-                _eta_b = _hi  # η* с точностью η_cert/2^30
+            else:  # g' меняет знак на скобке. Корней может быть ДВА (MixMajorantTwoMinima: в склейке ветвей производная
+                # min скачет вниз; бисекция по знаку g' находит левый локальный минимум и теряет до 8 % убывания, TO-CODE 21v).
+                # Поэтому: сетка из _GRID_K узлов по ЗНАЧЕНИЮ g, лучший узел, бисекция по g' внутри соседней ячейки,
+                # затем меньшее из (значение в найденной точке, значение в лучшем узле) — grid_value_guarantee: результат
+                # не хуже любого узла сетки; grid_exact_on_node: если глобальный минимум лежит на узле — он точный.
+                _grid = t.linspace(0.0, float(eta_cert), _GRID_K).tolist()  # узлы сетки на [0, η_cert]
+                _vals = [bennett_mix_g(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) for _e in _grid]  # значения g в узлах
+                _i = min(range(_GRID_K), key=lambda q: _vals[q])  # лучший узел
+                _gl, _gr = _grid[max(0, _i - 1)], _grid[min(_GRID_K - 1, _i + 1)]  # соседняя ячейка
+                _cand = _grid[_i]  # кандидат — лучший узел
+                if _gprime(_gl) < 0.0 < _gprime(_gr):  # внутри ячейки есть корень g' (смена знака)
+                    _l2, _r2 = _gl, _gr  # скобка корня
+                    for _ in range(30):  # 30 шагов бисекции
+                        _mid = 0.5 * (_l2 + _r2)  # середина
+                        if _gprime(_mid) < 0.0: _l2 = _mid  # ещё убывает — корень правее
+                        else: _r2 = _mid  # уже растёт — корень левее
+                    _cand = _r2  # корень в ячейке
+                _eta_b = _cand if bennett_mix_g(_cand, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) <= _vals[_i] else _grid[_i]  # меньшее из значений (шаг 3)
             if _eta_b is None:  # мажоранта неотрицательна — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
                 return dict(none, hold="majorant_nonneg")  # HOLD без шага

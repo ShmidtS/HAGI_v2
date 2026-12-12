@@ -189,15 +189,13 @@ def bernoulli_excess_radius(a: float, n: int, m: int, delta: float = 0.05) -> fl
     if n <= 0 or a <= 0.0:  # нет наблюдений или нулевая доля
         return 0.0  # нет наблюдений или нулевая доля — превышение не доказано
     c = float(np.log((n + 1.0) * m / delta)) / n  # бюджет значимости на одно наблюдение (метод типов, множитель n+1)
-    def kl(p: float, q: float) -> float:  # расхождение Кульбака–Лейблера Бернулли: p·ln(p/q) + (1−p)·ln((1−p)/(1−q))
-        if q <= 0.0:  # b = 0: вне носителя
-            return float("inf")  # предел при q → 0: p·ln(p/q) → ∞ при p > 0
-        if q >= 1.0:  # b ≥ 1: вне носителя
-            return float("inf")  # вне носителя
-        return p * float(np.log(p / q)) + (1.0 - p) * float(np.log((1.0 - p) / (1.0 - q)))  # значение KL
-    lo, hi = 0.0, float(a)  # бисекция по b ∈ (0, a]: kl(a, a) = 0 ≤ c, kl(a, 0+) = ∞ > c
-    if kl(a, hi) > c:  # даже b = a не достигает порога (c < 0 невозможно при m, δ > 0 — защита)
-        return 0.0  # превышение не доказано
+    def kl(p: float, q: float) -> float:  # расхождение Кульбака–Лейблера Бернулли; края — по доказанным тождествам (binomW_type_identity_top / _zero)
+        if q <= 0.0 or q >= 1.0:  # b вне (0, 1): вне носителя
+            return float("inf")  # предел бесконечен
+        if p >= 1.0: return float(-np.log(q))  # klBern 1 b = −ln b (все окна — катастрофа): наивная формула даёт 0·ln 0 = NaN
+        if p <= 0.0: return float(-np.log(1.0 - q))  # расхождение при нулевой доле: −ln(1 − b) (край по доказанному тождеству)
+        return p * float(np.log(p / q)) + (1.0 - p) * float(np.log((1.0 - p) / (1.0 - q)))  # обычная формула
+    lo, hi = 0.0, min(float(a), 1.0 - 1e-12)  # бисекция по b ∈ (0, a]; при a = 1 верхний предел 1 − 1e−12 (b = 1 вне носителя)
     for _ in range(60):  # 60 итераций: точность a·2⁻⁶⁰
         mid = 0.5 * (lo + hi)  # середина
         if kl(a, mid) > c: lo = mid  # KL убывает по b: при малом b KL велико — поднимаем нижнюю границу

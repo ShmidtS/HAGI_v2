@@ -58,5 +58,11 @@ def test_monotone_in_sample_and_alpha():  # больше наблюдений и
     assert bernoulli_excess_radius(0.2, N, M, delta=0.01) >= bernoulli_excess_radius(0.2, N, M) - 1e-12  # строже значимость — не меньше
 
 
+def test_edge_all_windows_catastrophic():  # край a = 1: наивная формула даёт NaN (0·ln 0), радиус обязан быть конечным
+    r = bernoulli_excess_radius(1.0, N, M)  # все окна — катастрофа
+    assert abs(r - 0.1034) < 1e-3 and 1.0 - r > 0.89  # сертификат p ≥ 0.8966, а не p ≥ 1 (TO-CODE 21t, сверка патча)
+    assert 0.0 < r < math.sqrt(_c(N, M) / 2.0) + 1e-12  # радиус — корень, не Хефдинг и не ноль
+
+
 def test_degenerate_inputs():  # нет наблюдений или нулевая доля — превышение не доказано
     assert bernoulli_excess_radius(0.0, N, M) == 0.0 and bernoulli_excess_radius(0.3, 0, M) == 0.0  # нулевой радиус
