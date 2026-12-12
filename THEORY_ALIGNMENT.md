@@ -6,12 +6,18 @@
 
 Пунктов: {n}. в коде: {в_коде}, в коде, строже теории: {в_коде,_строже_теории}, измерено — не принято: {измерено__не_принято}, не в коде: {не_в_коде}, не применимо: {не_применимо}, удалено: {удалено}, не сверено: {не_сверено}
 
-## в коде (155)
+## в коде (161)
 
 Пункт теории реализован; якорь `файл::имя` существует в текущем коде.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| train_certified rotating holdout_seed | `hagi/models/optimal_lm.py::train_certified` | rotating holdout — модель движется по CE |
+| Contracts/AuditLedger spent exact | `hagi/core/memory/audit.py::AuditLedger.spend_anytime`, `hagi/core/memory/audit.py::AuditLedger.remaining` | remaining уменьшается ровно на α |
+| CortexFiber fiberParamCount | `hagi/models/optimal_lm.py::CortexFiber` | r*d < d² |
+| CortexFiber fiberPythagoras | `hagi/models/optimal_lm.py::CortexFiber` | энергия без cross-term |
+| CortexFiber IsOrthoCol | `hagi/models/optimal_lm.py::CortexFiber` | QR-консолидация UᵀU=I |
+| AuditLedger.lean audit_false_harm_bounded | `hagi/core/memory/audit.py::AuditLedger.verify_disjoint_and_clean` | через commit-гейт и `verify_disjoint_and_clean`; held-out диапазон не расходуется |
 | range_majorant_cross_term / majorant_rho_term_insufficient (при остатке rem, ‖rem‖ ≤ ρη²D диапазонный член равен η²ΣR²/8 + η³RΣρD/2 + B(ρη²D)²/2; член 2ρD²η² его не покрывает при η·R ≥ 4) | — | измерено на живом шаге (≤ η₀): условие η·R ≥ 4 выполнено на 9 шагах из 12; якобиан вдоль луча почти постоянен (R_max/R₀ = 1.00–1.07), так что «брать R, Var, M максимумом по отрезку» ничего не меняет; мажоранта с перекрёстным членом верна 12/12 против 11/12, но шаг короче втрое и сумма выигрыша 0.45 против 2.21 — в живой путь не включено без A/B на книге |
 | ComputeScaling / compute_scaling_lower_bound (минимум Σ cᵢ/nᵢ: nᵢ ∝ √cᵢ) | `hagi/selfdev/unified.py::_repair_bytes` | запасной режим (`REPAIR_SHARE` ≠ "wf"): доли ∝ √cᵢ; в живом пути включён минимакс |
 | rho_finite_points_insufficient (конечный набор точек остатка гарантии не даёт) | `hagi/models/optimal_lm.py::second_deriv_bound_on_ray` | измерено: замер ρ в 16 точках отрезка не исправляет занижение мажоранты; структурная граница второй производной (сетка 8 узлов, сходится к 32 узлам в пределах 4 %) на 5 шагах из 12 выше точечной ρ |
@@ -410,13 +416,12 @@
 | hybrid GPM + adaptive threshold | — | ZERO вызовов в production; теория остаётся pin-ом для mechanism-selector |
 | Мёртвый код без primes-anchors | `certificates.export_portable_certificates`, `genesis.ec_*`, `invention.WhileLoop*`, `core.adjacent_pairs`, `lm.save_rope`, `fabric.eval_mask` | 217 недостижимых строк; мосты с маркерами primes оставлены |
 
-## не сверено (284)
+## не сверено (279)
 
 Перенесено из прежней версии файла; якорь в текущем коде не найден (код прежних поколений либо якоря не было). Сверенным не считается.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
-| AuditLedger.lean audit_false_harm_bounded | — | через commit-гейт и `verify_disjoint_and_clean`; held-out диапазон не расходуется |
 | R223 — сертифицированная остановка со сменой рычага | — | LEVER_CHANGE 200→50→20 вместо повтора рычага; маржа 2% инженерная, не из формулы δ/n |
 | ALGORITHMS.md §14b audit ledger | — | построчный порт |
 | ALGORITHMS.md §9 router_regret_bound | — | eta=0.5, экспоненциальные веса со снапшотом; гарантия только regret, не снижение CE |
@@ -496,9 +501,6 @@
 | SoftmaxFix ce_loss_margin | — | margin-форма CE |
 | Dynamics/ControllerPolicy budget_allocation_dominance | — | бюджет доминирующему направлению |
 | Architecture/CascadeLeak cascade_leak_bound | — | pert_telescope + DepthExitCert |
-| CortexFiber IsOrthoCol | — | QR-консолидация UᵀU=I |
-| CortexFiber fiberPythagoras | — | энергия без cross-term |
-| CortexFiber fiberParamCount | — | r*d < d² |
 | Configuration config_storage_beats_dense | — | (N*r)*d < d*d в структуре fibers |
 | Configuration selector_never_flips_verdict | — | селектор не меняет вердикт |
 | Configuration switchable_beats_naive_dense | — | арифметика гипотезы N*r<d |
@@ -520,7 +522,6 @@
 | Cert/CertifiedArgmax strict 2ε-gap | — | 0 нарушений на 5000 испытаниях |
 | CertifiedArgmax certified_selection_slack | — | 0 нарушений |
 | CertifiedArgmax 3ε-форма | — | 2ε-конвенция |
-| Contracts/AuditLedger spent exact | — | remaining уменьшается ровно на α |
 | AuditLedger streamsDisjoint | — | полуинтервалы [lo, hi) не пересекаются |
 | AuditLedger floors | — | reject-drop / accept-rise |
 | AuditLedger finalTest | — | untouched init=false |
@@ -557,7 +558,6 @@
 | Growth/Ceilings gain_product_bound | — | ‖T2∘T1‖≤‖T2‖‖T1‖ |
 | Ceilings gain_stack_ceiling | — | q^L при per-layer ≤ q |
 | CapabilityLocal | — | α·C≤growGain ⟹ геометрический рост |
-| train_certified rotating holdout_seed | — | rotating holdout — модель движется по CE |
 | GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | — | разложение слияния точно |
 | GainDecomposition pairwise_variance_identity | — | тождество точно |
 | GammaDeficit γ_min=αC*/D̄ | — | якорь в текущем коде не найден |
