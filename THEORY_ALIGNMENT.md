@@ -6,12 +6,13 @@
 
 Пунктов: {n}. в коде: {в_коде}, в коде, строже теории: {в_коде,_строже_теории}, измерено — не принято: {измерено__не_принято}, не в коде: {не_в_коде}, не применимо: {не_применимо}, удалено: {удалено}, не сверено: {не_сверено}
 
-## в коде (153)
+## в коде (154)
 
 Пункт теории реализован; якорь `файл::имя` существует в текущем коде.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| ComputeScaling / compute_scaling_lower_bound (минимум Σ cᵢ/nᵢ: nᵢ ∝ √cᵢ) | `hagi/selfdev/unified.py::_repair_bytes` | запасной режим (`REPAIR_SHARE` ≠ "wf"): доли ∝ √cᵢ; в живом пути включён минимакс |
 | rho_finite_points_insufficient (конечный набор точек остатка гарантии не даёт) | `hagi/models/optimal_lm.py::second_deriv_bound_on_ray` | измерено: замер ρ в 16 точках отрезка не исправляет занижение мажоранты; структурная граница второй производной (сетка 8 узлов, сходится к 32 узлам в пределах 4 %) на 5 шагах из 12 выше точечной ρ |
 | remainder_bound_of_deriv2_on (остаток ≤ K·η²/2 при границе второй производной на отрезке) | `hagi/models/optimal_lm.py::second_deriv_bound_on_ray` | K̂ = max по сетке ‖J(θ+sηD)[D] − JD‖∞/(sη), ρ = K̂/(2‖D‖²); в основной путь не включено: на пробе не меняет шаг |
 | rho_endpoint_scheme_needs_monotone / remainder_point_insufficient_right (остаток на отрезке шага) | `hagi/models/optimal_lm.py::certified_step` | ρ — максимум по отрезку в шкале η₀ (конец шага и середина, если шаг правее η₀); шаг не правее η_cert; 12 из 12 шагов с гарантией, выигрыш 2.21 против 0.094 |
@@ -183,10 +184,10 @@
 | step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | `hagi/models/optimal_lm.py::certified_step` | на 12 шагах блока выигрыш ×25, но на 9 шагах мажоранта занижена: при η ≈ 2–3·η₀ шаг перелетает минимум вдоль луча (dirAction в конце шага меняет знак), а мажоранта стоит на dirAction в нуле; шаг оставлен не правее η_cert. Удлинение возможно только как испытательный шаг с приёмкой по фактическому убыванию (ArmijoAcceptance) — другой сертификат |
 | RoPE-изометрия + premise-форма | `hagi/models/lm.py::RopeAttentionByteLM` | CE 0.37 vs 0.031 hash-bag, recall 0/8; фронт для скейла |
 | Audit.lean aitken_exact | `AdaptiveScheduleLM.aitken_final` | предсказание расходится с финалом, траектория не строго геометрична |
-| LLRD | `` | монотонность lr по слоям |
-| NeuronAlloc | `` | та же КШ форма убывающей отдачи |
-| AnfCompose (f∘g∘h roundtrip) | `` | композиция ANF точна на всех 8 входах (n=3) |
-| AnfCompose stencil_guard_sound | `` | guard композиции = guard компонент проверен |
+| LLRD | — | монотонность lr по слоям |
+| NeuronAlloc | — | та же КШ форма убывающей отдачи |
+| AnfCompose (f∘g∘h roundtrip) | — | композиция ANF точна на всех 8 входах (n=3) |
+| AnfCompose stencil_guard_sound | — | guard композиции = guard компонент проверен |
 | Ensemble/Hoeffding twoGap_bounded | — | граница согласована с sampleComplexity DataToQuality |
 | Growth/RsiCriterion | — | критерий выполнен на живом forever (ρ≈1, ξ=prune < βC) |
 | Takeoff/elasticity_chain | — | ∏ (1+e_t)=1.0149 > 1 на живом росте, decay-ветка не активна |
@@ -221,14 +222,13 @@
 | ResidualSplit signMatrix_mul_self | — | S²=I |
 | FactorRank rank_le_nonnegRank | — | rank ≤ nn-rank численно |
 | Probability/FannesPinsker fannes_unconditional | — | 300/300 рандомизированных распределений |
-| HBRate η=(1−ρ)², β=ρ² | `` | momentum knob сертифицируем, не добавлен |
-| DirectionPacking Welch bound | `` | полный Welch — открытая итерация upstream |
-| ComputeScaling | `` | линейная пропорция Jeon–Van Roy |
-| SphericalDamping | `` | норма на сфере при демпфированном шаге |
-| SubspaceGrowth | `` | ранговый рост по порогу энергии 99% |
-| DREAM | `` | delay-recursion сходится при малом α |
-| Momentum momentumRate_char | `` | ρ²=qρ+β точно |
-| Ensemble/UniformCert | `` | 423/423 bound<1 |
+| HBRate η=(1−ρ)², β=ρ² | — | momentum knob сертифицируем, не добавлен |
+| DirectionPacking Welch bound | — | полный Welch — открытая итерация upstream |
+| SphericalDamping | — | норма на сфере при демпфированном шаге |
+| SubspaceGrowth | — | ранговый рост по порогу энергии 99% |
+| DREAM | — | delay-recursion сходится при малом α |
+| Momentum momentumRate_char | — | ρ²=qρ+β точно |
+| Ensemble/UniformCert | — | 423/423 bound<1 |
 | EnergyFlow quadraticVar, null-direction, logsumexp grad | — | численная сверка variance-form и β-конвенции, код не менялся |
 | EnergyFlow softmax_legendre_identity | — | identity 100/100 |
 | Landauer honest-ledger bound | — | форма bound согласована |
@@ -301,12 +301,14 @@
 | Рост 3 → 4 блоков | `HAGI_MAX_BLOCKS` | train 1536 с против ~560 при том же l_new; критерий роста — кандидат на пересмотр |
 | Окупаемость роста параметров (potential_reject_no_certificate) | `_maybe_grow` (`gain > margin + mem_cost`), `HAGI_MAX_BLOCKS`, `HAGI_WIDEN_MAX` | удвоение параметров не улучшило l_new (0.42 → 0.60), l_old −0.09 nat; A/B равных отрезков не запускался |
 
-## не в коде (49)
+## не в коде (52)
 
 Явной реализации нет; честная граница, а не дефект.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| ComputeScaling (оптимум a/m + b/n, пропорция √a : √b) в живом пути | — | ремонт забывания делит байты минимаксно (водонапорение, `hagi/selfdev/unified.py::_repair_bytes`, режим `REPAIR_SHARE = "wf"`), а не по сумме Σ cᵢ/nᵢ |
+| compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | — | нечего оценивать: гарантированная доля худшему домену выключена (`REPAIR_TOP_SHARE = 0`), отклонения от оптимума нет |
 | ALGORITHMS.md §9 thermostat_stop | — | фронт для внешнего цикла |
 | VilleMonitor / stitching_countable_ville | `hagi/core/memory/audit.py::snapshot` | формальный Ville-мост оставлен теории; anytime-инструмент — best-snapshot |
 | Certified early exit depth routing (+) | `floor_ladder` | только операциональный аналог; ранний выход из синтеза сознательно не применён |
