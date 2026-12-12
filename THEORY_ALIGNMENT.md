@@ -12,7 +12,7 @@
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
-| точные дубли доменов на входе (тот же отпечаток байтов) | `hagi/selfdev/unified.py::Unified.ingest` (`DEDUP_EXACT`) | замер по книге: 10 групп, 22 живых домена из 631, последние три приёма — трижды один текст; причина — множества просмотренных файлов живут в памяти процесса и пусты после перезапуска. Дубль живого домена пропускается без обучения и записи; повтор откатанного не затронут
+| точные дубли доменов на входе (тот же отпечаток байтов) | `hagi/selfdev/unified.py::Unified.ingest` (`DEDUP_EXACT`) |  |
 | train_certified rotating holdout_seed | `hagi/models/optimal_lm.py::train_certified` | rotating holdout — модель движется по CE |
 | Contracts/AuditLedger spent exact | `hagi/core/memory/audit.py::AuditLedger.spend_anytime`, `hagi/core/memory/audit.py::AuditLedger.remaining` | remaining уменьшается ровно на α |
 | CortexFiber fiberParamCount | `hagi/models/optimal_lm.py::CortexFiber` | r*d < d² |
