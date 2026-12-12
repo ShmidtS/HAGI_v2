@@ -2248,6 +2248,41 @@ def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Ten
     return float((-a_pos + db).sum() + eta * 4.0 * rho * D_sq)  # Σ_b(−A_b + ветвь) + 4ηρD²
 
 
+def second_deriv_bound_on_ray(model, logits_fn, params: list[t.Tensor], D: list[t.Tensor], X: t.Tensor, eta: float, n: int = 8) -> float:
+    """Граница второй производной логитов вдоль луча θ + s·D на отрезке [0, η] — структурная посылка остатка.
+
+    Диагностический замер, в основной путь шага не включён. K̂ = max по сетке s ∈ {1/n … 1} из
+    ‖J(θ + sηD)[D] − J(θ)[D]‖∞ / (s·η): скорость изменения якобиана вдоль луча в sup-норме по логитам.
+    Ей соответствует константа остатка в шкале certified_step ρ = K̂/(2·‖D‖²). Замер на 12 шагах блока:
+    сетка из 8 узлов сходится к 32 узлам в пределах 4 %; на 5 шагах из 12 структурная ρ выше точечной,
+    но на длину шага это не влияет — занижение мажоранты при удлинении вызвано не остатком, а перелётом
+    минимума вдоль луча. Касательная в промежуточных точках — тем же прямым режимом, что и JD в certified_step."""
+    from torch.autograd.forward_ad import dual_level, make_dual, unpack_dual  # прямой режим
+    kind, cont, keys = _slot(model, params)  # слот параметров
+    saved = [cont[k] for k in keys]  # прежние значения θ
+    try:  # с восстановлением
+        with dual_level():  # прямой режим в нуле
+            for k, p_, d_ in zip(keys, params, D): cont[k] = make_dual(p_, d_)  # пары (θ, D)
+            JD = unpack_dual(logits_fn(X)).tangent.detach()  # касательная в нуле: якобиан, умноженный на направление
+        K = 0.0  # максимум по сетке
+        for i in range(1, n + 1):  # узлы сетки
+            s_ = i / n; h = s_ * eta  # точка θ + h·D
+            with t.no_grad():  # переставить параметры в промежуточную точку
+                for p_, d_ in zip(params, D): p_.add_(d_, alpha=h)  # сдвиг на h·D
+            try:  # касательная в промежуточной точке
+                with dual_level():  # прямой режим
+                    for k, p_, d_ in zip(keys, params, D): cont[k] = make_dual(p_, d_)  # пары (θ + hD, D)
+                    Js = unpack_dual(logits_fn(X)).tangent.detach()  # касательная в промежуточной точке
+                K = max(K, float((Js - JD).abs().max()) / max(1e-30, h))  # скорость изменения якобиана
+            finally:  # всегда вернуть параметры в θ
+                with t.no_grad():  # без графа
+                    for p_, d_ in zip(params, D): p_.add_(d_, alpha=-h)  # назад в θ
+    finally:  # всегда
+        for k, v in zip(keys, saved): cont[k] = v  # вернуть слот
+        if kind == "block" and isinstance(cont, list): model.blocks[model.blocks.index(cont)] = tuple(cont)  # кортеж обратно
+    return K  # граница второй производной (sup-норма)
+
+
 def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.Tensor) -> dict:
     """Один шаг по антиградиенту с АНАЛИТИЧЕСКОЙ длиной из квадратичного мажоризатора.
 

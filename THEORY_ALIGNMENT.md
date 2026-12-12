@@ -6,12 +6,14 @@
 
 Пунктов: {n}. в коде: {в_коде}, в коде, строже теории: {в_коде,_строже_теории}, измерено — не принято: {измерено__не_принято}, не в коде: {не_в_коде}, не применимо: {не_применимо}, удалено: {удалено}, не сверено: {не_сверено}
 
-## в коде (151)
+## в коде (153)
 
 Пункт теории реализован; якорь `файл::имя` существует в текущем коде.
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| rho_finite_points_insufficient (конечный набор точек остатка гарантии не даёт) | `hagi/models/optimal_lm.py::second_deriv_bound_on_ray` | измерено: замер ρ в 16 точках отрезка не исправляет занижение мажоранты; структурная граница второй производной (сетка 8 узлов, сходится к 32 узлам в пределах 4 %) на 5 шагах из 12 выше точечной ρ |
+| remainder_bound_of_deriv2_on (остаток ≤ K·η²/2 при границе второй производной на отрезке) | `hagi/models/optimal_lm.py::second_deriv_bound_on_ray` | K̂ = max по сетке ‖J(θ+sηD)[D] − JD‖∞/(sη), ρ = K̂/(2‖D‖²); в основной путь не включено: на пробе не меняет шаг |
 | rho_endpoint_scheme_needs_monotone / remainder_point_insufficient_right (остаток на отрезке шага) | `hagi/models/optimal_lm.py::certified_step` | ρ — максимум по отрезку в шкале η₀ (конец шага и середина, если шаг правее η₀); шаг не правее η_cert; 12 из 12 шагов с гарантией, выигрыш 2.21 против 0.094 |
 | CertifiedLoop/CommitGate — Commit/Hold гейт поколения | `hagi/selfdev/loop.py::run_self_development` | COMMIT при superset + accuracy 1.0 + relief ≥ 2%, иначе HOLD/LEVER_CHANGE; телескоп CertStepGen без clamp |
 | AuditLedger.lean — AuditStream/AuditLedger | `hagi/selfdev/loop.py::ParallelLearner`, `hagi/selfdev/loop.py::_merge` | построчный порт; траты α и срезы disjoint; мост «α-трата → выигрыш пола» не заявляется |
@@ -178,7 +180,7 @@
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
-| step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | `hagi/models/optimal_lm.py::certified_step` | на 12 шагах блока выигрыш ×25, но на 9 шагах фактическое убывание меньше обещанного мажорантой; шаг оставлен не правее η_cert |
+| step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | `hagi/models/optimal_lm.py::certified_step` | на 12 шагах блока выигрыш ×25, но на 9 шагах мажоранта занижена: при η ≈ 2–3·η₀ шаг перелетает минимум вдоль луча (dirAction в конце шага меняет знак), а мажоранта стоит на dirAction в нуле; шаг оставлен не правее η_cert. Удлинение возможно только как испытательный шаг с приёмкой по фактическому убыванию (ArmijoAcceptance) — другой сертификат |
 | RoPE-изометрия + premise-форма | `hagi/models/lm.py::RopeAttentionByteLM` | CE 0.37 vs 0.031 hash-bag, recall 0/8; фронт для скейла |
 | Audit.lean aitken_exact | `AdaptiveScheduleLM.aitken_final` | предсказание расходится с финалом, траектория не строго геометрична |
 | LLRD | `` | монотонность lr по слоям |
