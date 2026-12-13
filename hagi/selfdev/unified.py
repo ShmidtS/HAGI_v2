@@ -2341,6 +2341,7 @@ class Unified:
                 if entry.get("rolled_back") or i + 1 >= len(bounds): continue  # пропустить
                 seg = v_pre[int(bounds[i]):int(bounds[i + 1])]  # окна домена
                 if len(seg) < self.ANCHOR_MIN_WINDOWS: continue  # пропустить
+                entry["drift_cum"] = float(entry.get("drift_cum") or 0.0) + (float(seg.mean()) - float(entry["gate_anchor"]) if entry.get("gate_anchor") is not None else 0.0)  # накопленный дрейф с прежней опорой не теряется (TO-CODE 21zx: tol_fixed_cumulative_unbounded)
                 entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_vec"] = None; entry["gate_anchor_reset"] = True  # скалярная опора на текущем состоянии (парная — достроится миграцией)
             self.domains["_anchor_rev"] = {"rev": rev, "resets": int(meta.get("resets") or 0) + 1, "domains": len(names)}  # запомнить уровень
             print(f"    [anchor] сброс опор: новый уровень кода {rev} (был {meta.get('rev')}), доменов {len(names)}", flush=True)  # печать

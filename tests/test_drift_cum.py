@@ -1,0 +1,20 @@
+# -*- coding: utf-8 -*-
+"""TO-CODE 21zx: при сбросе опор накопленный дрейф старого домена не теряется (drift_cum в записи книги)."""
+import os, sys  # окружение и путь
+os.environ.setdefault("HAGI_DEVICE", "cpu")  # без GPU
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # корень проекта
+import numpy as np  # массивы
+import hagi.selfdev.unified as U  # единая модель
+
+
+def test_reset_keeps_cumulative_drift(monkeypatch, tmp_path):  # сброс опор
+    monkeypatch.setattr(U, "_code_rev", lambda: "rev-B")  # новый уровень кода
+    u = U.Unified.__new__(U.Unified)  # без конструктора
+    u.domains = {"d1": {"gate_anchor": 1.0, "ce": 1.0}, "_anchor_rev": {"rev": "rev-A", "resets": 1}}  # опора 1.0, прежний уровень
+    u.ANCHOR_RESET = 1; u.ANCHOR_MIN_WINDOWS = 4; u.PAIRED_MIGRATE_PER_CALL = 0  # настройки
+    u._vec_names = ["d1"]; u._vec_bounds = [0, 8]  # раскладка
+    u._backfill_gate_anchors(np.full(8, 1.6))  # текущая CE 1.6: дрейф +0.6
+    assert abs(u.domains["d1"]["drift_cum"] - 0.6) < 1e-9 and u.domains["d1"]["gate_anchor"] == 1.6 and u.domains["_anchor_rev"]["resets"] == 2  # дрейф накоплен, опора на текущем
+    u.domains["_anchor_rev"] = {"rev": "rev-A"}  # снова «другой уровень»
+    u._backfill_gate_anchors(np.full(8, 1.3))  # текущая CE 1.3: дрейф −0.3 относительно НОВОЙ опоры
+    assert abs(u.domains["d1"]["drift_cum"] - 0.3) < 1e-9  # накопленный: +0.6 − 0.3
