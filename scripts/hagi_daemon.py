@@ -17,7 +17,7 @@
 from __future__ import annotations  # отложенные аннотации
 import json  # строки JSON
 import os  # окружение
-import socket  # TCP
+import socket  # сокеты: TCP-соединение с резидентом
 import sys  # аргументы
 import threading  # блокировка команд
 import time  # время
@@ -108,7 +108,7 @@ def cycle_running() -> bool:  # идёт ли рабочий цикл (втор�
 def serve() -> None:  # резидентный режим: слушать команды
     writer = not cycle_running()  # писатель, если цикл не идёт
     res = Resident(writer)  # загрузить книгу в память
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)  # TCP
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)  # TCP-сокет (IPv4, потоковый)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # быстрый перезапуск
     srv.bind(("127.0.0.1", PORT)); srv.listen(4)  # только локальный
     print("hagi daemon: port %d mode %s %s" % (PORT, ("writer" if writer else "reader"), json.dumps(res.status(), ensure_ascii=False)), flush=True)  # готовность

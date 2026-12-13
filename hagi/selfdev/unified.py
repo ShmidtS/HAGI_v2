@@ -160,6 +160,7 @@ ADMIT_MEM_COST = float(os.environ.get("HAGI_ARCH_LAMBDA", "0.10"))  # цена �
 USE_GPM = os.environ.get("HAGI_GPM", "1") == "1"  # защита GPM от забывания: градиент и шаг не заходят в подпространство входов старых доменов; включена по умолчанию
 TAIL_MEAN_SLACK = float(os.environ.get("HAGI_TAIL_SLACK", "inf"))  # допуск роста средней CE на хвостах книги (в натах); inf — гейт выключен. Замер на книге 4 доменов: со срабатыванием (0.02) лучший итог 0.804, без него 0.766 — гейт не принят
 FIBER_MIN_GAIN = 0.01  # минимальный выигрыш волокна на отложенной части домена, ноль и меньше — отказ
+FIBER_ON_ROLLBACK = os.environ.get("HAGI_FIBER_ON_ROLLBACK", "1") == "1"  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
 
 def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
     """Чередовать байты нового домена с повтором старых; последние 20% нового — чистым хвостом.
@@ -705,23 +706,24 @@ class Unified:
         entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
         entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному
         entry["trunk_stalled"] = bool(stalled); entry["trunk_mask_k"] = int(self.model.trunk_mask_k)  # флаг остановки ствола и применённая K
+        # Волокно — знания ВНЕ ствола: ствол не меняется => вред старым доменам 0 по построению.
+        # Поэтому подгоняется и для ОТКАТАННОГО домена (TO-CODE 21zz: 889 откатов с обученным CE 0.48 против 3.55
+        # после отката; замер 29 последних откатов, ранг 8, сертификат на отложенных 20%): выигрыш 0.09-2.36 нат,
+        # выборочная нижняя граница > 0 у 29 из 29 (медиана 0.53). Клип c=0.1 здесь неприменим: член 2cL/n ~ 0.27 при n=625.
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): волокно домена — знания вне ствола
-            from hagi.models.optimal_lm import fit_domain_fiber  # обучение волокна на замороженных активациях
             if getattr(self, "fibers", None) is None:  # банка ещё нет
                 self.fibers = {}  # пустой банк
-            if not regression:  # домен принят
-                from hagi.models.optimal_lm import eval_with_fiber  # кросс-энтропия ствола с волокном и без него
-                cut_f = int(len(data) * 0.8)  # граница: 80% — обучение волокна, 20% — проверка
-                fib = fit_domain_fiber(self.model, data[:cut_f], rank=8, seed=len(self.fibers))  # кандидат в волокна (ствол не меняется)
-                # Гейт приёма: волокно хранится, только если на ОТЛОЖЕННОЙ части домена оно лучше
-                # ствола без него. Замер: без гейта волокно ухудшало отложенную кросс-энтропию
-                # (код 1.974 -> 2.080, текст 1.637 -> 1.724), т.е. было балластом в 4 928 параметров.
-                _v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); _v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части: ствол без волокна и с ним
-                ce_wo, ce_w = float(_v_wo.mean()), float(_v_w.mean())  # средние
-                _gain = float((_v_wo - _v_w).mean()); _lower = paired_gain_lcb(_v_wo - _v_w, c=0.1, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная граница с априорным клипом c = 0.1 (TO-CODE 21zj, исправление primes): живой замер 6 доменов, n = 188–1229, выигрыш 0.09–0.83 нат, ∣d∣ до 2.0 — нижняя граница с c = 0.1 (0.058–0.759) не меньше выборочной EB (0.059–0.764), вердикты те же; c = 1 давал член 0.23 нат при малых n (d7aa853)
-                entry["fiber_gate"] = {"gain": round(_gain, 4), "lower": round(_lower, 4), "n": int(len(_v_wo))}  # диагностика
-                if _lower > FIBER_MIN_GAIN:  # волокно полезно на невиденных байтах — сертифицированно
+            if not regression:  # домен принят стволом
+                fib = self._gate_fiber(source, data, entry)  # кандидат в волокно (ствол не меняется); None — не прошёл гейт
+                if fib is not None:  # волокно полезно на невиденных байтах — сертифицированно
                     self.fibers[source] = fib  # принять в банк
+            elif rolled_back and FIBER_ON_ROLLBACK and len(data) >= 4096:  # домен откатан гейтом вреда: выученное спасти волокном (ствол уже откатан — вред старым 0)
+                fib = self._gate_fiber(source, data, entry, sampled=True)  # сертификат выборочной EB (клип неприменим при n ~ 625)
+                if fib is not None:  # волокно сертифицировано на отложенной части
+                    self.fibers[source] = fib  # принять в банк: домен жив со своим волокном
+                    entry["ce"] = self._fiber_ce(data, fib)  # CE домена = ствол ⊕ волокно
+                    entry["accept_via"] = "fiber"; entry["rolled_back"] = False; rolled_back = False  # домен принят: знания хранятся волокном
+
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): защитить активации домена в GPM
             from hagi.models.optimal_lm import update_gpm_bases  # обновление базисов
             if getattr(self.model, "gpm_left", None) is None:  # базисов ещё нет
@@ -1770,12 +1772,15 @@ class Unified:
                 _cand = float(np.clip(_d_now, -1.0, 1.0).mean()) - _t_now - _r_now - mem_cost  # нижняя граница выигрыша минус хвост, радиус и цена памяти
             if _crit < best_ce:  # улучшение критерия
                 best_ce = c  # новая лучшая
-                best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # копия лучших параметров
+                if GROW_SELECT != "cand":  # при отборе по нижней границе best_blk пишет только cand-ветка (TO-CODE 21zv, доп.): иначе CE-ветка перезаписывала его состоянием с меньшей нижней границей
+                    best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # копия лучших параметров
                 stall = (0 if (gain_now - prev_gain) > margin else stall + 1) if not GROW_BEST_ON_TRAIN else 0  # прирост значим — сброс; иначе счётчик (при панели — любой прирост панели сбрасывает: holdout выбор не делает)
                 prev_vec = vec_now.copy()  # новое лучшее состояние — точка отсчёта следующего прироста
-            if GROW_SELECT == "cand" and _cand is not None and _cand > _best_cand and c < before:  # состояние с меньшим gain, но меньшим разбросом даёт приём там, где текущее нет
-                _best_cand = _cand; best_ce = c; best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшее по нижней границе
             else:  # не улучшилось
+                stall += 1  # шаг без улучшения
+
+            if GROW_SELECT == "cand" and _cand is not None and _cand > _best_cand and c < before:  # состояние с меньшим gain, но меньшим разбросом даёт приём там, где текущее нет
+                _best_cand = _cand; best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшее по нижней границе
                 stall += 1  # шаг без улучшения
             prev_gain = max(prev_gain, gain_now)  # лучший выигрыш до сих пор
         with _t.no_grad():  # без градиентов
@@ -2169,11 +2174,41 @@ class Unified:
                 _a, _b = bounds[_i], bounds[_i + 1]; _dev = getattr(self.model, "device", "cpu")  # срез домена и устройство
                 self._revoke_harmful_adapter(_nm, _all[_a:_b].copy(), self._adapter_val_ce(_bank._adapters[_nm], t.as_tensor(Xs[_i], dtype=t.long, device=_dev), t.as_tensor(ys[_i][:_b - _a], dtype=t.long, device=_dev)).astype(np.float64), _all[_a:_b])  # волокно, которое вредит своему домену, отзывается (стирал CE без волокна); _all = CE с волокном
                 # (CE с волокном записывается в _all[_a:_b] внутри отзыва волокна: либо волокно, либо ствол)
+        _fibs = getattr(self, "fibers", None) or {}  # банк волокон CortexFiber
+        _fib_i = [_i for _i, _nm in enumerate(names_in) if (self.domains.get(_nm) or {}).get("accept_via") == "fiber" and _nm in _fibs]  # домены, принятые волокном при откате (21zz)
+        if _fib_i:  # их CE = ствол ⊕ волокно (как в записи книги): иначе гейты вреда видели бы CE ствола без знаний домена
+            with t.no_grad():  # без градиентов
+                for _i in _fib_i:  # по доменам с волокном
+                    _X = t.as_tensor(Xs[_i], dtype=t.long, device=dev); _y = t.as_tensor(ys[_i], dtype=t.long, device=dev)  # те же окна сетки гейта
+                    _lg = self.model.logits(_X)  # логиты ствола + словарь — тот же путь, что у вектора гейта
+                    _lg = _lg + _fibs[names_in[_i]].logits_delta(self.model._rms(self.model.forward_hidden(_X), self.model.g_out), _X)[:, -1, :]  # волокно домена — добавка по последней позиции
+                    _a, _b = bounds[_i], bounds[_i + 1]  # срез домена
+                    _all[_a:_b] = t.nn.functional.cross_entropy(_lg, _y, reduction="none").double().cpu().numpy()  # CE с волокном
+                    self.domains[names_in[_i]]["gate_ce_fiber"] = round(float(_all[_a:_b].mean()), 5)  # диагностика: CE домена с волокном на сетке гейта
         self._last_vec_trunk = _all_tr  # вектор ствола (тот же проход) — для _trunk_only_ce
         for _i2, _nm2 in enumerate(names_in):  # по вошедшим в вектор доменам  # текущая CE домена на сетке гейта — сигнал хвоста для повтора при следующем приёме
             _e2 = self.domains.get(_nm2)  # запись домена
             if _e2 is not None and int(bounds[_i2 + 1]) > int(bounds[_i2]): _e2["gate_ce"] = round(float(_all[int(bounds[_i2]):int(bounds[_i2 + 1])].mean()), 5)  # средняя CE на сетке гейта
         return list(self._vec_names), _all  # имена доменов (реально вошедших) и вектор с волокнами (баг: прежде возвращалась склейка vec — правка волокон терялась)
+
+    def _gate_fiber(self, source: str, data: bytes, entry: dict, sampled: bool = False):  # кандидат в волокно и его гейт; None — не прошёл
+        """Волокно хранится, только если на ОТЛОЖЕННОЙ части домена оно лучше ствола без него.
+        Замер без гейта: отложенная CE 1.974 -> 2.080 (код), 1.637 -> 1.724 (текст) — балласт 4 928 параметров.
+        sampled=False: априорный клип c = 0.1 (замер 6 доменов: не меньше выборочной EB, вердикты те же).
+        sampled=True (откат): выборочная EB — член клипа 2cL/n ~ 0.27 при n = 625 больше выигрыша (21zz)."""
+        from hagi.models.optimal_lm import fit_domain_fiber, eval_with_fiber  # обучение волокна и CE ствола с волокном и без
+        cut_f = int(len(data) * 0.8)  # граница: 80% — обучение волокна, 20% — проверка
+        fib = fit_domain_fiber(self.model, data[:cut_f], rank=8, seed=len(self.fibers))  # кандидат (ствол не меняется)
+        v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части
+        d = v_wo - v_w  # парная разность (> 0 — волокно лучше)
+        gain = float(d.mean())  # средний выигрыш
+        lower = gain - paired_margin_eb(d, n_states=1, delta=self.ANCHOR_ALPHA) if sampled else paired_gain_lcb(d, c=0.1, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная нижняя граница
+        entry["fiber_gate"] = {"gain": round(gain, 4), "lower": round(float(lower), 4), "n": int(len(v_wo)), "sampled": bool(sampled)}  # диагностика
+        return fib if float(lower) > FIBER_MIN_GAIN else None  # сертифицированно полезно — принять
+
+    def _fiber_ce(self, data: bytes, fib) -> float:  # CE домена = ствол ⊕ волокно, по окнам всего домена
+        from hagi.models.optimal_lm import eval_with_fiber  # CE ствола с волокном
+        return float(eval_with_fiber(self.model, data, fib, window=64).mean())  # среднее по окнам
 
     def _tail_ce(self, data: bytes, n: int = 8192) -> float | None:  # CE на хвосте байтов (последние n)
         """Кросс-энтропия модели на окнах из последних n байтов потока (без обучения; через

@@ -1741,10 +1741,10 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
     bx = t.as_tensor(np.stack([arr[s: s + 64] for s in starts]), dtype=t.long, device=model.device)  # форма: окна, 64
     acts: dict[int, t.Tensor] = {}  # входы матриц
     acts_out: dict[int, t.Tensor] = {}  # выходные активации (для правых базисов)
+    names = {id(p): n for n, p in model.__dict__.items() if isinstance(p, t.nn.Parameter)}  # id -> имя; строится ДО forward_seq (TO-CODE 21zw доп. 5): после blocks.pop() id освобождённого параметра переиспользуется новым, и карта, собранная позже, дала бы чужое имя
     with t.no_grad():  # без графа
         model.forward_seq(bx, capture=acts)  # собрать (forward_seq передаёт словарь в forward_hidden и добавляет h_out под ключом −1)
         acts_out[id(model.emb)] = acts.pop(-1)  # h_out — вход читающей стороны emb
-    names = {id(p): n for n, p in model.__dict__.items() if isinstance(p, t.nn.Parameter)}  # id -> имя
     import os as _os  # переменные окружения
     if right_names is None:  # не задано явно
         right_names = ("emb",) if _os.environ.get("HAGI_GPM_RIGHT", "0") == "1" else ()  # по умолчанию выключено
