@@ -38,7 +38,10 @@ def test_rollback_restores_weights_blocks_and_bypass(tmp_path, monkeypatch):
     new = bytes(range(128, 200)) * 300  # новый домен — другой алфавит
     u.ingest("new_dom", new, epochs=1)  # приём с последующим откатом
     assert u.domains["new_dom"].get("regression") is True  # гейт сработал
-    assert u.domains["new_dom"].get("rolled_back") is True  # домен помечен откатанным
+    _e = u.domains["new_dom"]  # запись домена
+    assert _e.get("accept_via") in (None, "fiber") and _e.get("rolled_back") is (_e.get("accept_via") != "fiber")  # домен либо откатан, либо спасён волокном при откате (TO-CODE 21zz): ствол в обоих случаях откатан
+    if _e.get("accept_via") == "fiber":  # спасён волокном: знания — вне ствола
+        assert "new_dom" in u.fibers and (_e.get("fiber_gate") or {}).get("lower", 0.0) > U.FIBER_MIN_GAIN  # волокно в банке с прошедшим сертификатом
     assert len(u.model.blocks) == nblocks  # блоки — как до приёма
     cur = dict(zip(u.model.param_names(), u.model.params()))  # текущие по именам
     assert all(t.equal(cur[n], w) for n, w in zip(names, weights))  # веса побитово

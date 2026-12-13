@@ -777,7 +777,7 @@ class Unified:
                 if _protected: self.model.sync_device(); print("    GPM protect: " + ", ".join(_protected), flush=True)  # перенос базисов на устройство и печать
         entry["regression"] = bool(regression)  # записать флаг регрессии
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
-        if (rolled_back or accept_ad is not None) and not entry.get("reused_negative"):  # ствол доказал отрицательное (откат или приём через волокно): запомнить, чтобы не повторять train при тех же данных
+        if (_trunk_rolled or accept_ad is not None) and not entry.get("reused_negative"):  # ствол доказал отрицательное (откат или приём через волокно; спасение волокном при откате — 21zz — сертификат ствола не отменяет)локно): запомнить, чтобы не повторять train при тех же данных
             _neg = _neg_load()  # свежий реестр (мог измениться)
             _neg[neg_key] = {"rolled_back": True, "code_rev": _code_rev(), "regression": bool(regression), "ce": entry.get("ce"), "worst_growth": entry.get("worst_growth"), "worst_name": entry.get("worst_name"), "rep": {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in (reps[-1] if reps else {}).items() if isinstance(v, (int, float, str, bool, type(None)))}, "time": time.time()}  # вердикт и его причины
             if len(_neg) > 512:  # предел реестра
