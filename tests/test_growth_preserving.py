@@ -77,3 +77,29 @@ def test_safe_head_step_never_raises_token_ce():  # сертифицирован
     res2 = safe_head_step(m, X, y2)  # попытка
     assert bool(t.equal(m.b_out.detach(), old)) or res2["applied"]  # либо шаг не сделан (смещение прежнее), либо сделан безопасно
     assert res2["applied"] or res2["reason"] == "per_token_conflict", res2  # причина отказа — конфликт токенов
+
+
+def test_anchor_worst_is_measured_without_ingest_cache(tmp_path, monkeypatch):  # якорь роста измеряется и без кэша ingest
+    """Регресс (живая книга: 42 из 175 HOLD_ANCHOR с anchor_worst = None): имена доменов «после» читались из
+    self._vec_names ПОСЛЕ возврата атрибутов ingest'у (0 имён против вектора из 24 доменов), а границы «до» —
+    из границ ingest'а, которых без кэша нет. Итог: _common пуст, anchor_worst = inf, veto без замера.
+    Ожидание: при старых доменах anchor_worst — число (наихудший прирост среднего CE старших), не None."""
+    import hagi.selfdev.unified as U  # цикл
+    monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # песочница
+    monkeypatch.setenv("HAGI_ARCH", "optimal")  # причинная модель
+    monkeypatch.setattr(U.Unified, "ARCH", "optimal")  # атрибут класса
+    u = U.Unified()  # новая модель
+    rng = np.random.default_rng(0)  # генератор
+    data = bytes(rng.integers(0, 256, 6000, dtype=np.uint8).tolist())  # байты нового домена
+    old = {"o%d" % i: bytes(rng.integers(0, 256, 3000, dtype=np.uint8).tolist()) for i in range(3)}  # три старых домена
+    for nm, b in old.items():  # записать старые
+        u.domains[nm] = {"ce": 3.0}  # принятые, с CE
+    u._domain_bytes = lambda s, e: old.get(s, data)  # байты по имени
+    u.model.train_optimal(data[:2000], epochs=1, batch=8, seq_len=u.model.k, seed=0)  # чуть обучить ствол
+    for a in ("_last_vec", "_vec_names", "_vec_bounds"):  # кэша ingest НЕТ — как в живом цикле при сбросе
+        if hasattr(u, a): delattr(u, a)  # снять
+    u.GROW_BLOCKS = 4; u.GROW_WARM_STEPS = 3  # короткий прогрев
+    r = u._maybe_grow("new", data)  # рост без кэша
+    assert "anchor_worst" in r, r  # поле есть в любом исходе
+    assert r["anchor_worst"] is not None, r  # измерено, а не «несравнимо»: старые домены есть
+    assert np.isfinite(float(r["anchor_worst"])), r  # конечное число

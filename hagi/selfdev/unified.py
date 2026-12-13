@@ -141,6 +141,7 @@ def _neg_save(d: dict[str, Any]) -> None:  # записать реестр ат�
 ADAPTER_MIN_GAIN = 0.005  # минимальный парный выигрыш адаптера: нижняя граница выигрыша должна превысить 0.005
 # Почему 0.005, а не цена байтов по MDL (lambda*dB = 8*ln2/N * 384 Б = 2.6e-5 ната при N = 78 МБ): адаптер — это 384 байта на домен, хранящиеся в книге вечно (336 адаптеров = 129 КБ). Код требует ощутимой отдачи за постоянное хранение, как и ADMIT_MEM_COST за слот блока: порог строже теории в ~190 раз, то есть это запас (5% радиуса при 4096 окнах), а не второй противоречащий порог — код не пропускает ничего из запрещённого теорией.
 # Что этот пол означает: MDL-цена вечных байт адаптера на эффективном объёме N_eff = 8*ln2*dB/floor = 426 КБ, то есть на горизонте ДВУХ приёмов (размер приёма 218 КБ). Принцип: адаптер должен окупить свои байты за два следующих приёма, а не за один архив книги. Горизонт один приём дал бы 0.0098, три — 0.0033.
+GROW_MIX_OLD = float(os.environ.get("HAGI_GROW_MIX_OLD", "0.0"))  # доля окон СТАРЫХ доменов в батче прогрева блока (TO-CODE 21zl, дополнение): certified_step сертифицирует убывание на батче, на смеси это (1−w)·g_new − w·h_old ≥ D > 0 — блок учится с ценой за старые; 0 — прежний батч только нового домена
 ADAPTER_VAL_WINDOWS = int(os.environ.get("HAGI_ADAPTER_VAL", "4096"))  # не более стольких проверочных окон на оценку адаптера (0 — все)
 ADMIT_MEM_COST = float(os.environ.get("HAGI_ARCH_LAMBDA", "0.10"))  # цена памяти при приёме блока роста: нат CE на единицу доли параметров (λ_B в правиле приёма) — ЕДИНАЯ с ценой битов Ψ₄ (HAGI_ARCH_LAMBDA, 659ba5a; TO-CODE 14f: при λ_B = 0.10 гейт gain >= 0.1·δB); прежняя калибровка 1.0 (полезный блок 0.57 ната при доле 0.30) относилась к большим блокам: текущие блоки 6 % параметров дают сертифицированный gain 0.006–0.028 нат против цены 0.061 — рост блоков был недостижим
 # Почему 1.0, а не цена байтов по MDL (λ = 8·ln2/N, как у цены опоры): блок платит за СЛОТ, а не за байты. Слотов роста всего GROW_BLOCKS = 2 (остальные два из MAX_BLOCKS = 4 — резерв ремонта), поэтому цена слота обязана быть высокой.
@@ -1646,9 +1647,26 @@ class Unified:
         # расширение — пока фактическое убывание положительно. Число шагов, lr и эпох НЕТ:
         # остановка — когда прирост лучшего holdout-выигрыша за шаг не превышает свою границу Бернштейна.
         _lv_save = (getattr(self, "_last_vec", None), getattr(self, "_vec_names", None), getattr(self, "_vec_bounds", None))  # одноразовый кэш ingest не портить: замер veto ниже пишет те же атрибуты
-        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=24)))  # CE старых доменов (до 24) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
+        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=24)))  # CE старых доменов (до 24) ДО прогрева: кэш ingest того же домена либо свежий замер; None — старых нет
+        _anchor_b_pre = list(getattr(self, "_vec_bounds", []))  # границы доменов в векторе «до»: атрибуты _vec_* сейчас соответствуют _anchor_pre (кэш ingest либо свежий замер); прежде границы «до» брались из _lv_save[2] — границ ingest'а, которых нет при отсутствии кэша, и все домены пропускались (veto «несравнимо»)  # CE старых доменов (до 24) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
         _sigma_old = (float(_np.std(_np.asarray(_anchor_pre, dtype=float))) if (_anchor_pre is not None and len(_anchor_pre) > 1) else None)  # σ окна CE старых доменов ДО роста (TO-CODE 21zg: замер шума якоря — единственное непроверенное допущение «шум не объясняет HOLD_ANCHOR»)
         best_ce, best_blk = before, {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшая CE = before; копия параметров блока
+        _old_sets = []  # окна старых доменов для смеси прогрева (TO-CODE 21zl): из якорной выборки — фиксированная панель ранних/средних/поздних доменов
+        if GROW_MIX_OLD > 0.0:  # смесь включена
+            _cand_old = [nm for j, nm in enumerate(getattr(self, "_vec_names", [])) if j + 1 < len(getattr(self, "_vec_bounds", [])) and int(self._vec_bounds[j + 1]) - int(self._vec_bounds[j]) >= 32 and not (self.domains.get(nm) or {}).get("rolled_back")]  # старые домены якорного замера (те же окна, что судят якорь): принятые, ≥ 32 окон
+            _rngp = _np.random.default_rng(3)  # зерно отбора панели
+            for _dn in (_rngp.choice(_cand_old, min(16, len(_cand_old)), replace=False).tolist() if _cand_old else []):  # до 16 случайных старых доменов
+                if _dn == source or _dn not in self.domains:  # новый и отсутствующие не годятся
+                    continue  # пропустить
+                _db = self._domain_bytes(_dn, self.domains[_dn])  # байты старого домена
+                _dn_len = len(_db) - m.k - 1  # число начал
+                if _dn_len < m.k + 2:  # короткий
+                    continue  # пропустить
+                _di = _np.frombuffer(_db, dtype=_np.uint8).astype(_np.int64)  # индексы
+                _dp = _np.random.default_rng(5).integers(m.k, _dn_len, 64)  # 64 случайных начала (зерно 5)
+                _dr = _t.as_tensor(_di, dtype=_t.long, device=m.device)  # тензор байтов
+                _old_sets.append((_dr[_t.as_tensor(_dp, dtype=_t.long, device=m.device)[:, None] + _t.arange(m.k, device=m.device)[None, :]], _dr[_t.as_tensor(_dp, dtype=_t.long, device=m.device) + m.k]))  # пара (окна, ответы)
+            self._grow_mix_report = {"old_domains": len(_old_sets), "old_windows": int(sum(len(q) for _, q in _old_sets))}  # диагностика
         n_eval = 1  # число состояний блока, оценённых на отложенной выборке
         _cs = [0, 0]  # счётчик сертифицированных шагов: [вызвано, принято с фактическим ΔE > 0] (TO-CODE 17p: CertStep sound — принят ⇔ pass)
         tr = _np.arange(m.k, cut)  # обучающие начала: [k, cut)
@@ -1660,6 +1678,14 @@ class Unified:
             _warm_steps += 1  # шаг прогона
             sel = rng.choice(tr, min(64, len(tr)), replace=False)  # до 64 различных начал
             Xb, yb = batch(sel)  # батч
+            if GROW_MIX_OLD > 0.0 and _old_sets:  # смесь: к окнам нового — окна старых доменов (доля w по числу окон); сертификат шага тогда включает вред старым
+                _n_old = int(round(len(sel) * GROW_MIX_OLD / max(1e-9, 1.0 - GROW_MIX_OLD)))  # столько старых окон нужно к len(sel) новым
+                _Xo = []; _yo = []  # накопители старых окон
+                while sum(len(q) for q in _yo) < _n_old:  # добрать до квоты (циклы по доменам)
+                    _Xs, _ys = _old_sets[int(rng.integers(0, len(_old_sets)))]  # случайный старый домен
+                    _pi = rng.integers(0, len(_ys), min(len(_ys), _n_old))  # случайные начала в нём
+                    _Xo.append(_Xs[_pi]); _yo.append(_ys[_pi])  # добавить
+                Xb = _t.cat([Xb] + _Xo)[: len(sel) + _n_old]; yb = _t.cat([yb] + _yo)[: len(sel) + _n_old]  # смешанный батч ровно нужного размера
             r = certified_step(m, m.logits, blk_params, Xb, yb)  # сертифицированный шаг (η* из теории)
             _cs[0] += 1; _cs[1] += int(bool(r.get("gain", 0.0) > 0.0))  # учёт: шаг реально снизил CE батча
             if r["eta"] <= 0.0:  # направления нет — блок в нуле
@@ -1704,16 +1730,18 @@ class Unified:
         mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
         mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
         _r_post = self._old_domains_ce_vec(exclude=source, max_domains=24, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
+        _pn_post, _pb_post = ((list(_r_post[0]), list(getattr(self, "_vec_bounds", []))) if (_r_post is not None and _r_post[0] is not None and _r_post[1] is not None) else ([], []))  # имена/границы ПОСЛЕ — из замера роста: ниже атрибуты возвращаются ingest'у, и self._vec_names перестаёт соответствовать _anchor_post (42 из 175 HOLD_ANCHOR живой книги — veto «несравнимо» без замера: имена 0 против вектора из 24 доменов)
         for _nm, _vl in zip(("_last_vec", "_vec_names", "_vec_bounds"), _lv_save):  # вернуть атрибуты ingest как были (отсутствовавшие — удалить)
             (setattr(self, _nm, _vl) if _vl is not None else (delattr(self, _nm) if hasattr(self, _nm) else None))  # восстановить либо снять
-        _pn = list(getattr(self, "_vec_names", [])); _pb = list(getattr(self, "_vec_bounds", []))  # имена/границы ПОСЛЕ (замер 8 доменов)
+        _pn, _pb = _pn_post, _pb_post  # имена/границы ПОСЛЕ — от того же замера, что и вектор
         _common = [j for j, nm in enumerate(_pn) if nm in _anchor_names]  # домены, измеренные и до, и после
         _aw = []  # рост по общим доменам
         for j in _common:  # по общим
-            _i0 = _anchor_names.index(_pn[j]); _b0 = _lv_save[2] if isinstance(_lv_save[2], (list, tuple)) else None; _lo0, _hi0 = ((_b0[_i0], _b0[_i0 + 1]) if (_b0 is not None and len(_b0) > _i0 + 1) else (None, None))  # границы «до»
+            _i0 = _anchor_names.index(_pn[j]); _b0 = _anchor_b_pre; _lo0, _hi0 = ((_b0[_i0], _b0[_i0 + 1]) if (_b0 is not None and len(_b0) > _i0 + 1) else (None, None))  # границы «до»
             if _lo0 is None or _hi0 - _lo0 < 1 or _pb[j + 1] - _pb[j] < 1: continue  # нет границ либо пустой сегмент (Mean of empty slice -> NaN)
             if _hi0 > len(_anchor_pre) or _pb[j + 1] > len(_anchor_post): continue  # вектор короче своих границ (несогласованный замер): NaN в max давал ложный veto (live-цикл 09.12: 2 предупреждения)
             _aw.append(float(_anchor_post[_pb[j]:_pb[j + 1]].mean() - _anchor_pre[_lo0:_hi0].mean()))  # рост среднего CE домена
+        _arho = [float(paired_margin_eb(np.asarray(_anchor_post[_pb[j]:_pb[j + 1]], dtype=float) - np.asarray(_anchor_pre[_anchor_b_pre[_anchor_names.index(_pn[j])]:_anchor_b_pre[_anchor_names.index(_pn[j]) + 1]], dtype=float), n_states=max(1, len(_common)), delta=self.ANCHOR_ALPHA)) for j in _common if (_anchor_b_pre is not None and len(_anchor_b_pre) > _anchor_names.index(_pn[j]) + 1 and _pb[j + 1] <= len(_anchor_post) and _anchor_b_pre[_anchor_names.index(_pn[j]) + 1] <= len(_anchor_pre))]  # ρ_d (TO-CODE 21zl, уточнение): радиус переноса «выборка → сетка» — парный EB разности «после − до» по окнам старого домена; max и медиана рядом с anchor_worst
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
@@ -1721,10 +1749,10 @@ class Unified:
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
             m.blocks.pop()                    # не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
-                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
+                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
         return {"status": "GROW", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
                 "ce_before": round(before, 4), "ce_after": round(after, 4),  # ... CE до/после с 4 знаками ...
-                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
+                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
                 "params": sum(q.numel() for q in m.params())}  # ... и число параметров
 
     def _live_adapter(self, domain: str | None):
