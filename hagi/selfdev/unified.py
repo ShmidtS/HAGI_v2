@@ -2157,6 +2157,8 @@ class Unified:
                     _a, _b = bounds[_i], bounds[_i + 1]  # срез домена
                     _all[_a:_b] = t.nn.functional.cross_entropy(_lg, _y, reduction="none").double().cpu().numpy()  # CE с волокном
                     self.domains[names_in[_i]]["gate_ce_fiber"] = round(float(_all[_a:_b].mean()), 5)  # диагностика: CE домена с волокном на сетке гейта
+                    self._revoke_harmful_fiber(names_in[_i], _all_tr[_a:_b], _all[_a:_b])  # волокно привязано к h ствола: после его дрейфа сертификат недействителен — мерим вред здесь же (TO-CODE 220b)
+                    _all[_a:_b] = self._fiber_vec_after_revoke.get(names_in[_i], _all[_a:_b])  # после отзыва домен мерится стволом
         self._last_vec_trunk = _all_tr  # вектор ствола (тот же проход) — для _trunk_only_ce
         for _i2, _nm2 in enumerate(names_in):  # по вошедшим в вектор доменам  # текущая CE домена на сетке гейта — сигнал хвоста для повтора при следующем приёме
             _e2 = self.domains.get(_nm2)  # запись домена
@@ -2650,6 +2652,25 @@ class Unified:
         e["adapter_revoked"] = {"harm": e["adapter_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # в записи книги — только метаданные: книга пишется как JSON, массивы туда нельзя
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
         out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
+        return True  # волокно отозвано
+
+    def _revoke_harmful_fiber(self, name: str, ce_trunk: np.ndarray, ce_fib: np.ndarray) -> bool:  # отзыв волокна при откате, которое вредит своему домену после дрейфа ствола (TO-CODE 220b)
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница с клипом (как у отзыва адаптера)
+        d = ce_fib - ce_trunk; n = len(d)  # вред волокна по окнам сетки гейта: CE с волокном минус CE ствола (положительный = вредит)
+        self._fiber_vec_after_revoke = getattr(self, "_fiber_vec_after_revoke", {}); self._fiber_vec_after_revoke.pop(name, None)  # по умолчанию — с волокном
+        if n < 32:  # окон мало — не решаем
+            return False  # домен мерится с волокном
+        r, _ = paired_margin_eb_clipped(d, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница вреда
+        e = self.domains.get(name); fibs = getattr(self, "fibers", None) or {}  # запись домена и банк
+        if e is None or name not in fibs:  # записи или волокна нет
+            return False  # нечего отзывать
+        e["fiber_harm_n"] = (int(e.get("fiber_harm_n", 0)) + 1) if (float(d.mean()) - r > 0.0) else 0  # счётчик замеров подряд с доказанным вредом
+        e["fiber_harm"] = round(float(d.mean()), 4); e["fiber_harm_lcb"] = round(float(d.mean()) - float(r), 4)  # диагностика
+        if e["fiber_harm_n"] < self.ADAPTER_REVOKE:  # вред не доказан дважды: волокно остаётся
+            return False  # домен мерится с волокном
+        fibs.pop(name); e["fiber_revoked"] = {"harm": e["fiber_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # отзыв: в книге только метаданные
+        e["accept_via"] = None; e["rolled_back"] = True; e["ce"] = None  # домен снова откатанный с малым l_new: вернётся в retry_queue
+        self._fiber_vec_after_revoke[name] = ce_trunk  # домен мерится стволом
         return True  # волокно отозвано
 
     @staticmethod  # статический метод (без состояния цикла)

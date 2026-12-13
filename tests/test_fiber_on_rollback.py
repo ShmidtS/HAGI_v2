@@ -48,3 +48,19 @@ def test_old_domains_ce_vec_uses_fiber_for_fiber_accepted(tmp_path, monkeypatch)
     assert np.allclose(vec_f[:a], vec_tr[:a])  # d — как ствол
     assert "gate_ce_fiber" in u.domains["e"]  # диагностика записана
 
+
+
+def test_harmful_fiber_is_revoked_on_gate_grid(tmp_path, monkeypatch):  # 220b: волоконный домен с вредной добавкой отзывается
+    import torch as _t  # тензоры
+    u, _ = _unified(tmp_path, monkeypatch)  # модель
+    data = u._domain_bytes("d", {})  # байты
+    u.domains["e"] = {"ce": 1.0, "accept_via": "fiber"}; u.fibers["e"] = fit_domain_fiber(u.model, data, rank=8, steps=40, seed=1)  # e принят волокном
+    fib = u.fibers["e"]  # волокно
+    with _t.no_grad():  # сделать добавку волокна вредной: большой случайный сдвиг выхода
+        fib.U_o.mul_(400.0)  # выход волокна домножен — CE с волокном много выше CE ствола
+    u._old_domains_ce_vec(exclude="zz")  # первый замер: вред доказан один раз
+    assert "e" in u.fibers and u.domains["e"].get("fiber_harm_n") == 1  # волокно ещё стоит
+    _, vec = u._old_domains_ce_vec(exclude="zz")  # второй замер подряд
+    assert "e" not in u.fibers and "fiber_revoked" in u.domains["e"] and u.domains["e"]["rolled_back"] is True  # отозвано: домен снова откатанный
+    a, b = u._vec_bounds[list(u._vec_names).index("e")], u._vec_bounds[list(u._vec_names).index("e") + 1]  # срез e
+    assert np.allclose(vec[a:b], u._last_vec_trunk[a:b])  # после отзыва домен мерится стволом
