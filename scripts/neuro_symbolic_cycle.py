@@ -128,7 +128,7 @@ def main() -> None:
         while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains):  # имя занято файлом или записью книги
             st["chunks"] += 1  # взять следующий номер
         cid = f"ns_{st['chunks']:04d}"  # имя куска ns_НННН по свободному номеру
-        (CKPT_DIR / "domains" / f"{cid}.bin").write_bytes( blob )  # сохранить кусок в файл
+        u.write_domain(cid, blob)  # сохранить кусок в файл и в кэш книги (единственный путь записи, HAGI_BOOK_RAM)
   # ---- нейронное обучение на накопленном корпусе ----
   # предел повтора снят: при каждом приёме повторяются ВСЕ прежние домены
   # (полное отсутствие забывания; затраты времени приняты).
@@ -164,7 +164,7 @@ def main() -> None:
                     if _c: _ob = _c; break  # байты найдены
                 if _ob is not None:  # кандидат с байтами
                     while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains): st["chunks"] += 1  # свободный номер
-                    _rid = f"ns_{st['chunks']:04d}"; (CKPT_DIR / "domains" / f"{_rid}.bin").write_bytes(_ob)  # файл повтора под новым именем
+                    _rid = f"ns_{st['chunks']:04d}"; u.write_domain(_rid, _ob)  # файл повтора под новым именем (диск + кэш книги)
                     print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
                     try:  # повтор не должен обрывать цикл
                         _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки

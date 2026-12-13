@@ -377,7 +377,7 @@ class Unified:
         # сохранить байты домена (накопительный источник повторного обучения)
         ddir = CKPT_DIR / "domains"  # каталог с байтами доменов
         ddir.mkdir(parents=True, exist_ok=True)  # создать каталог и родительские, если их нет
-        (ddir / f"{source}.bin").write_bytes(data)  # записать байты в <ddir>/<source>.bin
+        self.write_domain(source, data)  # записать байты в <ddir>/<source>.bin (и в кэш книги)
         # Повтор ВСЕХ доменов против забывания (накопительная книга). Явный
         # целочисленный replay_cap оставлен только для быстрых тестов.
         parts = []  # байты старых доменов для повтора
@@ -893,12 +893,35 @@ class Unified:
             if ln is not None and ln <= max_ce and not e.get("degenerate") and self._not_degenerate(nm): q.append((nm, float(ln)))  # хорошо выучен и не вырожден
         return sorted(q, key=lambda x: x[1])  # лучше выученные первыми
 
-    def _domain_bytes(self, name: str, entry: dict) -> bytes:
-        """Байты домена из дискового кэша <CKPT_DIR>/domains/<name>.bin.
+    BOOK_RAM = int(os.environ.get("HAGI_BOOK_RAM", "1"))  # 1 — книга доменов в памяти: байты каждого домена читаются с диска один раз и держатся в кэше; единственный путь записи — write_domain (он же обновляет кэш)
+    _book_ram: dict = {}  # кэш байтов доменов: имя -> bytes (общий для экземпляров класса — книга одна)
 
-            entry не используется; если файла нет — пустые байты."""
+    @classmethod  # метод класса: писатель книги не зависит от экземпляра
+    def write_domain(cls, name: str, data: bytes) -> None:  # записать байты домена на диск И в кэш памяти (единственный путь записи)
         p = CKPT_DIR / "domains" / f"{name}.bin"  # путь к файлу домена
-        return p.read_bytes() if p.exists() else b""  # прочитать файл, если он есть, иначе b""
+        p.write_bytes(data)  # на диск (как прежде)
+        cls._book_ram[name] = bytes(data)  # в память: та же версия, что на диске
+
+    @classmethod  # метод класса
+    def drop_domain(cls, name: str) -> None:  # удалить домен из кэша (файл переименован/удалён вне write_domain)
+        cls._book_ram.pop(name, None)  # следующее чтение возьмёт файл с диска
+
+    def _domain_bytes(self, name: str, entry: dict) -> bytes:
+        """Байты домена: из памяти (HAGI_BOOK_RAM=1) либо из дискового кэша <CKPT_DIR>/domains/<name>.bin.
+
+            entry не используется; если файла нет — пустые байты. Прежде каждый вызов читал файл целиком:
+            за один приём домен читается многократно (_tail_mean по всей книге, якорь, worst-гейт, load) — 446 МБ доменов с диска."""
+        p = CKPT_DIR / "domains" / f"{name}.bin"  # путь к файлу домена
+        if not self.BOOK_RAM:  # книга на диске — как прежде
+            return p.read_bytes() if p.exists() else b""  # прочитать файл, если он есть
+        cache = type(self)._book_ram  # кэш класса
+        if name in cache:  # домен уже в памяти
+            return cache[name]  # байты из памяти
+        if not p.exists():  # файла нет
+            return b""  # пустые байты
+        data = p.read_bytes()  # прочитать один раз
+        cache[name] = data  # запомнить
+        return data  # байты
 
     def _windows(self, source: str, pos):
         """Построить обучающие окна (X, y) домена для позиций pos; старые байты первыми.
@@ -1423,11 +1446,11 @@ class Unified:
         rec = {"status": "MERGE" if ok else "HOLD", "parts": parts, "bytes": total, "windows": int(len(vec)), "ce_new": round(ce_new, 4), "ce_parts": round(ce_ref, 4), "radius": round(rad, 4)}  # запись
         if not ok: return rec  # не объединять
         # применить: файл, запись (опора = свежий вектор), удалить части
-        (CKPT_DIR / "domains" / f"{new}.bin").write_bytes(data)  # байты
+        self.write_domain(new, data)  # байты (диск + кэш)
         entry = {"sha": _sha(data), "bytes": total, "ce": ce_new, "rolled_back": False, "weights": "merged", "tail_ce": ce_new, "gate_anchor": ce_new, "gate_anchor_vec": [float(x) for x in vec], "merged_from": [{"name": n, "bytes": int(e["bytes"]), "ce": float(e["ce"]), "adapter": e.get("adapter"), "trained_at": e.get("trained_at")} for n, e in group], "trained_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # запись с сохранением адаптеров частей
         self.domains[new] = entry  # добавить
         for n, _ in group:  # удалить части
-            (CKPT_DIR / "domains" / f"{n}.bin").rename(CKPT_DIR / "domains" / f"{n}.bin.merged")  # переименовать (обратимо)
+            type(self).drop_domain(n); (CKPT_DIR / "domains" / f"{n}.bin").rename(CKPT_DIR / "domains" / f"{n}.bin.merged")  # переименовать (обратимо)
             self.domains.pop(n, None)  # из книги
         self._last_vec = None  # раскладка изменилась
         return rec  # итог
@@ -2700,7 +2723,7 @@ class Unified:
     def ingest_file(self, path: Path, epochs: int = 200, repeat: int = 2) -> dict:  # проглотить файл: имя = path.stem
         data = path.read_bytes()  # прочитать байты файла
         (CKPT_DIR / "domains").mkdir(parents=True, exist_ok=True)  # создать каталог доменов, если нет
-        (CKPT_DIR / "domains" / f"{path.stem}.bin").write_bytes(data)  # сохранить копию байтов как <имя>.bin
+        self.write_domain(path.stem, data)  # сохранить копию байтов как <имя>.bin (диск + кэш)
         return self.ingest(path.stem, data, epochs=epochs, repeat=repeat)  # ingest с именем файла
 
     # ---- восстановление книги доменов ----
@@ -2732,7 +2755,7 @@ class Unified:
     ) -> dict:  # возвращает итог ingest
         d = CKPT_DIR / "domains"  # каталог доменов
         d.mkdir(parents=True, exist_ok=True)  # создать, если нет
-        (d / f"{name}.bin").write_text(text, encoding="utf-8")  # сохранить текст в <name>.bin в utf-8
+        self.write_domain(name, text.encode("utf-8"))  # сохранить текст в <name>.bin в utf-8 (диск + кэш)
         return self.ingest(name, text.encode("utf-8"), epochs=epochs, repeat=repeat)  # ingest байтов текста
 
     # ---- вывод ----
@@ -3113,7 +3136,7 @@ class Unified:
         if sources:  # есть новые источники
             for name, data in sources:  # по (имя, байты)
                 (CKPT_DIR / "domains").mkdir(exist_ok=True, parents=True)  # создать каталог доменов
-                (CKPT_DIR / "domains" / f"{name}.bin").write_bytes(data)  # сохранить байты источника
+                self.write_domain(name, data)  # сохранить байты источника (диск + кэш)
                 self.ingest(name, data, epochs=epochs)  # проглотить источник
         report = self.ingest("__evolve__", b"", epochs=epochs) if False else None  # всегда None: ветка ingest выключена (условие False)
         # CE на отложенных окнах каждого домена (мера забывания)
