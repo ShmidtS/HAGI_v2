@@ -142,6 +142,7 @@ ADAPTER_MIN_GAIN = 0.005  # минимальный парный выигрыш �
 # Почему 0.005, а не цена байтов по MDL (lambda*dB = 8*ln2/N * 384 Б = 2.6e-5 ната при N = 78 МБ): адаптер — это 384 байта на домен, хранящиеся в книге вечно (336 адаптеров = 129 КБ). Код требует ощутимой отдачи за постоянное хранение, как и ADMIT_MEM_COST за слот блока: порог строже теории в ~190 раз, то есть это запас (5% радиуса при 4096 окнах), а не второй противоречащий порог — код не пропускает ничего из запрещённого теорией.
 # Что этот пол означает: MDL-цена вечных байт адаптера на эффективном объёме N_eff = 8*ln2*dB/floor = 426 КБ, то есть на горизонте ДВУХ приёмов (размер приёма 218 КБ). Принцип: адаптер должен окупить свои байты за два следующих приёма, а не за один архив книги. Горизонт один приём дал бы 0.0098, три — 0.0033.
 GROW_BEST_ON_TRAIN = int(os.environ.get("HAGI_GROW_BEST_ON_TRAIN", "0"))  # 1 — лучшее состояние блока выбирается по ОБУЧАЮЩЕЙ панели (128 окон, не в батчах шагов), holdout — одна фиксированная гипотеза с n_states = 1 (TO-CODE 21zo, fixed_state_false_accept_le): член радиуса за 61 состояние при 2048 окнах — 0.0066 нат
+CERT_ETA_MULT = float(os.environ.get("HAGI_CERT_ETA_MULT", "1.0"))  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна); A/B — gain и margin на holdout
 WARM_CLIP_C = float(os.environ.get("HAGI_WARM_CLIP_C", "1.0"))  # априорный клип c радиуса ПРИРОСТА прогрева (TO-CODE 21zo): член 4·c·L/n при 2048 окнах и 61 состоянии — 0.036 при c = 1, 0.0036 при c = 0.1; выбор c решает std(diff) прироста
 GROW_MIX_OLD = float(os.environ.get("HAGI_GROW_MIX_OLD", "0.0"))  # доля окон СТАРЫХ доменов в батче прогрева блока (TO-CODE 21zl, дополнение): certified_step сертифицирует убывание на батче, на смеси это (1−w)·g_new − w·h_old ≥ D > 0 — блок учится с ценой за старые; 0 — прежний батч только нового домена
 ADAPTER_VAL_WINDOWS = int(os.environ.get("HAGI_ADAPTER_VAL", "4096"))  # не более стольких проверочных окон на оценку адаптера (0 — все)
@@ -1685,6 +1686,7 @@ class Unified:
         _warm_steps = 0  # счётчик шагов прогона (потолок GROW_WARM_STEPS: с радиусом ПРИРОСТА (21zf) серия значимых приростов может быть длинной — у цикла нужен явный бюджет)
         while stall < 3 and _warm_steps < self.GROW_WARM_STEPS:  # три подряд шага без значимого прироста — стоп; либо исчерпан бюджет прогона
             _warm_steps += 1  # шаг прогона
+            _blk_before = [q.detach().clone() for q in blk_params]  # состояние блока до шага (точка отсчёта множителя)
             sel = rng.choice(tr, min(64, len(tr)), replace=False)  # до 64 различных начал
             Xb, yb = batch(sel)  # батч
             if GROW_MIX_OLD > 0.0 and _old_sets:  # смесь: к окнам нового — окна старых доменов (доля w по числу окон); сертификат шага тогда включает вред старым
@@ -1696,6 +1698,9 @@ class Unified:
                     _Xo.append(_Xs[_pi]); _yo.append(_ys[_pi])  # добавить
                 Xb = _t.cat([Xb] + _Xo)[: len(sel) + _n_old]; yb = _t.cat([yb] + _yo)[: len(sel) + _n_old]  # смешанный батч ровно нужного размера
             r = certified_step(m, m.logits, blk_params, Xb, yb)  # сертифицированный шаг (η* из теории)
+            if CERT_ETA_MULT != 1.0 and r["eta"] > 0.0:  # A/B длины шага (TO-CODE 21zo): тот же направление, шаг x k; за eta_cert мажоранта не верна — приём решает только holdout
+                with _t.no_grad():  # без градиентов
+                    for _bp, _b0 in zip(blk_params, _blk_before): _bp.copy_(_b0 + CERT_ETA_MULT * (_bp - _b0))  # переставить на k·eta_cert
             _cs[0] += 1; _cs[1] += int(bool(r.get("gain", 0.0) > 0.0))  # учёт: шаг реально снизил CE батча
             if r["eta"] <= 0.0:  # направления нет — блок в нуле
                 break  # конец прогрева
@@ -1743,7 +1748,7 @@ class Unified:
         _diag = {"n_eval": n_eval, "inc_std_median": (round(float(np.median([q[0] for q in _wd_stats])), 4) if _wd_stats else None), "inc_std_max": (round(max(q[0] for q in _wd_stats), 4) if _wd_stats else None), "inc_max_abs": (round(max(q[1] for q in _wd_stats), 4) if _wd_stats else None), "diff_std": round(float(diff.std()), 4), "diff_max": round(float(np.abs(diff).max()), 4), "diff_tail": round(float((np.abs(diff) > 0.1).mean()), 4)}  # разброс парной разности holdout (TO-CODE 21zo): выбор c для радиуса решает std(diff), а не gain
         if not (gain > margin + mem_cost) and GROW_MIX_OLD <= 0.0:  # holdout уже отверг блок: вердикт — конъюнкция holdout и якоря (admit_two_conditions_false_le), якорный проход вердикт не изменит (TO-CODE 21zr); при смеси прогрева якорь меряется всегда — предмет A/B
             m.blocks.pop()  # снять блок
-            return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": None, "anchor_skipped": True, **_diag}  # якорь не мерился — помечено, чтобы не смешивать с «несравнимо»
+            return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": None, "anchor_skipped": True, "blocks": len(getattr(m, "blocks", [])), **_diag}  # якорь не мерился — помечено, чтобы не смешивать с «несравнимо»
         _r_post = self._old_domains_ce_vec(exclude=source, max_domains=24, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
         _pn_post, _pb_post = ((list(_r_post[0]), list(getattr(self, "_vec_bounds", []))) if (_r_post is not None and _r_post[0] is not None and _r_post[1] is not None) else ([], []))  # имена/границы ПОСЛЕ — из замера роста: ниже атрибуты возвращаются ingest'у, и self._vec_names перестаёт соответствовать _anchor_post (42 из 175 HOLD_ANCHOR живой книги — veto «несравнимо» без замера: имена 0 против вектора из 24 доменов)
         for _nm, _vl in zip(("_last_vec", "_vec_names", "_vec_bounds"), _lv_save):  # вернуть атрибуты ingest как были (отсутствовавшие — удалить)
@@ -1758,16 +1763,17 @@ class Unified:
             _aw.append(float(_anchor_post[_pb[j]:_pb[j + 1]].mean() - _anchor_pre[_lo0:_hi0].mean()))  # рост среднего CE домена
         _arho = [float(paired_margin_eb(np.asarray(_anchor_post[_pb[j]:_pb[j + 1]], dtype=float) - np.asarray(_anchor_pre[_anchor_b_pre[_anchor_names.index(_pn[j])]:_anchor_b_pre[_anchor_names.index(_pn[j]) + 1]], dtype=float), n_states=max(1, len(_common)), delta=self.ANCHOR_ALPHA)) for j in _common if (_anchor_b_pre is not None and len(_anchor_b_pre) > _anchor_names.index(_pn[j]) + 1 and _pb[j + 1] <= len(_anchor_post) and _anchor_b_pre[_anchor_names.index(_pn[j]) + 1] <= len(_anchor_pre))]  # ρ_d (TO-CODE 21zl, уточнение): радиус переноса «выборка → сетка» — парный EB разности «после − до» по окнам старого домена; max и медиана рядом с anchor_worst
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
+        _zn = self._growth_shift_diag(m, blk_params, _common, _aw, _pb, _anchor_post)  # sup_nrm и ‖h‖ худшего старшего домена (TO-CODE 21zn): линейный либо нелинейный режим вреда  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
-            return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_diag, "anchor_worst": round(float(_anchor_worst), 4), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None)}  # блок отклонён по старым
+            return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_zn, **_diag, "anchor_worst": round(float(_anchor_worst), 4), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), **_zn}  # блок отклонён по старым
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
             m.blocks.pop()                    # не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
-                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_diag}  # ... выигрыш, граница и цена памяти с 4 знаками
+                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_zn, **_diag}  # ... выигрыш, граница и цена памяти с 4 знаками
         return {"status": "GROW", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
                 "ce_before": round(before, 4), "ce_after": round(after, 4),  # ... CE до/после с 4 знаками ...
-                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_diag,  # ... выигрыш, граница и цена памяти с 4 знаками ...
+                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_zn, **_diag,  # ... выигрыш, граница и цена памяти с 4 знаками ...
                 "params": sum(q.numel() for q in m.params())}  # ... и число параметров
 
     def _live_adapter(self, domain: str | None):
@@ -2587,6 +2593,42 @@ class Unified:
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
         out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
         return True  # волокно отозвано
+
+    def _growth_shift_diag(self, m, blk_params: list, common: list, aw: list, pb: list, v_post) -> dict:  # диагностика вреда худшему старшему доменю (TO-CODE 21zn)
+        """sup_nrm = max_i |Δlogit_i| на окнах худшего домена (блок в лучшем состоянии против тождества), h_norm — медиана
+        ‖h‖ до выходной нормы, blocks — число блоков. Вред ≤ 2·sup_nrm (ce_shift_bounded): вред ≈ 2·sup_nrm — линейный режим
+        (виновата чувствительность домена); sup_nrm ≥ 0.15 — добавка велика, режим нелинейный."""
+        out = {"blocks": len(getattr(m, "blocks", [])), "sup_nrm": None, "h_norm": None, "worst_domain": None}  # отчёт
+        if not common or not aw or m is None or not hasattr(m, "logits") or len(blk_params) < 3:  # нет общего домена либо блок не той формы
+            return out  # как есть
+        j = int(np.argmax(aw)); out["worst_domain"] = str(self._vec_names[common[j]]) if common[j] < len(getattr(self, "_vec_names", [])) else None  # худший домен
+        a, b = int(pb[common[j]]), int(pb[common[j] + 1])  # его окна в векторе «после»
+        if b - a < 1 or b > len(v_post):  # сегмент пуст либо несогласован
+            return out  # как есть
+        nm = out["worst_domain"]  # имя
+        if nm is None or nm not in self.domains:  # имени нет
+            return out  # как есть
+        try:  # замер — лучшее усилие: сбой не должен ломать вердикт
+            import torch as _t  # локальный импорт torch
+            data = self._domain_bytes(nm, self.domains[nm])  # байты домена
+            idx = np.frombuffer(data, dtype=np.uint8).astype(np.int64)  # индексы
+            n = len(idx) - m.k - 1  # число начал
+            if n < 8:  # короткий
+                return out  # как есть
+            pos = np.linspace(m.k, n - 1, min(64, n)).astype(int)  # до 64 равномерных начал
+            X = _t.as_tensor(np.stack([idx[p:p + m.k] for p in pos]), dtype=_t.long, device=m.device)  # окна
+            with _t.no_grad():  # без градиентов
+                lg_after = m.logits(X).float()  # логиты с блоком в лучшем состоянии
+                saved = [q.detach().clone() for q in blk_params]  # копия параметров блока
+                blk_params[-1].zero_()  # Wd → 0: блок-тождество (zero-init Wd ⇒ тождество)
+                cap = {'terms': {}}; _ = m.forward_hidden(X, capture=cap); h = cap['terms'].get('h_final')  # ‖h‖ при тождестве (диагностика запрошена явно)
+                lg_before = m.logits(X).float()  # логиты до роста
+                for q, s0 in zip(blk_params, saved): q.copy_(s0)  # вернуть лучшее состояние
+            out["sup_nrm"] = round(float((lg_after - lg_before).abs().max()), 4)  # наибольший сдвиг логита
+            out["h_norm"] = (round(float(h.float().norm(dim=-1).median()), 2) if h is not None else None)  # медиана ‖h‖
+        except Exception:  # диагностика не удалась
+            return out  # с тем, что успели
+        return out  # отчёт
 
     def _old_domains_ce(self, exclude: str, max_domains: int | None = None) -> float | None:
         """Средняя CE на выборке старых доменов (значение для сравнения
