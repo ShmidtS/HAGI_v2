@@ -142,6 +142,10 @@ ADAPTER_MIN_GAIN = 0.005  # минимальный парный выигрыш �
 # Почему 0.005, а не цена байтов по MDL (lambda*dB = 8*ln2/N * 384 Б = 2.6e-5 ната при N = 78 МБ): адаптер — это 384 байта на домен, хранящиеся в книге вечно (336 адаптеров = 129 КБ). Код требует ощутимой отдачи за постоянное хранение, как и ADMIT_MEM_COST за слот блока: порог строже теории в ~190 раз, то есть это запас (5% радиуса при 4096 окнах), а не второй противоречащий порог — код не пропускает ничего из запрещённого теорией.
 # Что этот пол означает: MDL-цена вечных байт адаптера на эффективном объёме N_eff = 8*ln2*dB/floor = 426 КБ, то есть на горизонте ДВУХ приёмов (размер приёма 218 КБ). Принцип: адаптер должен окупить свои байты за два следующих приёма, а не за один архив книги. Горизонт один приём дал бы 0.0098, три — 0.0033.
 GROW_BEST_ON_TRAIN = int(os.environ.get("HAGI_GROW_BEST_ON_TRAIN", "0"))  # 1 — лучшее состояние блока выбирается по ОБУЧАЮЩЕЙ панели (128 окон, не в батчах шагов), holdout — одна фиксированная гипотеза с n_states = 1 (TO-CODE 21zo, fixed_state_false_accept_le): член радиуса за 61 состояние при 2048 окнах — 0.0066 нат
+GROW_SELECT = os.environ.get("HAGI_GROW_SELECT", "ce")  # отбор лучшего состояния блока: "ce" — по среднему CE holdout; "cand" — по нижней границе выигрыша минус цена памяти, т. е. по тому, что решает приём (TO-CODE 21zv)
+ETA_ARMIJO = int(os.environ.get("HAGI_ETA_ARMIJO", "0"))  # 1 — вместо фиксированного множителя: пробные шаги k из ETA_ARMIJO_KS на батче, наибольший k с sigma*k*(D1 - r1) <= Dk - rk (noisy_armijo_select, TO-CODE 21zu); радиус — EB по окнам батча, delta/|K|
+ETA_ARMIJO_KS = tuple(float(q) for q in os.environ.get("HAGI_ETA_ARMIJO_KS", "1,2,3").split(","))  # масштабы шага
+ETA_ARMIJO_SIGMA = float(os.environ.get("HAGI_ETA_ARMIJO_SIGMA", "0.8"))  # sigma правила Армихо (0 < sigma < 1)
 CERT_ETA_MULT = float(os.environ.get("HAGI_CERT_ETA_MULT", "2.0"))  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2; по умолчанию 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна). A/B, 8 доменов: сумма gain 0.0250 / 0.0422 / 0.0531 при k = 1 / 2 / 3, приёмов 0 / 1 / 0 (ns_1743: 0.0248 > margin 0.0182 + mem 0.0032, якорь 0.028); вред старым ≤ 0.03. За eta_cert мажоранта не верна — приём держится только на доказанном holdout-гейте  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна); A/B — gain и margin на holdout
 WARM_CLIP_C = float(os.environ.get("HAGI_WARM_CLIP_C", "1.0"))  # априорный клип c радиуса ПРИРОСТА прогрева (TO-CODE 21zo): член 4·c·L/n при 2048 окнах и 61 состоянии — 0.036 при c = 1, 0.0036 при c = 0.1; выбор c решает std(diff) прироста
 GROW_MIX_OLD = float(os.environ.get("HAGI_GROW_MIX_OLD", "0.0"))  # доля окон СТАРЫХ доменов в батче прогрева блока (TO-CODE 21zl, дополнение): certified_step сертифицирует убывание на батче, на смеси это (1−w)·g_new − w·h_old ≥ D > 0 — блок учится с ценой за старые; 0 — прежний батч только нового домена
@@ -1266,7 +1270,7 @@ class Unified:
                     blk[k_].copy_(best_blk[k_])  # вернуть лучшее состояние
             new = self._old_domains_ce(exclude)  # CE на старых после обучения блока
             if new is None or new >= post - 1e-4:  # блок не выиграл: нет замера либо new >= post − 10^−4
-                m.blocks.pop()                       # блок не заработан — снять его
+                self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — блок не заработан — снять его
                 m.frozen_blocks.discard(len(m.blocks))  # убрать его номер из замороженных
                 rounds.append({"ce": post, "after": new, "status": "ROLLBACK"})  # записать откат
                 break  # стоп
@@ -1658,6 +1662,12 @@ class Unified:
             with _t.no_grad():  # без градиентов
                 return float(_t.nn.functional.cross_entropy(m.logits(X_sel), y_sel))  # среднее CE панели
         X_sel, y_sel = batch(_tr_pos) if GROW_BEST_ON_TRAIN else (None, None)  # окна панели
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # доказуемая граница парного выигрыша с априорным клипом (PairedGain.admit_false_le_clipped)
+        n_now = sum(q.numel() for q in m.params())  # число параметров модели с блоком
+        blk_numel = n_now - n_before_params  # число параметров нового блока
+        mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
+        mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
+        _best_cand = -float("inf")  # лучшая нижняя граница выигрыша минус цена памяти (отбор "cand", TO-CODE 21zv)
         best_ce, best_blk = (sel_ce() if GROW_BEST_ON_TRAIN else before), {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшая CE = before (или CE панели); копия параметров блока
         _old_sets = []  # окна старых доменов для смеси прогрева (TO-CODE 21zl): из якорной выборки — фиксированная панель ранних/средних/поздних доменов
         if GROW_MIX_OLD > 0.0:  # смесь включена
@@ -1682,6 +1692,7 @@ class Unified:
         stall = 0  # счётчик шагов без значимого прироста
         prev_gain = 0.0  # предыдущий лучший выигрыш (before − best_ce)
         prev_vec = base_before.copy()  # вектор CE предыдущего ЛУЧШЕГО состояния блока — для радиуса ПРИРОСТА (TO-CODE 21zf)
+        _armijo_ks = []  # масштабы, выбранные правилом Армихо (диагностика 21zu)
         _wd_stats = []  # (std, max) разности соседних состояний по шагам прогрева — диагностика разброса прироста
         _warm_steps = 0  # счётчик шагов прогона (потолок GROW_WARM_STEPS: с радиусом ПРИРОСТА (21zf) серия значимых приростов может быть длинной — у цикла нужен явный бюджет)
         while stall < 3 and _warm_steps < self.GROW_WARM_STEPS:  # три подряд шага без значимого прироста — стоп; либо исчерпан бюджет прогона
@@ -1698,7 +1709,23 @@ class Unified:
                     _Xo.append(_Xs[_pi]); _yo.append(_ys[_pi])  # добавить
                 Xb = _t.cat([Xb] + _Xo)[: len(sel) + _n_old]; yb = _t.cat([yb] + _yo)[: len(sel) + _n_old]  # смешанный батч ровно нужного размера
             r = certified_step(m, m.logits, blk_params, Xb, yb)  # сертифицированный шаг (η* из теории)
-            if CERT_ETA_MULT != 1.0 and r["eta"] > 0.0:  # A/B длины шага (TO-CODE 21zo): тот же направление, шаг x k; за eta_cert мажоранта не верна — приём решает только holdout
+            if ETA_ARMIJO and r["eta"] > 0.0 and len(ETA_ARMIJO_KS) > 1:  # удлинение с отбором по масштабу (TO-CODE 21zu, noisy_armijo_select): пробные шаги k на БАТЧЕ (forward, не holdout)
+                _D, _R = {}, {}  # убывание CE батча и EB-радиус по окнам для каждого масштаба
+                _dir_step = None  # направление шага (шаг eta_cert, делённый на первый масштаб)
+                with _t.no_grad():  # без градиентов
+                    _ce0 = _t.nn.functional.cross_entropy(m.logits(Xb), yb, reduction="none").double().cpu().numpy()  # CE батча до шага, по окнам
+                    for _k in ETA_ARMIJO_KS:  # по масштабам
+                        for _j, (_bp, _b0) in enumerate(zip(blk_params, _blk_before)): _bp.copy_(_b0 + ((_bp - _b0) if _k == ETA_ARMIJO_KS[0] else _k * _dir_step[_j]))  # переставить на k·eta_cert
+                        if _k == ETA_ARMIJO_KS[0]: _dir_step = [(_bp - _b0).detach().clone() / _k for _bp, _b0 in zip(blk_params, _blk_before)]  # направление = шаг eta_cert (для первого масштаба блок уже стоит в k1·eta_cert после certified_step)
+                        _dk = _ce0 - _t.nn.functional.cross_entropy(m.logits(Xb), yb, reduction="none").double().cpu().numpy()  # убывание по окнам при k
+                        _R[_k] = float(paired_margin_eb(_dk, n_states=len(ETA_ARMIJO_KS), delta=0.05)); _D[_k] = float(_dk.mean())  # радиус с поправкой на отбор среди |K| масштабов и среднее убывание
+                _k1 = ETA_ARMIJO_KS[0]; _kbest = _k1  # наименьший масштаб — по умолчанию
+                for _k in ETA_ARMIJO_KS:  # наибольший k, для которого sigma·k·(D1 − r1) <= Dk − rk
+                    if ETA_ARMIJO_SIGMA * _k * (_D[_k1] - _R[_k1]) <= _D[_k] - _R[_k]: _kbest = _k  # правило Армихо с двусторонними сертификатами
+                with _t.no_grad():  # без градиентов
+                    for _bp, _b0, _ds in zip(blk_params, _blk_before, _dir_step): _bp.copy_(_b0 + _kbest * _ds)  # применить выбранный масштаб
+                _armijo_ks.append(_kbest)  # диагностика: выбранные масштабы по шагам
+            elif CERT_ETA_MULT != 1.0 and r["eta"] > 0.0:  # A/B длины шага (TO-CODE 21zo): тот же направление, шаг x k; за eta_cert мажоранта не верна — приём решает только holdout
                 with _t.no_grad():  # без градиентов
                     for _bp, _b0 in zip(blk_params, _blk_before): _bp.copy_(_b0 + CERT_ETA_MULT * (_bp - _b0))  # переставить на k·eta_cert
             _cs[0] += 1; _cs[1] += int(bool(r.get("gain", 0.0) > 0.0))  # учёт: шаг реально снизил CE батча
@@ -1714,11 +1741,17 @@ class Unified:
             _wd = prev_vec - vec_now; _wd_stats.append((float(_wd.std()), float(np.abs(_wd).max())))  # разброс прироста за шаг — рядом с margin (TO-CODE 21zo)
             margin = float(_wd.mean()) - paired_gain_lcb(_wd, c=WARM_CLIP_C, n_states=n_eval)  # граница прироста в форме «gain − lcb» (TO-CODE 21zf, 21zj) (учитывает число оценённых состояний)
             _crit = (sel_ce() if GROW_BEST_ON_TRAIN else c)  # критерий выбора лучшего: CE панели (флаг) либо holdout
+            _cand = None  # нижняя граница выигрыша минус цена памяти для текущего состояния
+            if GROW_SELECT == "cand":  # отбор по тому, что решает приём (TO-CODE 21zv): радиус — по накопленному diff, n_eval и union bound прежние (best_of_K_false_select_le допускает любое правило выбора)
+                _d_now = base_before - vec_now; _r_now, _t_now = paired_margin_eb_clipped(_d_now, c=1.0, n_states=n_eval, delta=0.05)  # радиус по накопленной разности holdout (не по приросту соседних состояний)
+                _cand = float(np.clip(_d_now, -1.0, 1.0).mean()) - _t_now - _r_now - mem_cost  # нижняя граница выигрыша минус хвост, радиус и цена памяти
             if _crit < best_ce:  # улучшение критерия
                 best_ce = c  # новая лучшая
                 best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # копия лучших параметров
                 stall = (0 if (gain_now - prev_gain) > margin else stall + 1) if not GROW_BEST_ON_TRAIN else 0  # прирост значим — сброс; иначе счётчик (при панели — любой прирост панели сбрасывает: holdout выбор не делает)
                 prev_vec = vec_now.copy()  # новое лучшее состояние — точка отсчёта следующего прироста
+            if GROW_SELECT == "cand" and _cand is not None and _cand > _best_cand and c < before:  # состояние с меньшим gain, но меньшим разбросом даёт приём там, где текущее нет
+                _best_cand = _cand; best_ce = c; best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшее по нижней границе
             else:  # не улучшилось
                 stall += 1  # шаг без улучшения
             prev_gain = max(prev_gain, gain_now)  # лучший выигрыш до сих пор
@@ -1732,7 +1765,6 @@ class Unified:
         # по n_states состояниям блока, оценённых на этой же выборке (отбор
         # лучшего из K = объединение гипотез). Замер на 6 свежих доменах:
         # выигрыш 0.50..2.11 против границы 0.29..0.62 (k=512), 0.12..0.26 (k=2048).
-        from hagi.base.trunk_ops import paired_margin_eb_clipped  # доказуемая граница парного выигрыша с априорным клипом (PairedGain.admit_false_le_clipped)
         diff = base_before - hold_vec()                # d_i = CE_до_i − CE_после_i; d > 0 — блок помогает
         gain = float(diff.mean())  # выигрыш: gain = mean_i d_i
         _rad, _tail = paired_margin_eb_clipped(diff, c=WARM_CLIP_C, n_states=(1 if GROW_BEST_ON_TRAIN else n_eval), delta=0.05)  # радиус с априорным b = 2c и отрицательный хвост (TO-CODE 21a: выборочные b = max|d| и sig2 занижают радиус, гарантия «ложный приём ≤ α» не переносится)
@@ -1741,13 +1773,9 @@ class Unified:
         #   gain − margin − λ_M · mem > 0,   mem = numel(блока) / Σ numel(модели),
         # т. е. измеренный выигрыш должен перекрыть и статистическую границу,
         # и цену хранения блока (нат CE на единицу доли параметров).
-        n_now = sum(q.numel() for q in m.params())  # число параметров модели с блоком
-        blk_numel = n_now - n_before_params  # число параметров нового блока
-        mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
-        mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
-        _diag = {"n_eval": n_eval, "inc_std_median": (round(float(np.median([q[0] for q in _wd_stats])), 4) if _wd_stats else None), "inc_std_max": (round(max(q[0] for q in _wd_stats), 4) if _wd_stats else None), "inc_max_abs": (round(max(q[1] for q in _wd_stats), 4) if _wd_stats else None), "diff_std": round(float(diff.std()), 4), "diff_max": round(float(np.abs(diff).max()), 4), "diff_tail": round(float((np.abs(diff) > 0.1).mean()), 4)}  # разброс парной разности holdout (TO-CODE 21zo): выбор c для радиуса решает std(diff), а не gain
+        _diag = {"n_eval": n_eval, "inc_std_median": (round(float(np.median([q[0] for q in _wd_stats])), 4) if _wd_stats else None), "inc_std_max": (round(max(q[0] for q in _wd_stats), 4) if _wd_stats else None), "inc_max_abs": (round(max(q[1] for q in _wd_stats), 4) if _wd_stats else None), "diff_std": round(float(diff.std()), 4), "diff_max": round(float(np.abs(diff).max()), 4), "diff_tail": round(float((np.abs(diff) > 0.1).mean()), 4), "armijo_ks": (dict((str(k), int(_armijo_ks.count(k))) for k in ETA_ARMIJO_KS) if _armijo_ks else None)}  # разброс парной разности holdout (TO-CODE 21zo): выбор c для радиуса решает std(diff), а не gain
         if not (gain > margin + mem_cost) and GROW_MIX_OLD <= 0.0:  # holdout уже отверг блок: вердикт — конъюнкция holdout и якоря (admit_two_conditions_false_le), якорный проход вердикт не изменит (TO-CODE 21zr); при смеси прогрева якорь меряется всегда — предмет A/B
-            m.blocks.pop()  # снять блок
+            self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — снять блок
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": None, "anchor_skipped": True, "blocks": len(getattr(m, "blocks", [])), **_diag}  # якорь не мерился — помечено, чтобы не смешивать с «несравнимо»
         _r_post = self._old_domains_ce_vec(exclude=source, max_domains=24, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
         _pn_post, _pb_post = ((list(_r_post[0]), list(getattr(self, "_vec_bounds", []))) if (_r_post is not None and _r_post[0] is not None and _r_post[1] is not None) else ([], []))  # имена/границы ПОСЛЕ — из замера роста: ниже атрибуты возвращаются ingest'у, и self._vec_names перестаёт соответствовать _anchor_post (42 из 175 HOLD_ANCHOR живой книги — veto «несравнимо» без замера: имена 0 против вектора из 24 доменов)
@@ -1765,10 +1793,10 @@ class Unified:
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         _zn = self._growth_shift_diag(m, blk_params, _common, _aw, _pb, _anchor_post)  # sup_nrm и ‖h‖ худшего старшего домена (TO-CODE 21zn): линейный либо нелинейный режим вреда  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
-            m.blocks.pop()  # снять блок
+            self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — снять блок
             return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_zn, **_diag, "anchor_worst": round(float(_anchor_worst), 4), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), **_zn}  # блок отклонён по старым
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
-            m.blocks.pop()                    # не заработан — точный откат
+            self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
                     "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_zn, **_diag}  # ... выигрыш, граница и цена памяти с 4 знаками
         return {"status": "GROW", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
@@ -2594,6 +2622,20 @@ class Unified:
         out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
         return True  # волокно отозвано
 
+    @staticmethod  # статический метод (без состояния цикла)
+    def _drop_block_bases(m, idx: int) -> int:  # удалить базисы GPM блока роста с номером idx (TO-CODE 21zw)
+        """Базисы именуются по позиции (blk{i}.Wg/Wu/Wd). При blocks.pop() последний блок снят, а его базис остался бы
+        под именем, которое получит следующий новый блок: проекция защищала бы подпространство входов снятого блока.
+        Возвращает число удалённых записей."""
+        n = 0  # счётчик
+        for attr in ("gpm_left", "gpm_right"):  # оба хранилища
+            store = getattr(m, attr, None)  # словарь имя -> базис
+            if not store:  # пусто либо нет
+                continue  # дальше
+            for k in [k for k in store if k.startswith(f"blk{idx}.")]:  # ключи снятого блока
+                store.pop(k, None); n += 1  # удалить
+        return n  # сколько удалено
+
     def _growth_shift_diag(self, m, blk_params: list, common: list, aw: list, pb: list, v_post) -> dict:  # диагностика вреда худшему старшему доменю (TO-CODE 21zn)
         """sup_nrm = max_i |Δlogit_i| на окнах худшего домена (блок в лучшем состоянии против тождества), h_norm — медиана
         ‖h‖ до выходной нормы, blocks — число блоков. Вред ≤ 2·sup_nrm (ce_shift_bounded): вред ≈ 2·sup_nrm — линейный режим
@@ -2620,10 +2662,12 @@ class Unified:
             with _t.no_grad():  # без градиентов
                 lg_after = m.logits(X).float()  # логиты с блоком в лучшем состоянии
                 saved = [q.detach().clone() for q in blk_params]  # копия параметров блока
-                blk_params[-1].zero_()  # Wd → 0: блок-тождество (zero-init Wd ⇒ тождество)
-                cap = {'terms': {}}; _ = m.forward_hidden(X, capture=cap); h = cap['terms'].get('h_final')  # ‖h‖ при тождестве (диагностика запрошена явно)
-                lg_before = m.logits(X).float()  # логиты до роста
-                for q, s0 in zip(blk_params, saved): q.copy_(s0)  # вернуть лучшее состояние
+                try:  # блок временно в тождестве: восстановление — в finally (TO-CODE 21zn, замечание): исключение между обнулением и возвратом оставило бы Wd = 0 и ушло бы в чекпоинт
+                    blk_params[-1].zero_()  # Wd → 0: блок-тождество (zero-init Wd ⇒ тождество)
+                    cap = {'terms': {}}; _ = m.forward_hidden(X, capture=cap); h = cap['terms'].get('h_final')  # ‖h‖ при тождестве (диагностика запрошена явно)
+                    lg_before = m.logits(X).float()  # логиты до роста
+                finally:  # при любом исходе
+                    for q, s0 in zip(blk_params, saved): q.copy_(s0)  # вернуть лучшее состояние
             out["sup_nrm"] = round(float((lg_after - lg_before).abs().max()), 4)  # наибольший сдвиг логита
             out["h_norm"] = (round(float(h.float().norm(dim=-1).median()), 2) if h is not None else None)  # медиана ‖h‖
         except Exception:  # диагностика не удалась

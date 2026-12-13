@@ -1785,6 +1785,8 @@ def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.
             continue  # дальше
         X = A.double().cpu().numpy(); d_r = X.shape[1]  # активации (N·T, d_r)
         Uo = gpm_right[nm].double().cpu().numpy() if nm in gpm_right and gpm_right[nm].shape[1] > 0 else None  # прежний базис
+        if Uo is not None and Uo.shape[0] != d_r:  # базис другой оси (как в левой ветке, TO-CODE 21zw): иначе X @ Uo падает по размерности
+            gpm_right.pop(nm, None); Uo = None  # отброшен: будет перестроен по текущим активациям
         if Uo is not None:  # есть прежний
             X = X - (X @ Uo) @ Uo.T  # убрать уже защищённое
         _, S, Vt = np.linalg.svd(X, full_matrices=False)  # сингулярное разложение
