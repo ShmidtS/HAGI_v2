@@ -161,6 +161,7 @@ USE_GPM = os.environ.get("HAGI_GPM", "1") == "1"  # защита GPM от заб
 TAIL_MEAN_SLACK = float(os.environ.get("HAGI_TAIL_SLACK", "inf"))  # допуск роста средней CE на хвостах книги (в натах); inf — гейт выключен. Замер на книге 4 доменов: со срабатыванием (0.02) лучший итог 0.804, без него 0.766 — гейт не принят
 FIBER_MIN_GAIN = 0.01  # минимальный выигрыш волокна на отложенной части домена, ноль и меньше — отказ
 FIBER_ON_ROLLBACK = os.environ.get("HAGI_FIBER_ON_ROLLBACK", "1") == "1"  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
+ROUTE_MIN_GAIN = float(os.environ.get("HAGI_ROUTE_MIN_GAIN", "0.05"))  # ожидаемый выигрыш волокна на байт: окно селектора должно быть не короче 4·ln K / G² (router_window_threshold; медиана выигрыша волокна по книге 0.097)
 
 def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
     """Чередовать байты нового домена с повтором старых; последние 20% нового — чистым хвостом.
@@ -1903,29 +1904,31 @@ class Unified:
             return None  # нет
         arr = _np2.asarray(hist, dtype=_np2.int64)  # индексы
         x = _t2.as_tensor(arr[:-1], dtype=_t2.long)[None]; y = _t2.as_tensor(arr[1:], dtype=_t2.long)[None]  # вход и цели (1, T)
-        K = len(self.fibers); eta = 0.35  # число экспертов и темп MWU
+        K = len(self.fibers) + 1; eta = 0.35  # эксперты: волокна + «ствол без волокна» (индекс 0) — лучший из предъявленных должен существовать и для чужого текста (TO-CODE 220a)
+        _win = max(1, y.shape[1])  # окно селектора T (число позиций обновления)
+        _G = ROUTE_MIN_GAIN; _T_min = (4.0 * math.log(K) / (_G * _G)) if _G > 0 else 0.0  # порог длины окна (router_window_threshold): T >= 4·ln K / G²; G = 0 — порога нет
         prev = m.active_fiber  # прежнее
         with _t2.no_grad():  # без графа
             h = m._rms(m.forward_hidden(x), m.g_out)  # скрытое
             base = (h @ m.emb.T) * m.out_scale + m.b_out + m.B_u[x] @ m.B_v  # логиты ствола
-            probs, last_lg = [], None  # вероятности по волокнам и логиты последней позиции
+            probs = [_t2.softmax(base, dim=-1)[0]]  # эксперт 0: ствол без волокна
             for dom, fib in self.fibers.items():  # по волокнам
-                lg = base + fib.logits_delta(h, x)  # с волокном
-                pr = _t2.softmax(lg, dim=-1)[0]  # вероятности по позициям (T, 256)
-                probs.append(pr)  # добавить
-                last_lg = lg if last_lg is None else last_lg  # (не используется)
+                probs.append(_t2.softmax(base + fib.logits_delta(h, x), dim=-1)[0])  # вероятности по позициям (T, 256)
             w = _np2.full(K, 1.0 / K)  # равные веса
             yt = y[0]  # цели по позициям
             for ti in range(yt.shape[0]):  # онлайн-обновление весов по позициям (причинно)
-                losses = [_np2.log(max(1e-12, float(probs[k][ti, int(yt[ti])]))) for k in range(K)]  # лог-вероятности фактического байта
-                for k in range(K): w[k] *= _np2.exp(eta * min(8.0, losses[k]))  # веса растут у точных экспертов
-                ssum = float(w.sum()); w = 0.99 * (w / ssum) + 0.01 / K  # нормировка с полом
+                losses = _np2.asarray([min(1.0, max(0.0, -math.log(max(1e-12, float(probs[k][ti, int(yt[ti])]))))) for k in range(K)])  # потери в [0, 1]: log-потеря, клипрованная сверху единицей (посылка hedge_step; прежний клип +8 не действовал никогда)
+                for k in range(K): w[k] *= _np2.exp(-eta * losses[k])  # веса падают у ошибающих экспертов (клип не нужен: потери ограничены)
+                w = w / float(w.sum())  # нормировка
+        best = int(_np2.argmax(w))  # лучший эксперт
+        if best == 0 or _win < _T_min:  # лучший — ствол, либо окно короче порога окупаемости: гарантированный regret больше выигрыша волокна
             m.active_fiber = prev  # вернуть
+            return (probs[0][-1].double().cpu().numpy(), w) if return_probs else None  # ствол без волокна
         best = int(_np2.argmax(w))  # лучшее волокно
         if return_probs:  # смесь вероятностей следующего байта
             p_next = sum(float(w[k]) * probs[k][-1].double().cpu().numpy() for k in range(K))  # взвешенная смесь вероятностей последней позиции
             return p_next, w  # смесь и веса
-        return list(self.fibers.values())[best]  # лучшее волокно
+        return list(self.fibers.values())[best - 1]  # лучшее волокно (индекс 0 — ствол, отсмотрен выше)
 
     class _DomainScope:
         """Контекстный менеджер: на время нейронного вызова ставит адаптер
@@ -3129,7 +3132,7 @@ class Unified:
         ctx_list = list(context)[-self.model.k:]  # последние k байтов от СТАРОГО к НОВОМУ, как в _windows и train_guarded (раньше был обратный порядок — модель получала перевёрнутое окно)
         x = _t.as_tensor([ctx_list], dtype=_t.long, device=dev)  # тензор формы (1, k)
         with self._DomainScope(self, prefer_domain):  # с адаптером домена, если он проходит гейт
-            routed = self._route_fiber(context) if prefer_domain is None else None  # волокно без метки домена (Mirror-Hedge по потерям на контексте)
+            routed = self._route_fiber(context) if prefer_domain is None else None  # волокно без метки домена (Mirror-Hedge по потерям на контексте; None = ствол, если окно короче порога)
             if routed is not None: self.model.active_fiber = routed  # поставить выбранное волокно
             b = int(self.model.logits(x)[0].argmax())  # b = argmax логитов (байт с максимальным логитом)
             used = self.model.domain_adapter is not None  # применялся ли адаптер
