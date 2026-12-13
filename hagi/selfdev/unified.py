@@ -41,7 +41,7 @@ from typing import Any  # тип значений словаря доменов
 # каждый модуль пишет контрольные точки только через него; HAGI_CKPT_DIR
 # перенаправляет все записи.
 from hagi.base.util import CKPT_DIR  # каталог контрольных точек
-from hagi.base.trunk_ops import paired_gain_lcb, bernoulli_excess_radius  # доказанные границы: парного выигрыша (решающие гейты) и доли (катастрофа); TO-CODE 21zj, 21zh
+from hagi.base.trunk_ops import paired_gain_lcb, paired_margin_eb, bernoulli_excess_radius  # доказанные границы: парный выигрыш с априорным клипом (крупные выборки — ремонт, прогрев) и с выборочным b (малые — адаптер, якорь), доля (катастрофа); TO-CODE 21zj, 21zh
 # Раньше пути к файлам были константами модуля, вычисленными при импорте.
 # Тесты подменяют CKPT_DIR (и эксперименты переопределяют его), но
 # save()/load()/exists() продолжали писать в рабочие файлы — так вызов u.save()
@@ -710,7 +710,7 @@ class Unified:
                 # (код 1.974 -> 2.080, текст 1.637 -> 1.724), т.е. было балластом в 4 928 параметров.
                 _v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); _v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части: ствол без волокна и с ним
                 ce_wo, ce_w = float(_v_wo.mean()), float(_v_w.mean())  # средние
-                _gain = float((_v_wo - _v_w).mean()); _lower = paired_gain_lcb(_v_wo - _v_w, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная нижняя граница (unified_gate_sound; TO-CODE 21zj)  # нижняя граница парного выигрыша
+                _gain = float((_v_wo - _v_w).mean()); _lower = _gain - paired_margin_eb(_v_wo - _v_w, n_states=1, delta=self.ANCHOR_ALPHA)  # априорный клип c=1 здесь НЕПРИМЕНИМ: член 2·c·L/n = 0.23 нат при 64 окнах / 0.058 при 256 — больше порога, гейт либо слеп, либо ложен (замер, tests/test_anchor_gate.py); выборочный b — как на 375d41f (живой прогон подтверждён)  # доказанная нижняя граница (unified_gate_sound; TO-CODE 21zj)  # нижняя граница парного выигрыша
                 entry["fiber_gate"] = {"gain": round(_gain, 4), "lower": round(_lower, 4), "n": int(len(_v_wo))}  # диагностика
                 if _lower > FIBER_MIN_GAIN:  # волокно полезно на невиденных байтах — сертифицированно
                     self.fibers[source] = fib  # принять в банк
@@ -998,7 +998,7 @@ class Unified:
             # последняя не даёт конечной гарантии и при n = 1 даёт SE = 0; здесь K = len(cands) кандидатов
             # оценены на одних окнах — объединение по K (объединение вероятностей ложного приёма по K).
             gain, lower = paired_gain(before, after)  # выигрыш = mean(before − after) (для журнала); нормальная нижняя граница — тоже для журнала
-            lower = paired_gain_lcb(before - after, c=1.0, n_states=len(cands), delta=0.01)  # сертифицированная нижняя граница: выигрыш − радиус EB
+            lower = gain - paired_margin_eb(before - after, n_states=len(cands), delta=0.01)  # сертифицированная нижняя граница: выигрыш − радиус EB
             report["attempts"].append({"rank": c.r, "ce": float(after.mean()),  # записать попытку: ранг и средняя CE после ...
                                         "gain": gain, "lower_bound": lower})  # ... выигрыш и нижняя граница
             # Нижняя граница обязана превысить минимальный выигрыш (0.005): на
@@ -1721,10 +1721,10 @@ class Unified:
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
             m.blocks.pop()                    # не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
-                    "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
+                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
         return {"status": "GROW", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
                 "ce_before": round(before, 4), "ce_after": round(after, 4),  # ... CE до/после с 4 знаками ...
-                "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
+                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
                 "params": sum(q.numel() for q in m.params())}  # ... и число параметров
 
     def _live_adapter(self, domain: str | None):
@@ -1758,7 +1758,7 @@ class Unified:
         after = self._adapter_val_ce(ad, X, y)  # CE по окнам с адаптером
         from hagi.base.trunk_ops import paired_margin_eb  # доказуемая граница парного выигрыша (эмпирический Бернштейн)
         # Один кандидат (n_states = 1); нижняя граница = mean(base − after) − радиус EB (вместо нормальной эвристики mean − 2.4·SE)
-        return ad if paired_gain_lcb(np.asarray(base) - np.asarray(after), c=1.0, n_states=1, delta=0.01) > ADAPTER_MIN_GAIN else None  # адаптер, если сертифицированная нижняя граница > 0.005, иначе None
+        return ad if float(np.asarray(base).mean() - np.asarray(after).mean()) - paired_margin_eb(np.asarray(base) - np.asarray(after), n_states=1, delta=0.01) > ADAPTER_MIN_GAIN else None  # априорный клип c=1 здесь НЕПРИМЕНИМ: член 2·c·L/n = 0.23 нат при 64 окнах / 0.058 при 256 — больше порога, гейт либо слеп, либо ложен (замер, tests/test_anchor_gate.py); выборочный b — как на 375d41f (живой прогон подтверждён)  # адаптер, если сертифицированная нижняя граница > 0.005, иначе None
 
     def _live_fiber(self, domain: str | None):
         """Волокно домена, если оно реально снижает CE на проверочных окнах (живой гейт); иначе None.
@@ -1955,7 +1955,7 @@ class Unified:
         _v_ad = self._adapter_val_ce(self.adapter_bank._adapters[source], *_val); _v_tr = self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val)  # CE по окнам: с волокном и ствола
         _d = _v_tr - _v_ad; _ce_ad, _ce_tr = float(_v_ad.mean()), float(_v_tr.mean())  # парная разность (> 0 — волокно лучше) и средние
         _alpha = 0.05 / max(1, len(self.ADAPTER_RANKS))  # Bonferroni по числу испробованных рангов (unified_gate_bonf)
-        _lcb = paired_gain_lcb(_d, c=1.0, n_states=1, delta=_alpha)  # доказанная нижняя граница на парных окнах (TO-CODE 21zj)
+        _lcb = float(_d.mean()) - paired_margin_eb(_d, n_states=1, delta=_alpha)  # априорный клип c=1 здесь НЕПРИМЕНИМ: член 2·c·L/n = 0.23 нат при 64 окнах / 0.058 при 256 — больше порога, гейт либо слеп, либо ложен (замер, tests/test_anchor_gate.py); выборочный b — как на 375d41f (живой прогон подтверждён)  # доказанная нижняя граница на парных окнах (TO-CODE 21zj)
         if not (_lcb > ADAPTER_MIN_GAIN):  # нижняя граница выигрыша не превысила порог
             return None  # откат остаётся откатом
         return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r), "gain": round(float(_d.mean()), 5), "lower": round(float(_lcb), 5), "alpha": _alpha}  # COMMIT через волокно (сертифицированная нижняя граница)
@@ -2309,9 +2309,9 @@ class Unified:
                             scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # откат
 
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
-                scored = -paired_gain_lcb(anchor - seg, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # доказанный ВРЕД: минус нижняя граница выигрыша (anchor − seg > 0 — лучше), TO-CODE 21zj  # прирост минус радиус (b — по выборке, как в парном гейте)
+                scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке): априорный клип c=1 здесь НЕПРИМЕНИМ — аддитивный член 2·c·L/n = 0.40 нат при 64 окнах и 0.22 при 117 (больше допуска 0.25) даёт ложные откаты на шуме 300/300 и слепоту к разбросу окон до 24 нат (tests/test_anchor_gate.py)
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
-                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = -paired_gain_lcb(-_ps, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # доказанный ВРЕД за приём (TO-CODE 21zj)  # прирост за приём минус радиус
+                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус (b — по выборке; априорный клип неприменим — см. ветку ANCHOR_RADIUS выше)
                     _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_ps, -1.0, 1.0).mean()), 4)}  # диагностика катастрофы
                     if _sq_a - bernoulli_excess_radius(_sq_a, len(_ps), _n_st, self.ANCHOR_ALPHA) > self.WORST_CAT_FRAC and float(np.clip(_ps, -1.0, 1.0).mean()) > 0.0: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём и средний вред положителен
             else:  # прежний запас
