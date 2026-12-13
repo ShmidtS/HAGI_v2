@@ -141,6 +141,7 @@ def _neg_save(d: dict[str, Any]) -> None:  # записать реестр ат�
 ADAPTER_MIN_GAIN = 0.005  # минимальный парный выигрыш адаптера: нижняя граница выигрыша должна превысить 0.005
 # Почему 0.005, а не цена байтов по MDL (lambda*dB = 8*ln2/N * 384 Б = 2.6e-5 ната при N = 78 МБ): адаптер — это 384 байта на домен, хранящиеся в книге вечно (336 адаптеров = 129 КБ). Код требует ощутимой отдачи за постоянное хранение, как и ADMIT_MEM_COST за слот блока: порог строже теории в ~190 раз, то есть это запас (5% радиуса при 4096 окнах), а не второй противоречащий порог — код не пропускает ничего из запрещённого теорией.
 # Что этот пол означает: MDL-цена вечных байт адаптера на эффективном объёме N_eff = 8*ln2*dB/floor = 426 КБ, то есть на горизонте ДВУХ приёмов (размер приёма 218 КБ). Принцип: адаптер должен окупить свои байты за два следующих приёма, а не за один архив книги. Горизонт один приём дал бы 0.0098, три — 0.0033.
+WARM_CLIP_C = float(os.environ.get("HAGI_WARM_CLIP_C", "1.0"))  # априорный клип c радиуса ПРИРОСТА прогрева (TO-CODE 21zo): член 4·c·L/n при 2048 окнах и 61 состоянии — 0.036 при c = 1, 0.0036 при c = 0.1; выбор c решает std(diff) прироста
 GROW_MIX_OLD = float(os.environ.get("HAGI_GROW_MIX_OLD", "0.0"))  # доля окон СТАРЫХ доменов в батче прогрева блока (TO-CODE 21zl, дополнение): certified_step сертифицирует убывание на батче, на смеси это (1−w)·g_new − w·h_old ≥ D > 0 — блок учится с ценой за старые; 0 — прежний батч только нового домена
 ADAPTER_VAL_WINDOWS = int(os.environ.get("HAGI_ADAPTER_VAL", "4096"))  # не более стольких проверочных окон на оценку адаптера (0 — все)
 ADMIT_MEM_COST = float(os.environ.get("HAGI_ARCH_LAMBDA", "0.10"))  # цена памяти при приёме блока роста: нат CE на единицу доли параметров (λ_B в правиле приёма) — ЕДИНАЯ с ценой битов Ψ₄ (HAGI_ARCH_LAMBDA, 659ba5a; TO-CODE 14f: при λ_B = 0.10 гейт gain >= 0.1·δB); прежняя калибровка 1.0 (полезный блок 0.57 ната при доле 0.30) относилась к большим блокам: текущие блоки 6 % параметров дают сертифицированный gain 0.006–0.028 нат против цены 0.061 — рост блоков был недостижим
@@ -1673,6 +1674,7 @@ class Unified:
         stall = 0  # счётчик шагов без значимого прироста
         prev_gain = 0.0  # предыдущий лучший выигрыш (before − best_ce)
         prev_vec = base_before.copy()  # вектор CE предыдущего ЛУЧШЕГО состояния блока — для радиуса ПРИРОСТА (TO-CODE 21zf)
+        _wd_stats = []  # (std, max) разности соседних состояний по шагам прогрева — диагностика разброса прироста
         _warm_steps = 0  # счётчик шагов прогона (потолок GROW_WARM_STEPS: с радиусом ПРИРОСТА (21zf) серия значимых приростов может быть длинной — у цикла нужен явный бюджет)
         while stall < 3 and _warm_steps < self.GROW_WARM_STEPS:  # три подряд шага без значимого прироста — стоп; либо исчерпан бюджет прогона
             _warm_steps += 1  # шаг прогона
@@ -1697,7 +1699,8 @@ class Unified:
             # парной разности соседних состояний блока (prev_vec − hold_vec): TO-CODE 21zf — прежний радиус брался от
             # накопленного выигрыша (base_before − hold_vec), он в 9–11 раз шире, и остановка срабатывала на 3 шага раньше
             vec_now = hold_vec()  # CE отложенной выборки после шага
-            margin = float((prev_vec - vec_now).mean()) - paired_gain_lcb(prev_vec - vec_now, c=1.0, n_states=n_eval)  # граница прироста в форме «gain − lcb» (TO-CODE 21zf, 21zj) (учитывает число оценённых состояний)
+            _wd = prev_vec - vec_now; _wd_stats.append((float(_wd.std()), float(np.abs(_wd).max())))  # разброс прироста за шаг — рядом с margin (TO-CODE 21zo)
+            margin = float(_wd.mean()) - paired_gain_lcb(_wd, c=WARM_CLIP_C, n_states=n_eval)  # граница прироста в форме «gain − lcb» (TO-CODE 21zf, 21zj) (учитывает число оценённых состояний)
             if c < best_ce:  # улучшение holdout
                 best_ce = c  # новая лучшая
                 best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # копия лучших параметров
@@ -1719,7 +1722,7 @@ class Unified:
         from hagi.base.trunk_ops import paired_margin_eb_clipped  # доказуемая граница парного выигрыша с априорным клипом (PairedGain.admit_false_le_clipped)
         diff = base_before - hold_vec()                # d_i = CE_до_i − CE_после_i; d > 0 — блок помогает
         gain = float(diff.mean())  # выигрыш: gain = mean_i d_i
-        _rad, _tail = paired_margin_eb_clipped(diff, c=1.0, n_states=n_eval, delta=0.05)  # радиус с априорным b = 2c и отрицательный хвост (TO-CODE 21a: выборочные b = max|d| и sig2 занижают радиус, гарантия «ложный приём ≤ α» не переносится)
+        _rad, _tail = paired_margin_eb_clipped(diff, c=WARM_CLIP_C, n_states=n_eval, delta=0.05)  # радиус с априорным b = 2c и отрицательный хвост (TO-CODE 21a: выборочные b = max|d| и sig2 занижают радиус, гарантия «ложный приём ≤ α» не переносится)
         margin = gain - (float(np.clip(diff, -1.0, 1.0).mean()) - _tail - _rad)  # граница в форме «gain − margin»: gain − margin = mean(clip d) − tail − радиус — доказанная нижняя граница выигрыша
         # Правило приёма с ценой памяти: принять блок, только если
         #   gain − margin − λ_M · mem > 0,   mem = numel(блока) / Σ numel(модели),
@@ -1729,6 +1732,10 @@ class Unified:
         blk_numel = n_now - n_before_params  # число параметров нового блока
         mem = blk_numel / max(1, n_now)  # доля параметров блока: mem = numel(блок) / Σ numel
         mem_cost = ADMIT_MEM_COST * mem  # цена памяти в натах: λ_M · mem
+        _diag = {"n_eval": n_eval, "inc_std_median": (round(float(np.median([q[0] for q in _wd_stats])), 4) if _wd_stats else None), "inc_std_max": (round(max(q[0] for q in _wd_stats), 4) if _wd_stats else None), "inc_max_abs": (round(max(q[1] for q in _wd_stats), 4) if _wd_stats else None), "diff_std": round(float(diff.std()), 4), "diff_max": round(float(np.abs(diff).max()), 4), "diff_tail": round(float((np.abs(diff) > 0.1).mean()), 4)}  # разброс парной разности holdout (TO-CODE 21zo): выбор c для радиуса решает std(diff), а не gain
+        if not (gain > margin + mem_cost) and GROW_MIX_OLD <= 0.0:  # holdout уже отверг блок: вердикт — конъюнкция holdout и якоря (admit_two_conditions_false_le), якорный проход вердикт не изменит (TO-CODE 21zr); при смеси прогрева якорь меряется всегда — предмет A/B
+            m.blocks.pop()  # снять блок
+            return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": None, "anchor_skipped": True, **_diag}  # якорь не мерился — помечено, чтобы не смешивать с «несравнимо»
         _r_post = self._old_domains_ce_vec(exclude=source, max_domains=24, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
         _pn_post, _pb_post = ((list(_r_post[0]), list(getattr(self, "_vec_bounds", []))) if (_r_post is not None and _r_post[0] is not None and _r_post[1] is not None) else ([], []))  # имена/границы ПОСЛЕ — из замера роста: ниже атрибуты возвращаются ingest'у, и self._vec_names перестаёт соответствовать _anchor_post (42 из 175 HOLD_ANCHOR живой книги — veto «несравнимо» без замера: имена 0 против вектора из 24 доменов)
         for _nm, _vl in zip(("_last_vec", "_vec_names", "_vec_bounds"), _lv_save):  # вернуть атрибуты ingest как были (отсутствовавшие — удалить)
@@ -1745,14 +1752,14 @@ class Unified:
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
-            return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": (None if _anchor_worst == float("inf") else round(_anchor_worst, 4))}  # блок отклонён по старым
+            return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_diag, "anchor_worst": round(float(_anchor_worst), 4), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None)}  # блок отклонён по старым
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
             m.blocks.pop()                    # не заработан — точный откат
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
-                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
+                    "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_diag}  # ... выигрыш, граница и цена памяти с 4 знаками
         return {"status": "GROW", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
                 "ce_before": round(before, 4), "ce_after": round(after, 4),  # ... CE до/после с 4 знаками ...
-                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
+                "gain": round(gain, 4), "anchor_worst": (None if _anchor_worst is None or not np.isfinite(_anchor_worst) else round(float(_anchor_worst), 4)), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_diag,  # ... выигрыш, граница и цена памяти с 4 знаками ...
                 "params": sum(q.numel() for q in m.params())}  # ... и число параметров
 
     def _live_adapter(self, domain: str | None):

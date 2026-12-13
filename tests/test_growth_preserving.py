@@ -101,5 +101,12 @@ def test_anchor_worst_is_measured_without_ingest_cache(tmp_path, monkeypatch):  
     u.GROW_BLOCKS = 4; u.GROW_WARM_STEPS = 3  # короткий прогрев
     r = u._maybe_grow("new", data)  # рост без кэша
     assert "anchor_worst" in r, r  # поле есть в любом исходе
-    assert r["anchor_worst"] is not None, r  # измерено, а не «несравнимо»: старые домены есть
-    assert np.isfinite(float(r["anchor_worst"])), r  # конечное число
+    # TO-CODE 21zr: если holdout уже отверг блок, якорь не мерится — но это помечено явно (anchor_skipped),
+    # а не похоже на «несравнимо». Должно выполняться ровно одно: якорь измерен (конечное число) либо пропуск помечен.
+    if r.get("anchor_skipped"):  # якорный проход пропущен по 21zr
+        assert r["anchor_worst"] is None, r  # значения нет — и пометка об этом есть
+    else:  # holdout пройден — якорь обязан быть измерён: старые домены есть
+        assert r["anchor_worst"] is not None, r  # измерено, а не «несравнимо»
+        assert np.isfinite(float(r["anchor_worst"])), r  # конечное число
+    for key in ("n_eval", "diff_std", "diff_max", "diff_tail"):  # диагностика разброса holdout — во всех вердиктах (TO-CODE 21zo)
+        assert key in r and r[key] is not None, (key, r)  # поле есть и заполнено
