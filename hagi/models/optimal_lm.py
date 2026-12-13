@@ -262,12 +262,10 @@ DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демп
 DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
 VEC_OPT = os.environ.get("HAGI_VEC_OPT", "adamw")  # способ шага векторов и таблиц: adamw (основной) | lion (шаг по знаку интерполированного момента, Lion.sgn/signStep; A/B)
 CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
-MUON_DIR_FIX = int(os.environ.get("HAGI_MUON_DIR_FIX", "0"))  # 1 — шаг Muon с ⟨g, upd⟩ ≤ 0 заменяется на g (TO-CODE 21zp, посылка hd теоремы storm_step_dir: без этого шаг идёт вдоль ПОДЪЁМА CE на своём батче); счётчик upd_flip собирается всегда  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
 LION_LR = float(os.environ.get("HAGI_LION_LR", "3e-3"))  # шаг Lion для векторов и таблиц
 LOOKAHEAD = int(os.environ.get("HAGI_LOOKAHEAD", "0"))  # k > 0 — медленные веса: каждые k шагов быстрые веса заменяются средним (Lookahead.slowStep; A/B)
 POLY_P = float(os.environ.get("HAGI_POLY_P", "0.5"))  # p поли-расписания (1 + s/warmup)^(−p) после прогрева (PolyStep); действует только при HAGI_LR_DECAY=poly (A/B)
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
-MUON_CEFF_INDEP = int(os.environ.get("HAGI_MUON_CEFF_INDEP", "0"))  # 1 — c_eff клипа Muon по НЕЗАВИСИМОМУ батчу (TO-CODE 21zk: c_eff на своём батче смещён вверх — живой замер ×4.3 — и клип разрешает шаг длиннее положенного); цена — второй обратный проход на шаг
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
@@ -499,7 +497,6 @@ class HybridMuonAdamW:
                 _gu = float((upd * g).sum())  # ⟨g, upd⟩: посылка hd (⟨g, d⟩ ≥ 0) теоремы storm_step_dir
                 if _gu <= 0.0:  # шаг против градиента
                     self.upd_flip = getattr(self, "upd_flip", 0) + 1  # счётчик матриц-шагов с ⟨g, upd⟩ ≤ 0 (диагностика всегда)
-                    if MUON_DIR_FIX: upd = g  # заменить на градиент: ⟨g, upd⟩ = ‖g‖² > 0 — посылка hd выполнена (ортогонализация теряется только на таких матрицах)
                 self._gu_n = getattr(self, "_gu_n", 0) + 1  # всего матриц-шагов
                 W = p.float()  # веса
                 delta = upd + (self.wd * W if self.wd > 0 else 0.0)  # шаг + затухание: ОДНА проекция линейной комбинации — decay проецируется (wd_proj_preserves: непроецируемый decay масштабирует защищённые строки и рушит память GPM); Armijo ниже — по фактическому gain Δ (TO-CODE 81 п.1) + wd·P(W)) (WeightDecay: не трогает защищённое); прежде две проекции — профиль: _proj_out 1.08 млн вызовов = 108 с/ingest
@@ -532,8 +529,6 @@ class HybridMuonAdamW:
                     self._prev_g[idx] = [0, g.detach().clone(), W.detach().clone()]  # новая точка окна
                 _lh = MUON_KAPPA_L * self._lhat.get(idx, [0.0, []])[0]  # L̂ с запасом
                 _dn2 = float((delta * delta).sum()); _c_eff = float((delta * g).sum()) / _dn2 if _dn2 > 0 else 0.0  # фактический gain направления (на СВОЁМ батче — смещён вверх, 21zk)
-                _gi = getattr(self, "_g_indep", None); _gi = (_gi.get(idx) if _gi else None)  # независимый градиент (другой батч), если передан обучением
-                if MUON_CEFF_INDEP and _gi is not None and _dn2 > 0: _c_eff = float((delta * _gi).sum()) / _dn2  # честный c: ⟨g_fresh, delta⟩/‖delta‖² — delta от g_fresh не зависит (TO-CODE 21zk)
                 _sgl = getattr(self, "_lhat_sigma", None); _sg_med = (sorted(_sgl)[len(_sgl) // 2] if _sgl else None)  # медианная оценка σ_batch (диагноз: вклад шума в секущую 2σ/‖Δθ‖)
                 _nominal_out = _lh > 0.0 and lr_m * _lh > _c_eff  # номинальный шаг вне теоремы (θ ← θ − (c_eff/L)·Δ)
                 if _nominal_out and MUON_LR_THEOREM:  # клип шага — рабочая механика, не нарушение: счётчик клипов, а не сертификата
@@ -1448,15 +1443,6 @@ class HagiOptimalLM:
                         carry["S1"][bi] = 0  # нулевое состояние
                         if carry["S2"] is not None: carry["S2"][bi] = 0  # нулевое
                 loss.backward()  # градиент
-                if MUON_CEFF_INDEP:  # независимый градиент для c_eff клипа Muon (TO-CODE 21zk): другой батч, состояние пустое — независимость важнее точности потока
-                    _mats_c = opt.mats; _g_indep = getattr(opt, "_g_indep", {})  # матрицы и журнал независимых градиентов
-                    _gs = [q.grad.detach().clone() if q.grad is not None else t.zeros_like(q) for q in _mats_c]  # градиенты своего батча (сохранить)
-                    opt.zero_grad()  # очистить градиенты (grad = None — backward создаст новые)
-                    _st2 = stream_pos + seq_len * batch; _st2 = _st2 % max_start  # старты другого среза
-                    _lf = t.nn.functional.cross_entropy(self.forward_seq(t.as_tensor(np.stack([tr_arr[s_: s_ + seq_len] for s_ in _st2]), dtype=t.long, device=self.device)).reshape(-1, self.VOCAB), t.as_tensor(np.stack([tr_arr[s_ + 1: s_ + 1 + seq_len] for s_ in _st2]), dtype=t.long, device=self.device).reshape(-1))  # потеря независимого батча
-                    _lf.backward()  # его градиенты
-                    for _i, q in enumerate(_mats_c): _g_indep[_i] = q.grad.detach().clone() if q.grad is not None else t.zeros_like(q); q.grad = _gs[_i]  # независимый градиент — оптимизатору; свой — на место
-                    opt._g_indep = _g_indep  # передать
                 if step % 64 == 0 and len(bx) >= 2:  # шкала шума градиента раз в 64 шага (TO-CODE 18h/18i): B_crit = tr Σ/‖g‖², tr Σ = (B/4)·‖g₁ − g₂‖² по половинам батча (McCandlish et al. 1810.01003); три доп. прохода (~3 %)
                     _ps = [q for q in opt.mats + opt.vecs if q.grad is not None]; _g1 = [q.grad.detach().float().clone() for q in _ps]; _g2 = [t.zeros_like(e) for e in _g1]  # сохранить полный градиент, накопить разность половин
                     for _hi, _half in enumerate((slice(0, len(bx) // 2), slice(len(bx) // 2, None))):  # градиенты половин батча (без переноса состояния — независимые оценки)
