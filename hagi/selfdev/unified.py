@@ -1034,6 +1034,7 @@ class Unified:
     # мерить заново. Нет улучшения -> снять блок (точный откат) и стоп;
     # есть улучшение, но всё ещё > 0 -> ещё один блок.
     MAX_BLOCKS = int(os.environ.get("HAGI_MAX_BLOCKS", "0"))  # потолок блоков для починки забывания; 0 — без АБСОЛЮТНОГО потолка: за один вызов не более 2 блоков сверх входных (резерв починки), каждый — только по гейту (выигрыш > радиус + λ_M·mem, иначе откат)
+    GROW_WARM_STEPS = int(os.environ.get("HAGI_GROW_WARM_STEPS", "60"))  # потолок сертифицированных шагов прогона нового блока (по книге n_eval ≈ 7 на прогон; нужен как явный стоп цикла)
     GROW_BLOCKS = int(os.environ.get("HAGI_GROW_BLOCKS", "0"))  # максимум блоков роста; 0 — БЕЗ потолка (решает гейт: admissionMargin = gain − margin − λ_M·mem > 0); рост включён: блок — точное тождество (W_d = 0), принимается только по гейту (выигрыш > Бернштейн + цена памяти), иначе откат. HAGI_GROW_BLOCKS=0 выключает
     WIDEN = int(os.environ.get("HAGI_WIDEN", "1"))  # авто-рост ширины по насыщению GPM: 1 — включён, 0 — выключен
     WIDEN_RHO = float(os.environ.get("HAGI_WIDEN_RHO", "0.25"))  # порог: доля градиента вне защиты ниже — расширяем
@@ -1647,13 +1648,17 @@ class Unified:
         # остановка — когда прирост лучшего holdout-выигрыша за шаг не превышает свою границу Бернштейна.
         _lv_save = (getattr(self, "_last_vec", None), getattr(self, "_vec_names", None), getattr(self, "_vec_bounds", None))  # одноразовый кэш ingest не портить: замер veto ниже пишет те же атрибуты
         _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=24)))  # CE старых доменов (до 24) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
+        _sigma_old = (float(_np.std(_np.asarray(_anchor_pre, dtype=float))) if (_anchor_pre is not None and len(_anchor_pre) > 1) else None)  # σ окна CE старых доменов ДО роста (TO-CODE 21zg: замер шума якоря — единственное непроверенное допущение «шум не объясняет HOLD_ANCHOR»)
         best_ce, best_blk = before, {q: v.detach().clone() for q, v in enumerate(blk_params)}  # лучшая CE = before; копия параметров блока
         n_eval = 1  # число состояний блока, оценённых на отложенной выборке
         _cs = [0, 0]  # счётчик сертифицированных шагов: [вызвано, принято с фактическим ΔE > 0] (TO-CODE 17p: CertStep sound — принят ⇔ pass)
         tr = _np.arange(m.k, cut)  # обучающие начала: [k, cut)
         stall = 0  # счётчик шагов без значимого прироста
         prev_gain = 0.0  # предыдущий лучший выигрыш (before − best_ce)
-        while stall < 3:  # три подряд шага без значимого прироста — стоп
+        prev_vec = base_before.copy()  # вектор CE предыдущего ЛУЧШЕГО состояния блока — для радиуса ПРИРОСТА (TO-CODE 21zf)
+        _warm_steps = 0  # счётчик шагов прогона (потолок GROW_WARM_STEPS: с радиусом ПРИРОСТА (21zf) серия значимых приростов может быть длинной — у цикла нужен явный бюджет)
+        while stall < 3 and _warm_steps < self.GROW_WARM_STEPS:  # три подряд шага без значимого прироста — стоп; либо исчерпан бюджет прогона
+            _warm_steps += 1  # шаг прогона
             sel = rng.choice(tr, min(64, len(tr)), replace=False)  # до 64 различных начал
             Xb, yb = batch(sel)  # батч
             r = certified_step(m, m.logits, blk_params, Xb, yb)  # сертифицированный шаг (η* из теории)
@@ -1663,13 +1668,16 @@ class Unified:
             c = hold_ce()  # CE отложенной выборки
             n_eval += 1  # ещё одно состояние оценено
             gain_now = before - c  # выигрыш сейчас
-            # значимость прироста: прирост (gain_now − prev_gain) против границы Бернштейна для текущего вектора парного выигрыша
-            diff = base_before - hold_vec()  # парный выигрыш по окнам
-            margin = float(paired_margin_eb(diff, n_states=n_eval))  # граница (учитывает число оценённых состояний)
+            # значимость ПРИРОСТА: прирост (gain_now − prev_gain) против границы Бернштейна радиуса самого прироста —
+            # парной разности соседних состояний блока (prev_vec − hold_vec): TO-CODE 21zf — прежний радиус брался от
+            # накопленного выигрыша (base_before − hold_vec), он в 9–11 раз шире, и остановка срабатывала на 3 шага раньше
+            vec_now = hold_vec()  # CE отложенной выборки после шага
+            margin = float(paired_margin_eb(prev_vec - vec_now, n_states=n_eval))  # граница прироста (учитывает число оценённых состояний)
             if c < best_ce:  # улучшение holdout
                 best_ce = c  # новая лучшая
                 best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # копия лучших параметров
                 stall = 0 if (gain_now - prev_gain) > margin else stall + 1  # прирост значим — сброс; иначе счётчик
+                prev_vec = vec_now.copy()  # новое лучшее состояние — точка отсчёта следующего прироста
             else:  # не улучшилось
                 stall += 1  # шаг без улучшения
             prev_gain = max(prev_gain, gain_now)  # лучший выигрыш до сих пор
@@ -1710,12 +1718,12 @@ class Unified:
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             m.blocks.pop()  # снять блок
-            return {"status": "HOLD_ANCHOR", "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": (None if _anchor_worst == float("inf") else round(_anchor_worst, 4))}  # блок отклонён по старым
+            return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": (None if _anchor_worst == float("inf") else round(_anchor_worst, 4))}  # блок отклонён по старым
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
             m.blocks.pop()                    # не заработан — точный откат
-            return {"status": "HOLD_UNCERTAIN", "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
+            return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after,  # HOLD_UNCERTAIN: CE до и после ...
                     "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4)}  # ... выигрыш, граница и цена памяти с 4 знаками
-        return {"status": "GROW", "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
+        return {"status": "GROW", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "blocks": len(m.blocks), "n_eval": n_eval, "acc_rate": round(_cs[1] / max(1, _cs[0]), 4), "acc_n": int(_cs[0]),  # GROW: число блоков, число оценённых состояний, доля принятых сертифицированных шагов (TO-CODE 17p) ...
                 "ce_before": round(before, 4), "ce_after": round(after, 4),  # ... CE до/после с 4 знаками ...
                 "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4),  # ... выигрыш, граница и цена памяти с 4 знаками ...
                 "params": sum(q.numel() for q in m.params())}  # ... и число параметров
@@ -2290,7 +2298,9 @@ class Unified:
                     _r_c, _t_c = _pmc(-_pd_c, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd_c, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd_c > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_cat_c, 4), "n_windows": int(len(_pd_c)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_pd_c, -1.0, 1.0).mean()), 4)}  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
                     scored = max(scored, _h_c - _r_c)  # строгое из двух
                     self._anchor_step_worst = max(self._anchor_step_worst, _h_c - _r_c)  # наихудший прирост за приём по книге
-                    if self.ANCHOR_CAT_PROVEN: _cat_c = _cat_c - math.sqrt(math.log(2.0 * _n_st / self.ANCHOR_ALPHA) / (2.0 * max(1, len(_pd_c))))  # доказанная доля: нижняя граница (Хефдинг с поправкой на число доменов)
+                    if self.ANCHOR_CAT_PROVEN:  # доказанная доля: точный корень klBern (TO-CODE 21zh) с минимумом Хефдинга и a — та же функция, что в _worst_exceeds (21t); прежний Хефдинг был слеп к долям 0.06–0.19 при пороге 0.02
+                        from hagi.base.trunk_ops import bernoulli_excess_radius as _ber_r_c  # радиус доли: доказуемая нижняя граница q ≥ a − R
+                        _cat_c = _cat_c - _ber_r_c(_cat_c, len(_pd_c), _n_st, self.ANCHOR_ALPHA)  # нижняя граница доли катастрофических окон
                     if _h_c <= 0.0: _cat_c = -1.0  # домен в среднем не пострадал за приём — катастрофой не считается
                     if _cat_c > self.WORST_CAT_FRAC:  # катастрофа — доказанная доля окон с приростом за приём больше WORST_CAT_D выше порога
                         _e_ = self.domains.get(nm) or {}; _e_["anchor_stuck"] = int(_e_.get("anchor_stuck", 0)) + 1  # счётчик катастроф от опоры на этом домене

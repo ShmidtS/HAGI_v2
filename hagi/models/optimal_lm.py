@@ -546,6 +546,12 @@ class HybridMuonAdamW:
                     self.storm_drop = getattr(self, "storm_drop", 0.0) + (max(0.0, lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh)) if (_lh > 0.0 and _ok) else 0.0)  # накопленное сертифицированное убывание
                     self._storm_prev[idx] = [g.detach().clone(), _gap_sq]  # точка текущего шага
                 self._accum_step(idx, p, W - lr_m * delta)  # шаг через суб-сеточный аккумулятор (TwoCutoffAccum.step_invariant): малые обновления (клип lr) не теряются в float32
+                if MUON_LR_THEOREM and _ok and lr_m > 0.0:  # диагностика посылки клипа (TO-CODE 21zd): секущая L̂ — нижняя оценка L, сертификат верен условно (L ≤ 2L̂); шаг не меняет
+                    _jf = getattr(self, "_muon_fact", None) or {}; _pv = _jf.get(idx)  # журнал по матрице: [pred, Δ = lr·delta, ⟨g_prev, delta⟩, lr] прошлого шага
+                    if _pv is not None:  # градиент СЛЕДУЮЩЕГО шага пришёл (g): фактическое убывание по трапеции fact = −(lr/2)·(⟨g_prev, Δ⟩ + ⟨g_next, Δ⟩)
+                        self._muon_fact_log = getattr(self, "_muon_fact_log", []); self._muon_fact_log.append((float(_pv[0]), -0.5 * _pv[3] * (_pv[2] + float((g * _pv[1]).sum()))))  # (pred, fact)  # пара (предсказание сертификата, фактическое убывание по трапеции)
+                    _jf[idx] = [float(lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh)), delta.detach(), float((delta * g).sum()), lr_m]  # pred = lr‖delta‖²·(c_eff − lr·κL̂/2) — нижняя граница убывания по сертификату
+                    self._muon_fact = _jf  # журнал шагов по матрицам — для fact на следующем шаге
             b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
             ts = self.step_count  # номер шага
             for idx, p in enumerate(self.vecs):  # векторы и таблицы
@@ -1107,9 +1113,10 @@ class HagiOptimalLM:
                 beta = t.log1p(-_eps) + _log_zother - t.log(_eps) - _zs  # β* по позиции
                 _w = t.as_tensor(w_, device=lg.device, dtype=t.float32)  # веса (5- / 3-байтовый)
                 _add = beta  # прибавка = β* без веса: вес словаря входит в ЦЕЛЬ (ε_w = 1 − w(1−ε)), поэтому P(S) = w(1−ε) точно (замечание 16b: ln w в логите занижал бы цель)
-                ps = t.sigmoid((_zs + _add) - _log_zother)  # P(S) после прибавки (лог-область)
-                cert_check(bool((ps - (1.0 - _eps)).min() > -1e-3), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}")  # 13h: целевая уверенность достигается или превышена (β* < 0 — не убавляем)
-                vals = _add.clamp_min(0.0).tolist()  # отрицательная прибавка (словарь и так увереннее цели) — не убавлять
+                _add = _add.clamp_min(0.0)  # применяемая прибавка: отрицательная (словарь и так увереннее цели) — не убавлять (TO-CODE 21ze: прежде сертификат проверял P(S) от незажатой β*)
+                ps = t.sigmoid((_zs + _add) - _log_zother); ps0 = t.sigmoid(_zs - _log_zother)  # P(S) после применяемой прибавки и до неё (лог-область)
+                cert_check(bool(((ps - (1.0 - _eps)).min() > -1e-3) and bool((ps >= ps0 - 1e-7).all())), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}; min P(S) после − до = {float((ps - ps0).min()) if len(ps) else 0:.2e}")  # 13h + 21ze: цель достигается или превышается И прибавка никогда не убавляет P(S)
+                vals = _add.tolist()  # применяемая прибавка по позициям
         delta = t.zeros_like(lg)  # прибавка — тензор той же формы
         delta[rows, cols, preds] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # записать прибавки
         return lg + delta  # логиты с обходом
@@ -1263,7 +1270,8 @@ class HagiOptimalLM:
                       holdout: float = 0.15, seed: int = 7, opt_override: Any = None, gpm_left: dict | None = None, state_carry: bool = True, start_mask: np.ndarray | None = None, uncovered_only: bool = False,  # контроль, оптимизатор, базисы, маска стартов (True — окно учится), только непокрытые словарём окна GPM, перенос состояния между чанками
                       log_every: int = 0) -> dict:  # печать
         import numpy as np  # численные массивы
-        nan_steps = [0]  # счётчик нестабильных шагов (NaN-потеря): шаг не делается, 3 подряд — стоп
+        nan_steps = [0]  # счётчик НЕСТАБИЛЬНЫХ ШАГОВ ПОДРЯД (NaN-потеря): шаг не делается, 3 подряд — стоп (TO-CODE 21za: накопительный счётчик останавливал длинный прогон почти наверное)
+        made_steps = [0]; nan_total = [0]  # счётчики итераций по исходу: сделан шаг / шаг пропущен (TO-CODE 21zb: инвариант made + nan == число итераций)
         n = len(data); cut = int(n * (1.0 - holdout))  # граница обучение/контроль
         tr_arr = np.frombuffer(data[:cut], dtype=np.uint8).astype(np.int64)  # обучение
         va_arr = np.frombuffer(data[cut:], dtype=np.uint8).astype(np.int64)  # контроль
@@ -1317,7 +1325,9 @@ class HagiOptimalLM:
                 pq = np.stack([sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # PPM и LZP: вероятность верного байта
                 c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(HEDGE_CLIP, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
                 cert_check(HEDGE_ETA * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={HEDGE_ETA} clip={HEDGE_CLIP}")  # 13a/13h: η·клип потерь <= 1/2 (mwu_sqrt_bound)
-                wq = np.exp(-HEDGE_ETA * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта, η = 0.05 — внутри теоремы (η·ℓ <= 1/2 при клипе ℓ 10; прежнее 0.25 давало 2.5 — вне теоремы, смесь контроля хуже на 3/4 доменов)
+                _hbal = float((HEDGE_ETA * c.mean(axis=0)).max()) if c.size else 0.0  # max по позициям η·L̄ (L̄ — средняя кумулятивная потеря экспертов): вторая посылка mwu_sqrt_bound (TO-CODE 21zc)
+                cert_check(_hbal <= math.log(pq.shape[0]) + 1e-12, "hedge.hbal_within_theorem", f"η·L̄ = {_hbal:.3g} > ln K = {math.log(pq.shape[0]):.3g}: позиций в теореме {int(((HEDGE_ETA * c.mean(axis=0)) <= math.log(pq.shape[0]) + 1e-12).sum()) if c.size else 0} из {c.shape[1]}")  # 21zc: за пределом действует только безусловная часть mwu_double_upper (−ln W ≤ ln K + η·ℓ_min)
+                wq = np.exp(-HEDGE_ETA * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта — ЭВРИСТИКА вне теоремы (в mwu_sqrt_bound пола и сдвига c − c.min нет: сдвиг на веса не влияет, пол влияет); η = 0.05
                 q = (wq * pq).sum(axis=0)  # символьная часть
                 fW = lambda W: float(-np.log(np.maximum(W * pne_np + (1.0 - W) * q, 1e-12)).mean())  # F(W) = Σ −log(W·p + (1 − W)·q): выпукла по W, минимум единственный
                 a_, b_, phi_ = 0.0, 1.0, (5 ** 0.5 - 1) / 2  # золотое сечение на [0, 1]
@@ -1446,9 +1456,9 @@ class HagiOptimalLM:
                             _sam_ok = False  # вернуться к обычному шагу ниже нельзя: градиент стёрт
                         with t.no_grad():  # возврат весов
                             for q, e in zip(_sp, _eps): q.sub_(e.to(q.dtype))  # веса → θ
-                if _sam_ok: opt.step()  # шаг (SAM — по градиенту в возмущённой точке)
+                if _sam_ok: opt.step(); made_steps[0] += 1; nan_steps[0] = 0  # шаг сделан (SAM — по градиенту в возмущённой точке); серия нестабильных шагов прервана
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
-                    opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
+                    opt.zero_grad(); nan_steps[0] += 1; nan_total[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
                     if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
                 if LOOKAHEAD and (step + 1) % LOOKAHEAD == 0:  # Lookahead: k шагов сделано — медленные веса обновить, быстрые вернуть к ним
                     _ps_all = opt.mats + opt.vecs  # все параметры
@@ -1499,7 +1509,7 @@ class HagiOptimalLM:
             loss = t.nn.functional.cross_entropy(self.forward_seq(bx).reshape(-1, self.VOCAB), by.reshape(-1))  # потеря по всем T позициям
             if QAT_CODED_LAM > 0 and step >= total_steps - QAT_CODED_COOL: loss = loss + QAT_CODED_LAM * coded_size_term(self)  # доводка: веса, которые дешевле кодируются
             loss.backward()  # градиент
-            opt.step()  # шаг
+            opt.step(); made_steps[0] += 1  # шаг сделан (не-потоковая ветка: без проверки конечности — исторически)
             if (step + 1) % max(1, steps_ep // 4) == 0 or step == total_steps - 1:  # контроль (чаще: anytime-стоп смотрит на каждом)
                 hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
                 plateau[0] += 1  # ещё одна проверка
@@ -1512,6 +1522,7 @@ class HagiOptimalLM:
                     best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # снимок (и по окнам)
                 if log_every and (step + 1) % log_every == 0:  # печать
                     print(f"  шаг {step + 1}/{total_steps}: потеря {float(loss):.4f}, контроль {hv:.4f}", flush=True)  # прогресс
+        cert_check(made_steps[0] + nan_total[0] == step + 1, "train.step_partition", f"сделано {made_steps[0]} + пропущено {nan_total[0]} != итераций {step + 1}")  # инвариант TO-CODE 21zb: каждая итерация либо сделала шаг, либо пропустила его (регресс 08d6719 падал бы здесь на 2-й итерации)
         with t.no_grad():  # восстановить лучший
             for p, s in zip(self.params(), best_snap):  # по параметрам
                 p.copy_(s)  # вернуть
@@ -1570,6 +1581,7 @@ class HagiOptimalLM:
         _law = {"step_law_eta": (None if _eta_law is None else float(f"{_eta_law:.3e}")), "step_law_batch": (float(f"{3.6e-4 * _D_tp ** 0.931:.3g}") if _D_tp >= 4.0 else None), "step_law_applicable": bool(_D_tp >= 4.0), "eta_muon_used": float(f"{_o.lr_muon:.3e}"), "eta_adam_used": float(f"{_o.lr_adam:.3e}"), "N": _N_par, "tokens_per_param": round(_D_tp, 4), "vocab": int(self.VOCAB), "vocab_star": round(float(max(0, _N_par - 2 * self.VOCAB * self.dim)) / (2.0 * self.dim), 1),  # прогноз закона шага и фактические шаги; оптимальный словарь V* = βN₀/(2d(1−β)) при β = 0.5 (TO-CODE 18g): V ≫ V* — словарь бесплатен, V < V* — BPE с V ≈ V* выигрывает
                 "adamw_tau": (float(f"{float(batch) * float(seq_len) / (max(1e-300, _o.lr_adam) * max(1e-300, _o.wd) * _D_tp):.3g}") if _o.wd > 0 else None)}  # таймскейл AdamW τ = B/(η·λ·D) (TO-CODE 18d), B — пакет в токенах (batch·seq_len), D — токенов на параметр: при масштабировании τ ≈ const
         return {"beta2": _bt, "chi_spec": _chi, "laws": _law, "mix": (None if not _mix_extra else {"ce_neuro": mix_star[1], "w_global": mix_star[0], **_mix_extra}), "plateau_stopped": bool(plateau[1]), "plateau_eps": round(float(plateau_eps[0]), 4), "anytime_stopped": bool(stop_sum[2]), "anytime_sum": round(float(stop_sum[0]), 3), "anytime_checks": int(stop_sum[1]), "anytime_kappa": round(ANY_KAPPA, 4), "anytime_lamM": round(ANY_LAM * ANY_CLIP, 4), "anytime_tkappa": round(any_tk, 3), "anytime_sigma2": round(float(np.var(np.asarray(any_hist))) if len(any_hist) >= 2 else -1.0, 6), "val_ce_before": h0, "val_ce_after": best_val, "val_ok": _val_ok, "pick": _pick, "steps": total_steps, "steps_done": int(step + 1) if total_steps > 0 else 0, "holdout_neuro_ce": _nh, "mix_w_star": mix_star[0],  # итог: CE до/после, признак «контроль — число», число шагов
+                "muon_secant": ((lambda _L: (None if not _L else {"n": len(_L), "fact_minus_pred_median": round(float(np.median([f - p for p, f in _L])), 6), "fact_lt_pred_frac": round(float(np.mean([f < p for p, f in _L])), 4)}))(getattr(opt, "_muon_fact_log", []) if hasattr(opt, "_muon_fact_log") else [])),  # TO-CODE 21zd: посылка клипа Muon по секущей (fact < pred — L > 2L̂, сертификат на этих шагах неверен)
                 "storm": {"gap_sq": round(float(getattr(opt, "storm_gap_sq", 0.0)), 6), "drop": round(float(getattr(opt, "storm_drop", 0.0)), 6), "steps": int(opt.step_count), "shift_sq": round(float(getattr(opt, "storm_shift_sq", 0.0)), 6), "shift_ok": int(getattr(opt, "storm_shift_ok", 0)), "shift_n": int(getattr(opt, "storm_shift_n", 0)), "prev_gap_sq": round(float(getattr(opt, "storm_prev_gap_sq", 0.0)), 6), "shift_ratio": round(float(getattr(opt, "storm_shift_sq", 0.0)) / max(1e-300, float(getattr(opt, "storm_prev_gap_sq", 0.0))), 3)},  # STORM-допуск: накопленные разрыв, убывание и сдвиг градиента к разрыву предыдущего шага, число шагов с выполненной посылкой сдвига
                 "loss_spectrum": _spectrum,  # спектр потерь контроля: топ-3 периода и Î_MM лага (TO-CODE 28/30)
                 "weights": picked,  # какие веса выбраны контролем: snapshot (лучший снимок) или ema (среднее)
@@ -1666,11 +1678,13 @@ def drop_block(model: "HagiOptimalLM", i: int) -> int:  # исключить Swi
 
 def _merge_keep_old(Uo: np.ndarray, U_add: np.ndarray, max_k: int) -> np.ndarray:  # объединить базисы GPM, сохраняя span старого (GPM: защита прежних доменов не ослабляется)
     Q = np.linalg.qr(U_add)[0]  # ортонормировать новые
+    _ref = float(np.linalg.svd(Q, compute_uv=False)[0]) if Q.size else 0.0  # норма новых ДО проекции (ортонормированы: ≈ 1)
     Q = Q - Uo @ (Uo.T @ Q)  # проекция новых на дополнение старого (только не защищённые направления)
-    n_new = max(0, min(max_k - Uo.shape[1], Q.shape[1]))  # сколько новых влезает сверх старых
-    if n_new == 0: return Uo  # лимит: старый базис без изменений
-    Q = np.linalg.qr(Q[:, :n_new] if Q.shape[1] > n_new else Q)[0]  # ортонормировать остаток
-    return np.concatenate([Uo, Q[:, :n_new]], axis=1)  # старые + новые
+    _Uq, _sv, _ = np.linalg.svd(Q, full_matrices=False) if Q.size else (np.zeros((Q.shape[0], 0)), np.zeros(0), None)  # SVD остатка: левые сингулярные векторы ортонормированы по построению
+    _rank = int(np.sum(_sv > 1e-6 * max(_ref, 1e-30)))  # ранг остатка ОТНОСИТЕЛЬНО ИСХОДНОЙ НОРМЫ: направление внутри span старого даёт остаток ~1e-8 (float32 шум) — это не новое направление
+    n_new = max(0, min(max_k - Uo.shape[1], _rank))  # сколько ДЕЙСТВИТЕЛЬНО новых направлений влезает сверх старых — по рангу, а не по числу столбцов
+    if n_new == 0: return Uo  # лимит либо нового нет: старый базис без изменений
+    return np.concatenate([Uo, _Uq[:, :n_new]], axis=1)  # старые (дословно) + сильнейшие новые ортонормальные направления
 
 
 def _orthonormal_check(U: np.ndarray, name: str) -> np.ndarray:  # посылка ортопроектора: UᵀU = I (TO-CODE 85); возвращает (возможно ре-ортонормализованный) базис
