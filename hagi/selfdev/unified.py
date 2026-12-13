@@ -41,6 +41,7 @@ from typing import Any  # тип значений словаря доменов
 # каждый модуль пишет контрольные точки только через него; HAGI_CKPT_DIR
 # перенаправляет все записи.
 from hagi.base.util import CKPT_DIR  # каталог контрольных точек
+from hagi.base.trunk_ops import paired_gain_lcb, bernoulli_excess_radius  # доказанные границы: парного выигрыша (решающие гейты) и доли (катастрофа); TO-CODE 21zj, 21zh
 # Раньше пути к файлам были константами модуля, вычисленными при импорте.
 # Тесты подменяют CKPT_DIR (и эксперименты переопределяют его), но
 # save()/load()/exists() продолжали писать в рабочие файлы — так вызов u.save()
@@ -709,8 +710,7 @@ class Unified:
                 # (код 1.974 -> 2.080, текст 1.637 -> 1.724), т.е. было балластом в 4 928 параметров.
                 _v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); _v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части: ствол без волокна и с ним
                 ce_wo, ce_w = float(_v_wo.mean()), float(_v_w.mean())  # средние
-                from hagi.base.trunk_ops import paired_margin_eb  # парная EB-граница (unified_gate_sound): точечная разница заменена нижней границей выигрыша
-                _gain = float((_v_wo - _v_w).mean()); _lower = _gain - paired_margin_eb(_v_wo - _v_w, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница парного выигрыша
+                _gain = float((_v_wo - _v_w).mean()); _lower = paired_gain_lcb(_v_wo - _v_w, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная нижняя граница (unified_gate_sound; TO-CODE 21zj)  # нижняя граница парного выигрыша
                 entry["fiber_gate"] = {"gain": round(_gain, 4), "lower": round(_lower, 4), "n": int(len(_v_wo))}  # диагностика
                 if _lower > FIBER_MIN_GAIN:  # волокно полезно на невиденных байтах — сертифицированно
                     self.fibers[source] = fib  # принять в банк
@@ -998,7 +998,7 @@ class Unified:
             # последняя не даёт конечной гарантии и при n = 1 даёт SE = 0; здесь K = len(cands) кандидатов
             # оценены на одних окнах — объединение по K (объединение вероятностей ложного приёма по K).
             gain, lower = paired_gain(before, after)  # выигрыш = mean(before − after) (для журнала); нормальная нижняя граница — тоже для журнала
-            lower = gain - paired_margin_eb(before - after, n_states=len(cands), delta=0.01)  # сертифицированная нижняя граница: выигрыш − радиус EB
+            lower = paired_gain_lcb(before - after, c=1.0, n_states=len(cands), delta=0.01)  # сертифицированная нижняя граница: выигрыш − радиус EB
             report["attempts"].append({"rank": c.r, "ce": float(after.mean()),  # записать попытку: ранг и средняя CE после ...
                                         "gain": gain, "lower_bound": lower})  # ... выигрыш и нижняя граница
             # Нижняя граница обязана превысить минимальный выигрыш (0.005): на
@@ -1190,8 +1190,7 @@ class Unified:
                 # Раунд принимается, только если парный выигрыш больше границы
                 # эмпирического Бернштейна. n_states = число уже сделанных
                 # раундов + текущий.
-                from hagi.base.trunk_ops import paired_margin_eb  # граница односторонней проверки парного выигрыша
-                margin = (paired_margin_eb(post_vec - new_vec, n_states=len(rounds) + 1)  # margin = eps для d = post − new (> 0 = лучше): eps = √(2·sig2·L/n) + 2·b·L/n, L = ln(2·n_states/0.05) ...
+                margin = ((float(post_vec.mean() - new_vec.mean()) - paired_gain_lcb(post_vec - new_vec, c=1.0, n_states=len(rounds) + 1))  # margin = eps для d = post − new (> 0 = лучше): eps = √(2·sig2·L/n) + 2·b·L/n, L = ln(2·n_states/0.05) ...
                           if (new_vec is not None and post_vec is not None) else float("inf"))  # ... либо +inf, если вектора нет (раунд отклоняется)
                 gain = None if new is None else post - new  # выигрыш: post − new (> 0 — CE на старых упала)
                 _wb, _wa = worst_drift(post_vec), worst_drift(new_vec)  # наихудший прирост CE домена до и после раунда (нат; None — срезов нет)
@@ -1672,7 +1671,7 @@ class Unified:
             # парной разности соседних состояний блока (prev_vec − hold_vec): TO-CODE 21zf — прежний радиус брался от
             # накопленного выигрыша (base_before − hold_vec), он в 9–11 раз шире, и остановка срабатывала на 3 шага раньше
             vec_now = hold_vec()  # CE отложенной выборки после шага
-            margin = float(paired_margin_eb(prev_vec - vec_now, n_states=n_eval))  # граница прироста (учитывает число оценённых состояний)
+            margin = float((prev_vec - vec_now).mean()) - paired_gain_lcb(prev_vec - vec_now, c=1.0, n_states=n_eval)  # граница прироста в форме «gain − lcb» (TO-CODE 21zf, 21zj) (учитывает число оценённых состояний)
             if c < best_ce:  # улучшение holdout
                 best_ce = c  # новая лучшая
                 best_blk = {q: v.detach().clone() for q, v in enumerate(blk_params)}  # копия лучших параметров
@@ -1759,7 +1758,7 @@ class Unified:
         after = self._adapter_val_ce(ad, X, y)  # CE по окнам с адаптером
         from hagi.base.trunk_ops import paired_margin_eb  # доказуемая граница парного выигрыша (эмпирический Бернштейн)
         # Один кандидат (n_states = 1); нижняя граница = mean(base − after) − радиус EB (вместо нормальной эвристики mean − 2.4·SE)
-        return ad if float(np.asarray(base).mean() - np.asarray(after).mean()) - paired_margin_eb(np.asarray(base) - np.asarray(after), n_states=1, delta=0.01) > ADAPTER_MIN_GAIN else None  # адаптер, если сертифицированная нижняя граница > 0.005, иначе None
+        return ad if paired_gain_lcb(np.asarray(base) - np.asarray(after), c=1.0, n_states=1, delta=0.01) > ADAPTER_MIN_GAIN else None  # адаптер, если сертифицированная нижняя граница > 0.005, иначе None
 
     def _live_fiber(self, domain: str | None):
         """Волокно домена, если оно реально снижает CE на проверочных окнах (живой гейт); иначе None.
@@ -1956,10 +1955,10 @@ class Unified:
         _v_ad = self._adapter_val_ce(self.adapter_bank._adapters[source], *_val); _v_tr = self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val)  # CE по окнам: с волокном и ствола
         _d = _v_tr - _v_ad; _ce_ad, _ce_tr = float(_v_ad.mean()), float(_v_tr.mean())  # парная разность (> 0 — волокно лучше) и средние
         _alpha = 0.05 / max(1, len(self.ADAPTER_RANKS))  # Bonferroni по числу испробованных рангов (unified_gate_bonf)
-        _r = paired_margin_eb(_d, n_states=1, delta=_alpha)  # радиус на парных окнах
-        if not (float(_d.mean()) - _r > ADAPTER_MIN_GAIN):  # нижняя граница выигрыша не превысила порог
+        _lcb = paired_gain_lcb(_d, c=1.0, n_states=1, delta=_alpha)  # доказанная нижняя граница на парных окнах (TO-CODE 21zj)
+        if not (_lcb > ADAPTER_MIN_GAIN):  # нижняя граница выигрыша не превысила порог
             return None  # откат остаётся откатом
-        return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r), "gain": round(float(_d.mean()), 5), "lower": round(float(_d.mean()) - _r, 5), "alpha": _alpha}  # COMMIT через волокно (сертифицированная нижняя граница)
+        return {"ce": _ce_ad, "trunk_ce": round(_ce_tr, 5), "rank": int(self.adapter_bank._adapters[source].r), "gain": round(float(_d.mean()), 5), "lower": round(float(_lcb), 5), "alpha": _alpha}  # COMMIT через волокно (сертифицированная нижняя граница)
 
 
     def _replay_quotas(self, replay_budget: int | None, fresh_name: str) -> dict[str, int]:
@@ -2310,11 +2309,11 @@ class Unified:
                             scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # откат
 
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
-                scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке, как в парном гейте)
+                scored = -paired_gain_lcb(anchor - seg, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # доказанный ВРЕД: минус нижняя граница выигрыша (anchor − seg > 0 — лучше), TO-CODE 21zj  # прирост минус радиус (b — по выборке, как в парном гейте)
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
-                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус
-                    _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(scored + paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA), 4)}  # диагностика катастрофы
-                    if _sq_a - math.sqrt(math.log(2.0 * _n_st / self.ANCHOR_ALPHA) / (2.0 * max(1, len(_ps)))) > self.WORST_CAT_FRAC and float(np.clip(_ps, -1.0, 1.0).mean()) > 0.0: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём и средний вред положителен
+                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = -paired_gain_lcb(-_ps, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # доказанный ВРЕД за приём (TO-CODE 21zj)  # прирост за приём минус радиус
+                    _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_ps, -1.0, 1.0).mean()), 4)}  # диагностика катастрофы
+                    if _sq_a - bernoulli_excess_radius(_sq_a, len(_ps), _n_st, self.ANCHOR_ALPHA) > self.WORST_CAT_FRAC and float(np.clip(_ps, -1.0, 1.0).mean()) > 0.0: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём и средний вред положителен
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
             _dd = seg - anchor  # разность CE окон «текущая − опора» этого домена (для диагностики Катони)

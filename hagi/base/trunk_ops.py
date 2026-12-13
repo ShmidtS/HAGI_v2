@@ -177,6 +177,16 @@ def paired_margin_eb_clipped(d, c: float, n_states: int = 1, delta: float = 0.05
     return float(_np.sqrt(2.0 * sig2 * L / n) + 2.0 * (2.0 * c) * L / n), tail  # (радиус с b = 2c, хвост)
 
 
+def paired_gain_lcb(d, c: float = 1.0, n_states: int = 1, delta: float = 0.05) -> float:
+    """Доказанная нижняя граница парного выигрыша: mean(clip_c(d)) − tail − radius' (PairedGain.admit_false_le_clipped, clip_lower_one_sided).
+
+    d_i — разность «до − после» по окнам (d > 0 — лучше). Радиус — paired_margin_eb_clipped с априорным b = 2c:
+    «ложный приём ≤ α» доказано только для него; у радиуса с выборочным b = max|d| теоремы нет (radius_mono, TO-CODE 21a/21zj),
+    поэтому в РЕШАЮЩИХ местах используется эта функция. Приём ⇔ результат > порог."""
+    r, tail = paired_margin_eb_clipped(d, c, n_states, delta)  # радиус с априорным диапазоном и отрицательный хвост
+    return float(_np.clip(_np.asarray(d, dtype=float), -c, c).mean()) - tail - r  # нижняя граница: клипнутый выигрыш минус хвост минус радиус
+
+
 def bernoulli_excess_radius(a: float, n: int, m: int, delta: float = 0.05) -> float:
     """Доказуемая нижняя граница превышения доли над истиной: p ≥ a − R.
 
