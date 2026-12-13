@@ -1447,15 +1447,15 @@ class HagiOptimalLM:
                         with t.no_grad():  # возврат весов
                             for q, e in zip(_sp, _eps): q.sub_(e.to(q.dtype))  # веса → θ
                 if _sam_ok: opt.step()  # шаг (SAM — по градиенту в возмущённой точке)
+                else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
+                    opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
+                    if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
                 if LOOKAHEAD and (step + 1) % LOOKAHEAD == 0:  # Lookahead: k шагов сделано — медленные веса обновить, быстрые вернуть к ним
                     _ps_all = opt.mats + opt.vecs  # все параметры
                     if not hasattr(opt, "_slow"): opt._slow = [w.detach().clone() for w in _ps_all]  # медленные веса — копия текущих (первый раз)
                     with t.no_grad():  # без графа
                         for q, sl in zip(_ps_all, opt._slow):  # по параметрам и медленным весам
                             sl.mul_(0.5).add_(q, alpha=0.5); q.copy_(sl)  # медленные ← полусумма, быстрые ← медленные
-                else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
-                    opt.zero_grad(); nan_steps[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
-                    if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
                 if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
                     hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
                     if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # снимок лучше (вектор лучшего есть: anytime-стоп активен) по двум условиям (и по окнам)

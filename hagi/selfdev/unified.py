@@ -1683,10 +1683,11 @@ class Unified:
         # по n_states состояниям блока, оценённых на этой же выборке (отбор
         # лучшего из K = объединение гипотез). Замер на 6 свежих доменах:
         # выигрыш 0.50..2.11 против границы 0.29..0.62 (k=512), 0.12..0.26 (k=2048).
-        from hagi.base.trunk_ops import paired_margin_eb  # граница односторонней проверки парного выигрыша
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # доказуемая граница парного выигрыша с априорным клипом (PairedGain.admit_false_le_clipped)
         diff = base_before - hold_vec()                # d_i = CE_до_i − CE_после_i; d > 0 — блок помогает
         gain = float(diff.mean())  # выигрыш: gain = mean_i d_i
-        margin = paired_margin_eb(diff, n_states=n_eval)  # граница: margin = √(2·sig2·L/n) + 2·b·L/n, L = ln(2·n_eval/0.05), b = max|d|
+        _rad, _tail = paired_margin_eb_clipped(diff, c=1.0, n_states=n_eval, delta=0.05)  # радиус с априорным b = 2c и отрицательный хвост (TO-CODE 21a: выборочные b = max|d| и sig2 занижают радиус, гарантия «ложный приём ≤ α» не переносится)
+        margin = gain - (float(np.clip(diff, -1.0, 1.0).mean()) - _tail - _rad)  # граница в форме «gain − margin»: gain − margin = mean(clip d) − tail − радиус — доказанная нижняя граница выигрыша
         # Правило приёма с ценой памяти: принять блок, только если
         #   gain − margin − λ_M · mem > 0,   mem = numel(блока) / Σ numel(модели),
         # т. е. измеренный выигрыш должен перекрыть и статистическую границу,
