@@ -1161,7 +1161,9 @@ class HagiOptimalLM:
         x_m1 = t.cat([t.zeros((B, 1), dtype=t.long, device=x_seq.device), x_seq[:, : T - 1]], dim=1)  # предыдущий байт (0 на позиции 0)
         bi_idx = ((x_m1 * 131) ^ x_seq) % 256  # хэш пары байтов
         if capture is not None: capture[id(self.W_bi)] = self.E_bi[bi_idx].detach().reshape(-1, self.E_bi.shape[1])  # вход W_bi — вложения пары байтов
-        h = x0 + self.E_bi[bi_idx] @ self.W_bi  # добавить биграммный признак
+        _bi = self.E_bi[bi_idx] @ self.W_bi  # биграммный признак
+        if capture is not None: capture.setdefault('terms', {})['loc'] = x0.detach(); capture['terms']['bigram'] = _bi.detach()  # слагаемые остатка (диагностика 21zt: signed-доли)
+        h = x0 + _bi  # добавить биграммный признак
         h_in = causal_lags(h, self.w_sc, (0, 1, 2))  # короткая 3-tap свёртка
         if capture is not None:  # входы Q/K/V уровня 1 — один h_in
             for W in (self.W_gq, self.W_gk, self.W_gv): capture[id(W)] = h_in.detach().reshape(-1, d)  # записать
@@ -1185,7 +1187,9 @@ class HagiOptimalLM:
             y1 = self._rms(y1, self.g_gdn1)  # стабилизирует длинные последовательности
         if capture is not None: capture[id(self.W_go)] = y1.detach().reshape(-1, d)  # вход W_go
         if capture is not None: capture['h_before_gdn1'] = h.detach()  # остаток до добавки памяти (диагностика 21zt: ‖y1 @ W_go‖ / ‖h‖)
-        h = h + y1 @ self.W_go  # остаточное соединение
+        _g1 = y1 @ self.W_go  # добавка памяти уровня 1
+        if capture is not None: capture.setdefault('terms', {})['gdn1'] = _g1.detach()  # слагаемое (диагностика 21zt)
+        h = h + _g1  # остаточное соединение
         if self.use_hier_gdn:  # уровень 2
             h_prev = t.cat([t.zeros((B, 1, d), device=h.device), h[:, : T - 1]], dim=1)  # предыдущее скрытое
             if capture is not None: capture[id(self.w_bnd)] = t.cat([h, h_prev], dim=-1).detach().reshape(-1, 2 * d)  # вход гейта границ
@@ -1205,21 +1209,28 @@ class HagiOptimalLM:
                 y2 = self._rms(y2, self.g_gdn2)  # стабилизация
             if capture is not None: capture[id(self.W_ho)] = y2.detach().reshape(-1, d)  # вход W_ho
             if capture is not None: capture['h_before_gdn2'] = h.detach()  # остаток до добавки памяти уровня 2 (диагностика 21zt)
-            h = h + y2 @ self.W_ho  # остаточное соединение
+            _g2 = y2 @ self.W_ho  # добавка памяти уровня 2
+            if capture is not None: capture.setdefault('terms', {})['gdn2'] = _g2.detach()  # слагаемое (диагностика 21zt)
+            h = h + _g2  # остаточное соединение
         hn = self._spike(self._rms(h, self.g_mlp))  # перед MLP (со спайкингом, если включён)
         if capture is not None:  # входы W_gate и W_up
             for W in (self.W_gate, self.W_up): capture[id(W)] = hn.detach().reshape(-1, d)  # записать
         g_pre = hn @ self.W_gate  # вентиль
         mid = (g_pre * t.sigmoid(g_pre)) * (hn @ self.W_up)  # произведение внутри SwiGLU — вход W_down
-        h = h + mid @ self.W_down  # основной блок
+        _mlp = mid @ self.W_down  # выход основного MLP
+        if capture is not None: capture.setdefault('terms', {})['mlp'] = _mlp.detach()  # слагаемое (диагностика 21zt)
+        h = h + _mlp  # основной блок
         if capture is not None: capture[id(self.W_down)] = mid.detach().reshape(-1, mid.shape[-1])  # вход W_down
         for Wg, Wu, Wd in self.blocks:  # дополнительные блоки (zero-init W_down ⇒ тождество)
             hnb = self._spike(self._rms(h, self.g_mlp))  # нормированный остаток (со спайкингом, если включён)
             if capture is not None:  # входы блока
                 for W in (Wg, Wu): capture[id(W)] = hnb.detach().reshape(-1, d)  # записать
             g_pre = hnb @ Wg; mid_b = (g_pre * t.sigmoid(g_pre)) * (hnb @ Wu)  # SwiGLU внутри блока
-            h = h + mid_b @ Wd  # добавить
+            _blk = mid_b @ Wd  # выход блока роста
+            if capture is not None: capture.setdefault('terms', {}).setdefault('blocks', []).append(_blk.detach())  # слагаемые блоков (диагностика 21zt)
+            h = h + _blk  # добавить
             if capture is not None: capture[id(Wd)] = mid_b.detach().reshape(-1, mid_b.shape[-1])  # вход Wd
+        if capture is not None: capture['h_final'] = h.detach()  # остаток на входе последней _rms (диагностика 21zt)
         return h  # форма: пакет, время, ширина
 
     def forward_seq(self, x_seq: t.Tensor, state: dict | None = None, capture: dict | None = None) -> t.Tensor:  # логиты по всем позициям (B, T, 256); state — перенос состояния GDN между чанками
