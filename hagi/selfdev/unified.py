@@ -710,7 +710,7 @@ class Unified:
                 # (код 1.974 -> 2.080, текст 1.637 -> 1.724), т.е. было балластом в 4 928 параметров.
                 _v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); _v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части: ствол без волокна и с ним
                 ce_wo, ce_w = float(_v_wo.mean()), float(_v_w.mean())  # средние
-                _gain = float((_v_wo - _v_w).mean()); _lower = _gain - paired_margin_eb(_v_wo - _v_w, n_states=1, delta=self.ANCHOR_ALPHA)  # априорный клип c=1 здесь НЕПРИМЕНИМ: член 2·c·L/n = 0.23 нат при 64 окнах / 0.058 при 256 — больше порога, гейт либо слеп, либо ложен (замер, tests/test_anchor_gate.py); выборочный b — как на 375d41f (живой прогон подтверждён)  # доказанная нижняя граница (unified_gate_sound; TO-CODE 21zj)  # нижняя граница парного выигрыша
+                _gain = float((_v_wo - _v_w).mean()); _lower = paired_gain_lcb(_v_wo - _v_w, c=0.1, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная граница с априорным клипом c = 0.1 (TO-CODE 21zj, исправление primes): живой замер 6 доменов, n = 188–1229, выигрыш 0.09–0.83 нат, ∣d∣ до 2.0 — нижняя граница с c = 0.1 (0.058–0.759) не меньше выборочной EB (0.059–0.764), вердикты те же; c = 1 давал член 0.23 нат при малых n (d7aa853)
                 entry["fiber_gate"] = {"gain": round(_gain, 4), "lower": round(_lower, 4), "n": int(len(_v_wo))}  # диагностика
                 if _lower > FIBER_MIN_GAIN:  # волокно полезно на невиденных байтах — сертифицированно
                     self.fibers[source] = fib  # принять в банк
