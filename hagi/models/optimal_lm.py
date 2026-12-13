@@ -1184,6 +1184,7 @@ class HagiOptimalLM:
         if self.use_gdn_norm:  # нормировка
             y1 = self._rms(y1, self.g_gdn1)  # стабилизирует длинные последовательности
         if capture is not None: capture[id(self.W_go)] = y1.detach().reshape(-1, d)  # вход W_go
+        if capture is not None: capture['h_before_gdn1'] = h.detach()  # остаток до добавки памяти (диагностика 21zt: ‖y1 @ W_go‖ / ‖h‖)
         h = h + y1 @ self.W_go  # остаточное соединение
         if self.use_hier_gdn:  # уровень 2
             h_prev = t.cat([t.zeros((B, 1, d), device=h.device), h[:, : T - 1]], dim=1)  # предыдущее скрытое
@@ -1203,6 +1204,7 @@ class HagiOptimalLM:
             if self.use_gdn_norm:  # нормировка
                 y2 = self._rms(y2, self.g_gdn2)  # стабилизация
             if capture is not None: capture[id(self.W_ho)] = y2.detach().reshape(-1, d)  # вход W_ho
+            if capture is not None: capture['h_before_gdn2'] = h.detach()  # остаток до добавки памяти уровня 2 (диагностика 21zt)
             h = h + y2 @ self.W_ho  # остаточное соединение
         hn = self._spike(self._rms(h, self.g_mlp))  # перед MLP (со спайкингом, если включён)
         if capture is not None:  # входы W_gate и W_up

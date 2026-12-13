@@ -356,13 +356,14 @@ def pack_trits5(levels: Sequence[int]) -> tuple[bytes, int]:  # levels — по�
 def unpack_trits5(payload: bytes, length: int) -> np.ndarray:  # payload — байты, length — число уровней
     if length < 0 or len(payload) != (length+4)//5:  # отрицательная длина или размер не равен (length + 4)//5
         raise ValueError("payload length does not match trit count")  # ошибка: длина payload не соответствует числу трит
-    out = []  # накопитель уровней
-    for code in payload:  # по байтам
-        if code >= 243:  # байт вне допустимого диапазона
-            raise ValueError("invalid packed trit byte (must be <243)")  # ошибка: недопустимый упакованный байт (должен быть < 243)
-        n = int(code)  # n — значение байта
-        for _ in range(5):  # пять раз
-            out.append((n % 3)-1)  # очередной уровень: (n mod 3) − 1
-            n //= 3  # переход к следующей цифре: n = n div 3
-    return np.asarray(out[:length], dtype=np.int8)  # первые length уровней в int8
+    x = np.frombuffer(payload, dtype=np.uint8).astype(np.int32)  # коды как целые
+    if int(x.max(initial=0)) >= 243:  # байт вне допустимого диапазона
+        raise ValueError("invalid packed trit byte (must be <243)")  # ошибка: недопустимый упакованный байт (должен быть <243)
+    cols = []  # цифры по разрядам: список из 5 массивов
+    for _ in range(5):  # пять цифр основания 3
+        q = (x * 171) >> 9  # q = код div 3: (c·171)/512 = c/3 для c < 243 (div3_magic, TO-CODE 21zq) — умножение и сдвиг вместо деления и таблицы
+        cols.append(x - 3 * q)  # цифра: c − 3·(c/3) = c mod 3 (trit0_magic)
+        x = q  # перейти к следующей цифре
+    out = np.concatenate(cols).reshape(5, -1).T.reshape(-1)[:length]  # уровни в порядке байтов: первые length
+    return (out - 1).astype(np.int8)  # уровни −1, 0, +1 в int8
 
