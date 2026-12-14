@@ -7,7 +7,7 @@
 
 Пунктов: 650. в коде: 154, измерено — не принято: 179, не применимо: 317.
 
-## в коде (192)
+## в коде (193)
 
 Пункт теории реализован на живом пути; якорь `файл::имя` существует.
 
@@ -205,8 +205,9 @@
 | §82 Momentum в muon-направлении: gain ⟨v, g⟩ без равномерной нижней границы (Hagi/Unified/SamDescent.lean) | `hagi/models/optimal_lm.py::MUON_KAPPA` | В КОДЕ: момент Muon поверх генома (HAGI_MOMENTUM, по умолчанию из генома эволюции); MUON_KAPPA = 0.5 — сброс буфера при μ⟨buf, g⟩ < −(1 − κ)‖g‖², т.е. нижняя граница gain ⟨v, g⟩ обеспечена отбором направлений; шаг с ⟨g, upd⟩ ≤ 0 заменяется (upd_flip, 0 из 5274). |
 | §84 AdamW: граница шага по t (adam_step_bound) — для cert_check | `hagi/models/optimal_lm.py` | В КОДЕ: посылка m_t² ≤ v_t верна лишь при β₁ = β₂; при β₁ ≠ β₂ — adam_step_bound_gen + adam_D_t_closed: r = β₁²/β₂ < 1 (_r_b), ∣upd∣ ≤ lr·√(C_t(1 − β₂ᵗ))/(1 − β₁ᵗ); β₁ = 0.9, β₂ = 0.999. |
 | §85 GPM _proj_out — ортопроектор ⇔ UᵀU = I; ре-ортонормализация | `hagi/models/optimal_lm.py`::_orthonormal_check | В КОДЕ: _orthonormal_check (UᵀU = I в пределах 1e-5) после объединения базисов; базис чужой оси отбрасывается и перестраивается. |
+| Журнал 17–20 (17a–17h, 18h–18i, 19l–19v, 19x, 20k): BPTT/carry, worst-допуск, r_eff, quality floor, жадный шаг по gain/price, B_crit, β₂, реплей | `hagi/models/optimal_lm.py::bcrit_from_halves` | В КОДЕ: 17d r_eff = (Σλ)²/Σλ² — эффективный ранг (m/r_eff в χ); 18h/18i — шкала шума градиента раз в 64 шага (B_crit = tr Σ/‖g‖² по половинам батча с поправкой bcrit_from_halves, 18k), β₂ по теории β₂ = max(0.9, 1 − 2/B_eff); 19x — расписание (35a0cc7, принято аудитом 2026-12-09); 19n — период реплея HAGI_REPLAY_* (T_rep = ceil(C/k_new)). Формулы 17a–17c, 17f–17h (L ≈ log(ε(1−γ)/B)/log γ, ρ ≥ (radius_min/tol₀)^{1/T_half}, floor_relax_budget, fractional_step_optimum, int_le_frac_le_two_int) — обоснования, констант в коде не дают (HONEST-GAP: γ, δ₀ не измерены); 19l ρ_lost(k) / 19v rho_lost_k в consolidate_subspace не логируются; 19s/19t/19u — δ = ε/L_ce, c_w = t_p(k)/k: в коде допуск решает EB-радиус, а не равномерный δ; 20k δ_min(n) = c·√(2 ln(D/δ)/n) — не логируется (гейт видит только вред больше радиуса, о чём и говорит _unprotected). |
 
-## измерено — не принято (191)
+## измерено — не принято (192)
 
 Проверено замером или A/B; в основной путь не включено — причина в статусе.
 
@@ -403,7 +404,8 @@
 | §66, 75 Адаптивный бюджет итераций NS по остатку; Фробениус маскирует малые сингулярные (Hagi/Unified/IdealModel4.lean) (Hagi/Unified/IdealModel4.lean, Hagi/Optimization/FrobeniusResidual, RademacherSecond) (AdaptiveNS) | `hagi/models/optimal_lm.py`::POLAR_ADAPTIVE | ИЗМЕРЕНО — НЕ ПРИНЯТО: POLAR_ADAPTIVE = 0 (выход по Фробениусу маскирует малые сингулярные числа — замечание 75); дефолт — фиксированные ns_iters. |
 | §81 Armijo по delta = upd + wd·W: decay снижает эффективный gain (AlternatingJoint/ArmijoLean) | `hagi/models/optimal_lm.py`::_STEP_EXTEND | ИЗМЕРЕНО — НЕ ПРИНЯТО: пробное удлинение шага (HAGI_STEP_EXTEND=0, HAGI_ETA_ARMIJO=0 за флагом до A/B 21zu); decay в gain не включён. |
 | 20ce–20cf, 21i–21o (Hagi/Contracts/TotalErrorMatrix, Hagi/Model/LawSpace, SmoothValConvex, SoftmaxRangeMajorant, TwoAdicInversion, Hagi/Optimization/IndivisibleSmooth.lean) | — | ИЗМЕРЕНО/В КОДЕ по пунктам 20ce–20cf, 21i–21o (см. строки выше): бюджет ошибки квантования — по операторной норме ε·√(mn) (HAGI_QAT_CODED_*; QAT за флагом); закон — отображение на всём домене (LawSpace, 21i: derive_data_tasks требует точности на всех наблюдениях — именно поэтому зашумлённые законы 21zq не находятся); SmoothValConvex (21j) и SoftmaxRangeMajorant (21o) — гарантированные шаги по сглаженной ценности и граница второй производной на отрезке шага: в коде — certified_step с EB-радиусом и Armijo-подбор (за флагом, 21zu), покоординатного спуска по ценности нет; TwoAdicInversion (21k) — 2-адическая инверсия для размера семейства законов: в коде не реализована (анализ законов — F₂-голосование 21zq); IndivisibleSmooth — ковариации планов (вес реплея HAGI_REPLAY_*): формального оптимума нет. |
-## не применимо (335)
+| Журнал 20m–20v, 20x, 20z: полярные полиномы (Remez, Polar2Step-Evolved, Sign-Reversal, DE-P2), нулевые строки/столбцы расширения | `hagi/base/gpu.py::muon_orth` | ИЗМЕРЕНО — НЕ ПРИНЯТО: muon_orth использует ns_iters = 5 с фиксированными коэффициентами (μ-метод); альтернативы по primes: Remez 1.13×/1.36× при равном числе шагов, но p₀(1) ≠ 1; Polar2Step-Evolved max∣P − 1∣ = 0.073, повтор сходится к 0.9663 (смещение); DE-P2 — повтор блока расходится. Sign-Reversal/эллипс (20v, 20z, 0 расхождений на 200 000 (a, g)) — критерий устойчивости, в коде не проверяется. 20m/20r: нулевые выходные столбцы сохраняют функцию точно, нулевые входные строки — смещение и нулевой градиент (выживание не гарантировано): расширение блоков роста идёт через ortho-инъекцию (нули), т.е. входные строки нового блока учатся с нулевого градиента — известное свойство прогрева (GROW_WARM_STEPS). |
+## не применимо (336)
 
 Объекта теоремы на живом пути нет (назван) либо это чистая лемма без алгоритма.
 
@@ -745,3 +747,4 @@
 | §77 Графовый тихоновский перенос доменов (Hagi/Model/GraphTikhonov.lean) | — | НЕ ВНЕДРЕНО: переноса доменов через граф (laplacian) в коде нет (grep tikhonov/laplac — 0); тёплый старт адаптеров между доменами (AdapterBank.transfer) удалён как мёртвый (2f23c1c). |
 | Hagi/Information/DAGCompression, Hagi/Theory/KnowledgeConsolidation, MacroExpansion, MDLPruneRank (пункты 35–36: компрессия как метрика ценности; память как DAG) | — | НЕ ВНЕДРЕНО: hagi/memory_store — плоский список; компрессия как ценность (MDLPruneRank) не используется для отбора знаний; отбор — парные EB-сертификаты и MDL-цена за флагом. |
 | MixWeights, MSA2Hierarchical (Hagi/Model; HAGI_MIX_W) | `hagi/models/optimal_lm.py::mixed_loss` | В КОДЕ: HAGI_MIX_W — вес нейрона в потере смеси при обучении (дефолт 1.0; FREE — теория не выводит); MSA2Hierarchical — формализация indexer/Main для HAGI-Opt (MSA2-Tree) — к optimal-модели не применимо. |
+| Журнал 20w (SemCache label leakage), 20c/20d (HAGI-Opt, MSA2), 17c thin/dense Muon (исследование) | — | НЕ ПРИМЕНИМО: SemCache в optimal-модели нет (ствол сертифицируется без словаря — logits_pair); thin/dense переключатель Muon — обзор литературы, в коде один muon_orth. |
