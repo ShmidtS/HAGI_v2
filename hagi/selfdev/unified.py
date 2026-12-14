@@ -1708,7 +1708,7 @@ class Unified:
             _warm_steps += 1  # шаг прогона
             _blk_before = [q.detach().clone() for q in blk_params]  # состояние блока до шага (точка отсчёта множителя)
             sel = rng.choice(tr, min(64, len(tr)), replace=False)  # до 64 различных начал
-            if GROW_PROPENSITY and _warm_steps % GROW_PROPENSITY == 1 and len(tr) >= 1024:  # supported inverse-propensity (ALGORITHMS §4.1, Шаг 1): начала — по нормам градиентов примеров
+            if GROW_PROPENSITY and _warm_steps % GROW_PROPENSITY == 0 and len(tr) >= 1024:  # supported inverse-propensity (ALGORITHMS §4.1, Шаг 1): начала — по нормам градиентов примеров
                 _pool = rng.choice(tr, min(256, len(tr)), replace=False)  # пул кандидатов
                 _Xp, _yp = batch(_pool)  # батч пула
                 _lb = _t.nn.functional.cross_entropy(m.logits(_Xp), _yp, reduction="none")  # потери по примерам
