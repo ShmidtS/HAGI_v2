@@ -228,29 +228,8 @@ def _cp_lower_success(k: int, n: int, delta: float) -> float:  # нижняя о
 _free_cache: dict = {}  # кэш ортонормированного дополнения базиса GPM (по id, форме, устройству)
 
 
-def free_orth(v: "t.Tensor", U: "t.Tensor | None") -> "t.Tensor | None":  # полярный ортогонализатор в свободном подпространстве защиты: G_free = Q_free C ⇒ polar(G_free) = Q_free polar(C)
-    """Нечётный полином коммутирует с ортогональной изометрией: p(Q C) = Q p(C) (FirstLayerGrad/BatchRankOne) —
-    ортогонализация в малом ядре free×n точна и дешевле; обновление лежит точно в дополнении базиса."""
-    if U is None or U.numel() == 0: return None  # защиты нет — полная ортогонализация
-    d = U.shape[0]  # размерность защищённой оси
-    if U.shape[1] >= d: return v * 0.0  # всё защищено — шага нет
-    key = (id(U), tuple(U.shape), str(U.device))  # ключ кэша
-    Qf = _free_cache.get(key)  # базис дополнения из кэша
-    if Qf is None:  # нет в кэше — построить
-        Q, _ = t.linalg.qr(U.double(), mode="reduced")  # ортонормированный базис защиты
-        M = t.eye(d, dtype=t.float64, device=U.device) - Q @ Q.T  # проектор на дополнение
-        ev, V = t.linalg.eigh(M); Qf = V[:, ev > 0.5].to(U.device)  # базис дополнения (столбцы с собственным значением 1)
-        _free_cache[key] = Qf  # запомнить
-    if Qf.shape[1] == 0: return v * 0.0  # свободного места нет
-    left = (U.shape[0] == v.shape[0] and U.shape[0] != v.shape[1]) or (U.shape[0] == v.shape[0] and U.shape[1] == v.shape[1] and U.shape[0] == U.shape[1])  # базис защищает строки (левая сторона) либо столбцы
-    C = (Qf.T @ v.double()) if left else (v.double() @ Qf)  # сжатие: слева (free × n) или справа (m × free)
-    O = muon_orth(C.to(v.dtype), 5).double()  # ортогонализация в свободном ядре
-    return ((Qf @ O) if left else (O @ Qf.T)).to(v.dtype)  # обратно — на ту же сторону, точно в дополнении
-
-
 POLAR_ADAPTIVE = int(os.environ.get("HAGI_POLAR_ADAPTIVE", "0"))  # адаптивный бюджет итераций NS по измеренному остатку (TO-CODE 66); A/B
 POLAR_ADAPTIVE_EPS = float(os.environ.get("HAGI_POLAR_ADAPTIVE_EPS", "0.05"))  # допуск остатка ортогональности e_s
-MUON_FREE = int(os.environ.get("HAGI_MUON_FREE", "0"))  # ортогонализация Muon в свободном подпространстве GPM (free_orth); A/B
 HEDGE_CLIP = float(os.environ.get("HAGI_HEDGE_CLIP", "10.0"))  # клип потерь экспертов Хеджа (нат); η = 1/(2·клип) — связаны формулой (MirrorHedgeMWU.mwu_sqrt_bound). Замер ns_0800: clip 4 ⇒ clip_rate 42 % (смещение вне теоремы) и архив 1170 Б; clip 10 ⇒ 3,2 % и 1158 Б — оставлен 10
 HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.environ.get("HAGI_HEDGE_CLIP", "10.0")))))  # шаг Хеджа: по умолчанию 1/(2·HEDGE_CLIP)
 MUON_L_MIN_STEP = float(os.environ.get("HAGI_MUON_L_MIN_STEP", "1e-4"))  # минимальный ‖Δθ‖ для оценки секущей гладкости (меньше — шум float32)
@@ -488,7 +467,7 @@ class HybridMuonAdamW:
                     _ca[0] += float(buf.pow(2).sum()); _ca[1] += float((buf.T @ buf).pow(2).sum()); _ca[2] += 1  # следы M и M²
                     if _ca[2] >= self.chi_window:  # окно заполнено: χ по средним следам, окно сбрасывается
                         self._chi_hist.setdefault(idx, []).append(chi_spec(_ca[0] / _ca[2], _ca[1] / _ca[2], min(p.shape[0], p.shape[1]))); del self._chi_hist[idx][:-8]  # хранить до 8 окон
-                _fo = free_orth(_v, (Ul if (Ul is not None and Ul.numel() > 0) else Ur)) if (MUON_FREE and (Ul is not None or Ur is not None)) else None  # в свободном подпространстве (если включено)
+                _fo = None  # ортогонализация только полная: ветка «в свободном подпространстве GPM» удалена (d6c8284, приёма не было); проекция шага _proj_out ниже остаётся
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
                 self._ns_flops = int(getattr(self, "_ns_flops", 0)) + int(10 * self.ns_iters * float(_v.shape[0]) * float(_v.shape[1]) * min(_v.shape[0], _v.shape[1]))  # FLOPs Ньютон–Шульца: ≈ 10·m·n·r на итерацию (5 matmul, ×2) — ось IdealModel4 (TO-CODE §70)
                 if CAUTIOUS: upd = t.where(upd * g < 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B)
@@ -1459,23 +1438,7 @@ class HagiOptimalLM:
                     _tr = (float(batch) / 4.0) * sum(float(e.pow(2).sum()) for e in _g2[:len(opt.mats)]); _gn = sum(float(e.pow(2).sum()) for e in _g1[:len(opt.mats)])  # шум s = (B/4)·‖g₁ − g₂‖² (половинные градиенты — средние по половине) и энергия батч-градиента q = ‖ḡ_B‖² — по матричным параметрам (Adam-таблицы считаются отдельно)
                     _bc_k = bcrit_from_halves(_tr, _gn, batch) if _gn > 0.0 else math.inf  # B_crit = s/(q − s/B): _gn = ‖ḡ_B‖² уже в шкале q (потеря — среднее по батчу; деление на B² занижало q и давало ложный +∞ — исправление 18k)
                     opt._bn_hist = getattr(opt, "_bn_hist", []) + [_bc_k]; del opt._bn_hist[:-16]  # B_crit = tr Σ/‖g‖² по матричным параметрам, окно 16 (q ≤ s/B — запас +∞: истинный градиент ниже шума, батч далеко за пределом)
-                _sam_ok = math.isfinite(float(loss.detach()))  # потеря конечна — шаг возможен
-                if _sam_ok and SAM_RHO > 0.0:  # SAM: возмущение весов внутри шара ρ и шаг по градиенту в возмущённой точке
-                    _sp = [q for q in opt.mats + opt.vecs if q.grad is not None]  # параметры с градиентом
-                    _gn = math.sqrt(sum(float(q.grad.detach().float().pow(2).sum()) for q in _sp))  # норма полного градиента
-                    if _gn > 0.0:  # вырожденный градиент — SAM вырождается в обычный шаг
-                        _eps = [SAM_RHO * q.grad.detach().float() / _gn for q in _sp]  # возмущение ρ·g/‖g‖: норма возмущения равна ρ (шар радиуса ρ)
-                        with t.no_grad():  # возмущение — вне графа
-                            for q, e in zip(_sp, _eps): q.add_(e.to(q.dtype))  # веса → θ + ε
-                        opt.zero_grad()  # градиент в возмущённой точке — заново
-                        _l2 = mixed_loss(self.forward_seq(bx, state={k: (v.detach() if hasattr(v, "detach") else v) for k, v in state.items()}), by, starts)  # потеря в θ + ε (то же состояние)
-                        if math.isfinite(float(_l2.detach())):  # конечна
-                            _l2.backward()  # градиент в возмущённой точке
-                        else:  # неконечна — шаг по прежнему градиенту
-                            _sam_ok = False  # вернуться к обычному шагу ниже нельзя: градиент стёрт
-                        with t.no_grad():  # возврат весов
-                            for q, e in zip(_sp, _eps): q.sub_(e.to(q.dtype))  # веса → θ
-                if _sam_ok: opt.step(); made_steps[0] += 1; nan_steps[0] = 0  # шаг сделан (SAM — по градиенту в возмущённой точке); серия нестабильных шагов прервана
+                if math.isfinite(float(loss.detach())): opt.step(); made_steps[0] += 1; nan_steps[0] = 0  # шаг сделан (потеря конечна); серия нестабильных шагов прервана
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
                     opt.zero_grad(); nan_steps[0] += 1; nan_total[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
                     if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
@@ -2293,7 +2256,6 @@ def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # провер
     return ok  # посылка выполнена?
 
 
-SAM_RHO = float(os.environ.get("HAGI_SAM_RHO", "0.0"))  # ρ > 0 — шаг по градиенту в возмущённой точке (SAM: ε = ρ·g/‖g‖,‖ε‖ ≤ ρ), второй прямой и обратный проход; A/B
 CONJ_SCAN = int(os.environ.get("HAGI_CONJ_SCAN", "0"))  # 1 — в loss_spectrum искать XOR-зависимости цели от сопряжения лагов при нулевой парной информации (conjugate_lag_reveals; диагностика, A/B)
 _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
