@@ -192,7 +192,6 @@ BYPASS_T3_MIN = 6  # словарь 3 байтов — после стольки
 # ХУЖЕ на всех 6 доменах (крупнейший проигрыш +0.036 нат на ns_0100), при H = 8 — на 5 из 6; средний проигрыш ~ +0.009 нат.
 # Теория это предупреждает (hardStart_eval_biased): распределение обучающих потоков смещается в сторону редких контекстов
 # за счёт частых, и на независимом хвосте модель проигрывает. По умолчанию 0 — равномерные старты, поведение побитно прежнее.
-HARD_START = int(os.environ.get("HAGI_HARD_START", "0"))  # число кандидатов старта при wrap с перевесом трудных; 0 — равномерные старты (по умолчанию)
 BYPASS_T5_W, BYPASS_T3_W = 0.85, 0.65  # доли прибавки для 5- и 3-байтового словаря
 
 
@@ -1411,15 +1410,7 @@ class HagiOptimalLM:
                 wrap = stream_pos >= max_start  # поток дошёл до конца
                 if np.any(wrap):  # есть обернувшиеся
                     _hi = max(1, min(len(tr_arr) // 3, max_start))  # верхняя граница стартов (первые треть данных), не дальше последнего полного окна (короткий домен: len/3 > max_start давал срез цели короче окна — ValueError в live_chat)
-                    if HARD_START > 0:  # перевес трудных стартов (Hagi.Theory.HardStart): редкий контекст тяжелее
-                        _nw = int(np.sum(wrap))  # число потоков, которым нужен новый старт
-                        _cand = rng.integers(0, _hi, size=(_nw, HARD_START))  # по HARD_START равномерных кандидатов на поток
-                        _b3 = self.bypass_t3  # 3-байтовый словарь обхода: контекст -> [прогноз, счёт, сбой]
-                        _w = np.array([[1.0 / (1.0 + float(_b3.get(bytes(tr_arr[max(0, int(p) - 3): int(p)].tolist()), (0, 0, 0))[1])) for p in row] for row in _cand])  # вес 1/(1 + c_j): частота контекста перед стартом
-                        _w = _w / np.maximum(_w.sum(axis=1, keepdims=True), 1e-12)  # нормировать по потоку
-                        stream_pos[wrap] = np.array([row[rng.choice(HARD_START, p=wrow)] for row, wrow in zip(_cand, _w)], dtype=stream_pos.dtype).reshape(-1)[:_nw]  # выбранный старт на поток
-                    else:  # прежние равномерные старты (по умолчанию)
-                        stream_pos[wrap] = rng.integers(0, _hi, size=int(np.sum(wrap)))  # новые случайные старты
+                    stream_pos[wrap] = rng.integers(0, _hi, size=int(np.sum(wrap)))  # новые случайные старты (перевес трудных стартов HAGI_HARD_START удалён: e336e10 — хуже на 6 из 6 доменов)
                     for bi in np.where(wrap)[0]:  # сброс состояния обернувшихся строк
                         carry["S1"][bi] = 0  # нулевое состояние
                         if carry["S2"] is not None: carry["S2"][bi] = 0  # нулевое
