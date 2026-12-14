@@ -2310,22 +2310,6 @@ class Unified:
             ce = t.nn.functional.cross_entropy(self.model.logits(t.as_tensor(X, dtype=t.long, device=dev)), t.as_tensor(y, dtype=t.long, device=dev), reduction="none")  # CE по окнам
         return ce.double().cpu().numpy()  # вектор float64
 
-    def _domain_gate_ce(self, name: str, windows: int = 237) -> float | None:  # средняя CE домена на равномерной сетке окон
-        """Средняя CE домена на равномерно распределённых неперекрывающихся окнах (та же конструкция, что у гейта старых доменов)."""
-        import torch as _t  # тензоры
-        import numpy as _np  # массивы
-        d = self._domain_bytes(name, self.domains.get(name, {}))  # байты домена
-        k_ = self.model.k  # длина контекста
-        if len(d) < k_ + 64:  # короче контекста
-            return None  # не мерить
-        idx = _np.frombuffer(d, dtype=_np.uint8).astype(_np.int64)  # индексы
-        n = len(idx) - k_; step = max(k_, n // windows); sel = _np.arange(0, n, step)[:windows]  # равномерные начала окон
-        dev = getattr(self.model, "device", "cpu")  # устройство модели
-        X = _np.stack([idx[i:i + k_] for i in sel]); y = idx[sel + k_]  # окна и ответы
-        with _t.no_grad():  # без графа
-            ce = _t.nn.functional.cross_entropy(self.model.logits(_t.as_tensor(X, dtype=_t.long, device=dev)), _t.as_tensor(y, dtype=_t.long, device=dev), reduction="none")  # CE по окнам
-        return float(ce.double().mean())  # средняя CE
-
     def _backfill_gate_anchors(self, v_pre) -> int:  # достроить опоры доменам без них
         """Домены, принятые до включения гейта по опоре, опоры не имеют, и гейт их не видит.
         Опора — средняя CE сегмента домена в векторе гейта ДО обучения (те же окна, что и проверка,

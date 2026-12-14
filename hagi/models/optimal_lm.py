@@ -1813,8 +1813,6 @@ class CortexFiber:
     def params(self) -> list[t.nn.Parameter]:  # все параметры
         return [self.A_h, self.B_h, self.U_o, self.V_o, self.b_f, self.Bu_f, self.Bv_f]  # списком
 
-    def num_params(self) -> int:  # число параметров
-        return sum(p.numel() for p in self.params())  # сумма
 
     def logits_delta(self, h_norm: t.Tensor, x_seq: t.Tensor) -> t.Tensor:  # добавка к логитам; h_norm (B, T, d)
         h_adj = h_norm + t.nn.functional.silu(h_norm @ self.A_h) @ self.B_h  # нелинейное горлышко

@@ -314,14 +314,6 @@ class AdapterBank:  # банк адаптеров по доменам
         live = [k for k, n in norms.items() if n >= 1e-12]  # обученные (ненулевые) адаптеры
         return {"adapters": len(items), "live": len(live), "pairs": len(pairs), "max": max(pairs) if pairs else 0.0, "mean": float(_np.mean(pairs)) if pairs else 0.0}  # итог
 
-    def transfer(self, src: str, dst: str) -> bool:  # src — домен-источник, dst — домен-приёмник
-        """Тёплый старт: скопировать адаптер src в dst (о близости решает
-        вызывающий код). Адаптер-источник не меняется."""
-        if src not in self._adapters:  # источника нет
-            return False  # отказ
-        return adapter_warm_start(self._adapters[src],  # перенос: adapter_warm_start(src, get(dst))
-                                  self.get(dst))  # продолжение вызова
-
     def n_params(self) -> int:  # число параметров банка
         return sum(a.n_params for a in self._adapters.values())  # сумма n_params по всем адаптерам
 
