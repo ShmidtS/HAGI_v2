@@ -7,7 +7,7 @@
 
 Пунктов: 650. в коде: 154, измерено — не принято: 179, не применимо: 317.
 
-## в коде (193)
+## в коде (194)
 
 Пункт теории реализован на живом пути; якорь `файл::имя` существует.
 
@@ -206,6 +206,7 @@
 | §84 AdamW: граница шага по t (adam_step_bound) — для cert_check | `hagi/models/optimal_lm.py` | В КОДЕ: посылка m_t² ≤ v_t верна лишь при β₁ = β₂; при β₁ ≠ β₂ — adam_step_bound_gen + adam_D_t_closed: r = β₁²/β₂ < 1 (_r_b), ∣upd∣ ≤ lr·√(C_t(1 − β₂ᵗ))/(1 − β₁ᵗ); β₁ = 0.9, β₂ = 0.999. |
 | §85 GPM _proj_out — ортопроектор ⇔ UᵀU = I; ре-ортонормализация | `hagi/models/optimal_lm.py`::_orthonormal_check | В КОДЕ: _orthonormal_check (UᵀU = I в пределах 1e-5) после объединения базисов; базис чужой оси отбрасывается и перестраивается. |
 | Журнал 17–20 (17a–17h, 18h–18i, 19l–19v, 19x, 20k): BPTT/carry, worst-допуск, r_eff, quality floor, жадный шаг по gain/price, B_crit, β₂, реплей | `hagi/models/optimal_lm.py::bcrit_from_halves` | В КОДЕ: 17d r_eff = (Σλ)²/Σλ² — эффективный ранг (m/r_eff в χ); 18h/18i — шкала шума градиента раз в 64 шага (B_crit = tr Σ/‖g‖² по половинам батча с поправкой bcrit_from_halves, 18k), β₂ по теории β₂ = max(0.9, 1 − 2/B_eff); 19x — расписание (35a0cc7, принято аудитом 2026-12-09); 19n — период реплея HAGI_REPLAY_* (T_rep = ceil(C/k_new)). Формулы 17a–17c, 17f–17h (L ≈ log(ε(1−γ)/B)/log γ, ρ ≥ (radius_min/tol₀)^{1/T_half}, floor_relax_budget, fractional_step_optimum, int_le_frac_le_two_int) — обоснования, констант в коде не дают (HONEST-GAP: γ, δ₀ не измерены); 19l ρ_lost(k) / 19v rho_lost_k в consolidate_subspace не логируются; 19s/19t/19u — δ = ε/L_ce, c_w = t_p(k)/k: в коде допуск решает EB-радиус, а не равномерный δ; 20k δ_min(n) = c·√(2 ln(D/δ)/n) — не логируется (гейт видит только вред больше радиуса, о чём и говорит _unprotected). |
+| §70 Четыре оси идеальной модели: объём ≠ вычисления (Hagi/Unified/IdealModel4.lean, qat_bytes_ce_tradeoff) | `hagi/models/optimal_lm.py::train_optimal` | В КОДЕ (учёт, 8ef972a): отчёт train_optimal содержит flops = {params, tokens, train_fwd_bwd ≈ 6·N_par на токен, ortho_ns ≈ 10·iters·m·n·r}; CPU-модель 26 698 параметров, 9 216 токенов: 1.48·10⁹ fwd+bwd, 2.6·10⁸ Ньютон–Шульц (≈ 15 %). Гейта по (obj, bytes, flops) нет — кандидаты по-прежнему отбираются по CE и цене памяти; QAT (HAGI_QAT_CODED_*) за флагом. |
 
 ## измерено — не принято (193)
 
