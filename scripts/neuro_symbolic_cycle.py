@@ -40,7 +40,6 @@ from scripts.feed_all_c import CHUNK_TARGET, iter_files, load_state, save_state,
 # забывание вдвое меньше; цена — +68% времени. HAGI_CYCLE_EPOCHS переопределяет.
 CYCLE_EPOCHS = int(__import__("os").environ.get("HAGI_CYCLE_EPOCHS", "4"))  # эпох на приём куска в цикле
 RETRY_EVERY = int(__import__("os").environ.get("HAGI_RETRY_EVERY", "3"))  # один повтор откатанного домена на столько новых приёмов; 0 — выключено
-RETRY_THERMOSTAT = float(__import__("os").environ.get("HAGI_RETRY_THERMOSTAT", "1.0"))  # термостат повтора: доля эпох CYCLE_EPOCHS на повтор откатанного домена (после нестабильности шаг охлаждается); 1.0 — как прежде; по книге worst_growth у откатанных повторов медиана 1.12 против 0.37 у принятых
 TAPEOUT = ( CKPT_DIR / "processor_netlist.json" )  # путь списка схем процессора (в этом файле далее не используется)
 
   # ---------- ВЫВОД: задачи для схем ИЗ обученного тела ----------
@@ -166,9 +165,9 @@ def main() -> None:
                 if _ob is not None:  # кандидат с байтами
                     while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains): st["chunks"] += 1  # свободный номер
                     _rid = f"ns_{st['chunks']:04d}"; u.write_domain(_rid, _ob)  # файл повтора под новым именем (диск + кэш книги)
-                    print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}, термостат {RETRY_THERMOSTAT:.2f} -> эпох {max(1, int(round(CYCLE_EPOCHS * RETRY_THERMOSTAT)))}", flush=True, )  # печать повтора
+                    print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
                     try:  # повтор не должен обрывать цикл
-                        _rr = u.ingest( _rid, _ob, epochs=max(1, int(round(CYCLE_EPOCHS * RETRY_THERMOSTAT))), repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки
+                        _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки
                         if _rid in u.domains: u.domains[_rid]["retry_of"] = _old; u.domains[_rid]["retry_attempt"] = 1  # пометка повтора для аудита
                         print( f"  [retry] итог: {'ПРИНЯТ' if not (u.domains.get(_rid) or {}).get('rolled_back') else 'откат'}", flush=True, )  # исход
                     except Exception as _re:  # ошибка повтора
