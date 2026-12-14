@@ -159,6 +159,12 @@ USE_GPM = os.environ.get("HAGI_GPM", "1") == "1"  # защита GPM от заб
 TAIL_MEAN_SLACK = float(os.environ.get("HAGI_TAIL_SLACK", "inf"))  # допуск роста средней CE на хвостах книги (в натах); inf — гейт выключен. Замер на книге 4 доменов: со срабатыванием (0.02) лучший итог 0.804, без него 0.766 — гейт не принят
 FIBER_MIN_GAIN = 0.01  # минимальный выигрыш волокна на отложенной части домена, ноль и меньше — отказ
 FIBER_ON_ROLLBACK = os.environ.get("HAGI_FIBER_ON_ROLLBACK", "1") == "1"  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
+GROW_PROPENSITY = int(os.environ.get("HAGI_GROW_PROPENSITY", "0"))  # каждые столько шагов прогрева батч набирается по q ∝ ‖g_b‖ (ALGORITHMS §4.1); 0 — равномерно (живой путь)
+def _rng_choice(q, size, rng):  # выбор без возвращения по весам q (взвешенная выборка Эфроимидиса: ключ u^(1/w), u ~ U(0,1))
+    u = rng.random(len(q))  # равномерные числа от генератора шага
+    key = np.where(q > 0, u ** np.where(q > 0, 1.0 / np.maximum(q, 1e-300), 0.0), 0.0)  # u^(1/w): больше — вероятнее
+    return np.argsort(-key)[:size]  # индексы size наибольших
+  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
 ROUTE_MIN_GAIN = float(os.environ.get("HAGI_ROUTE_MIN_GAIN", "0.05"))  # ожидаемый выигрыш волокна на байт: окно селектора должно быть не короче 4·ln K / G² (router_window_threshold; медиана выигрыша волокна по книге 0.097)
 
 def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
@@ -1702,6 +1708,16 @@ class Unified:
             _warm_steps += 1  # шаг прогона
             _blk_before = [q.detach().clone() for q in blk_params]  # состояние блока до шага (точка отсчёта множителя)
             sel = rng.choice(tr, min(64, len(tr)), replace=False)  # до 64 различных начал
+            if GROW_PROPENSITY and _warm_steps % GROW_PROPENSITY == 1 and len(tr) >= 1024:  # supported inverse-propensity (ALGORITHMS §4.1, Шаг 1): начала — по нормам градиентов примеров
+                _pool = rng.choice(tr, min(256, len(tr)), replace=False)  # пул кандидатов
+                _Xp, _yp = batch(_pool)  # батч пула
+                _lb = _t.nn.functional.cross_entropy(m.logits(_Xp), _yp, reduction="none")  # потери по примерам
+                _norms = []  # нормы частных градиентов примеров пула  # нормы градиентов примеров пула
+                for _i in range(len(_pool)):  # по примерам: норма градиента блока
+                    _gi = _t.autograd.grad(_lb[_i], blk_params, retain_graph=(_i < len(_pool) - 1))  # частный градиент примера по параметрам блока
+                    _norms.append(float(sum(float(q.pow(2).sum()) for q in _gi)) ** 0.5)  # норма частного градиента примера
+                _q = _np.asarray(_norms); _q = (_q / _q.sum()) if _q.sum() > 0 else _np.full(len(_pool), 1.0 / len(_pool))  # вероятности выбора пропорциональны норме частного градиента; все нули — равномерно (условие носителя)
+                sel = _pool[_rng_choice(_q, min(64, len(_pool)), rng)]  # начала по q
             Xb, yb = batch(sel)  # батч
             r = certified_step(m, m.logits, blk_params, Xb, yb)  # сертифицированный шаг (η* из теории)
             if ETA_ARMIJO and r["eta"] > 0.0 and len(ETA_ARMIJO_KS) > 1:  # удлинение с отбором по масштабу (TO-CODE 21zu, noisy_armijo_select): пробные шаги k на БАТЧЕ (forward, не holdout)
