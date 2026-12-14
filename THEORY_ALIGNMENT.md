@@ -7,7 +7,7 @@
 
 Статусы: «в коде» — пункт реализован на живом пути, якорь `файл::имя` существует; «измерено — не принято» — проверено замером или A/B, в основной путь не включено, причина в статусе; «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма без алгоритма.
 
-## в коде (198)
+## в коде (199)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -209,6 +209,7 @@
 | Карта UNIFIED-THEORY (docs/UNIFIED-THEORY.md): PairedGain, ValWindows, CertifiedLoop, CertifiedStepCompose, GPMProjection/GPMFreeRatio, RepairShare, MixWeights, GDNBridge, BypassMinK, MirrorHedge | `hagi/selfdev/unified.py::Unified.ingest` | В КОДЕ (сверка слоёв карты с HEAD): парный EB-гейт paired_margin_eb (admit_false_le); окна с шагом ≥ k (_gate_window_starts); сертифицированный шаг certified_step + HybridMuonAdamW, GPM по умолчанию; композиция — откат на месте (rollback loop); GPM-базисы сохраняются (test_gpm_persist, _merge_keep_old, _orthonormal_check); рост grow_width (unified.py) и grow_depth (нулевой блок, optimal_lm.py); затухание под гейтом; маршрутизация MirrorHedge — архиватор; state_carry (TBPTT); ExactBypass — точный обход словарём; HAGI_MIX_W/HAGI_MIX_VAL; REPAIR_SHARE = wf. |
 | Триггер насыщения GPM: rhoFree ≤ τ ⇒ grow_width (Hagi/Step/GPMFreeRatio.lean, rhoFree_le_iff_lost; карта UNIFIED-THEORY «не подключён, TO-CODE 57» — устарело) | `hagi/selfdev/unified.py::Unified._rho_free` | В КОДЕ: _rho_free(data) — доля градиента свежего домена вне защиты GPM (ρ = ‖(I − UUᵀ)G‖²_F / ‖G‖²_F, агрегирована по весам); при rho_free < WIDEN_RHO = 0.25 — расширение ширины (_maybe_widen), приём только если после роста rho_free ≥ WIDEN_MIN_RHO = 0.025 (rho_free ≈ 1 в новых координатах); rho_free — компонент dV_hat (запись приёма). Для блоков роста (_maybe_grow) триггер — holdout-гейт и якорь, не rho. |
 | Рецепт ALGORITHMS «один цикл по шагам», Шаги 0–13 | `hagi/models/optimal_lm.py::certified_step` | В КОДЕ по шагам: 0 (представление W = C + R — ствол и блоки роста), 2 (D = −ḡ, η* = −4Σa/ΣR², гарантия 2A²/R′²), 4–6 (кандидат, сертификат якобиана с остатком ρ и Беннетта, HOLD при невозрастании), 7 (COMMIT ∣ HOLD ∣ ROLLBACK), 8 (оптимизаторы с контрактом: Muon, GPM), 9 (ρ = ‖P⊥g‖²/‖g‖² ≤ τ ⇒ расширение: _rho_free, WIDEN_RHO), 10 (QAT за флагом HAGI_QAT_CODED_*), 11 (эволюция архитектуры HAGI_ARCH_EVERY/EVOLVE_EVERY, anytime-конфиденс), 12 (символьная голова ANF/инвентор), 13 (energy-контур в repair_plan). |
+| TO-CODE 42а / §43: диадические углы RoPE (exists_dyadic_angle, rot2_sub_le) | `hagi/models/lm.py::ROPE_DYADIC_Q` | В КОДЕ ЗА ФЛАГОМ (модель Rope, не optimal — живой путь на HagiOptimalLM): θ → k·π/2^q по таблице периода 4·2^q, ошибка блока ≤ π/2^(q+1); при 0 < q < 12 печатается предупреждение (ошибка > 2π/2^13 ≈ 3.8·10⁻⁴ вне бюджета) — просьба §43 выполнена; по умолчанию точные cos/sin. Реализация принята primes (d69160f). |
 
 ## измерено — не принято (197)
 
