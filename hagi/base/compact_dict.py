@@ -118,7 +118,7 @@ class CompactDict:
     def copy(self):  # копия (тем же компактным типом)
         c = CompactDict(self.L, cap=max(16, 2 * self._n)); c._n = self._n; c._keys[:self._n] = self._keys[:self._n]; c._pred[:self._n] = self._pred[:self._n]; c._cnt[:self._n] = self._cnt[:self._n]; c._dead[:self._n] = self._dead[:self._n]  # данные
         for i in range(self._n):  # слоты
-            s_ = c._h(self._keys[i].tobytes())
+            s_ = c._h(self._keys[i].tobytes())  # слот ключа
             while c._slots[s_] >= 0: s_ = (s_ + 1) & c._mask  # до свободного
             c._slots[s_] = i  # разместить
         return c  # копия

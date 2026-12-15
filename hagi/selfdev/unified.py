@@ -745,6 +745,16 @@ class Unified:
                     entry["ce"] = self._fiber_ce(data, fib)  # CE домена = ствол ⊕ волокно
                     entry["accept_via"] = "fiber"; entry["rolled_back"] = False; rolled_back = False  # домен принят: знания хранятся волокном
 
+        # 21zz-D/add.42: серия подряд ПРИНЯТЫХ приёмов адаптером с CE нового > 3 — мера простоя ствола (авария:
+        # ствол принимает только адаптером, домен фактически не выучен, откатов 0.8–0.96).
+        _seq = [e for e in self.domains.values() if isinstance(e, dict) and e.get("accept_via") and e.get("ce") is not None and not e.get("rolled_back")]  # принятые приёмы книги
+        _seq = sorted(_seq, key=lambda e: int(e.get("trained_at") or 0))  # по времени приёма
+        _streak = 0  # длина серии с конца
+        for e in reversed(_seq):  # с последнего
+            if e.get("accept_via") == "adapter" and float(e.get("ce") or 0.0) > 3.0: _streak += 1  # адаптером и не выучен
+            else: break  # серия прервалась
+        entry["adapter_streak"] = int(_streak)  # журнал: ствол заблокирован, если ≥ 6
+
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): защитить активации домена в GPM
             from hagi.models.optimal_lm import update_gpm_bases  # обновление базисов
             if getattr(self.model, "gpm_left", None) is None:  # базисов ещё нет
