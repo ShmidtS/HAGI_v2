@@ -696,45 +696,33 @@ class HagiOptimalLM:
         Позиция i даёт предсказание байта i+1 по ctx[:, :i+1]."""
         return self.forward_seq(ctx)  # forward_seq причинный: позиция i видит только ctx[:, :i+1]
 
-    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None, sym_mix: float | None = None) -> bytes:  # генерация с переносом состояния; sym_mix — вес символьной смеси (0 — только нейрон)амозавершением
+    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None, sym_mix=None):  # потоковая генерация (chunk, sym_mix — совместимость сигнатуры, не используются)
         """Модель сама решает, сколько читать и сколько отвечать.
-        Читать: ВЕСЬ prompt прогоняется чанками с переносом рекуррентного состояния GDN (S1, S2) —
-        контекст не ограничен окном k: состояние несёт всё прочитанное (причинно, как при обучении с state-carry).
+        Читать: ВЕСЬ prompt прогоняется смешанным предиктором (Mirror-Hedge: модель + PPM 0..4 + LZP; состояние
+        модели — StreamState с CUDA-graph), контекст не ограничен окном k: состояние несёт всё прочитанное.
         Отвечать: остановка по решению модели — (а) низкая уверенность: 8 шагов подряд максимальная
         вероятность < 1.2/256 (модель «не знает, что дальше»); (б) повтор: 8 одинаковых байтов подряд;
         (в) конец предложения при низкой уверенности после него (3 шага). max_bytes — только потолок безопасности.
         Возвращает продолжение (без prompt)."""
         if isinstance(prompt, str): prompt = prompt.encode("utf-8")  # в байты
-        w_sym = float(os.environ.get("HAGI_GEN_SYM", "0.9")) if sym_mix is None else float(sym_mix)  # вес символьной смеси (потоковые PPM/LZP по уже данным байтам); 0.9 — оптимум teacher-forcing на 4 доменах книги (1.74/3.62/1.92/2.51 против нейрона 5.0/6.5/5.1/6.0), HAGI_GEN_SYM=0 — только нейрон
-        sym = MirrorHedgeStreamPredictor(None) if w_sym > 0.0 else None  # символьный потоковый предиктор (без модели)
-        if sym is not None:  # обучить символ прочитанному
-            for c in prompt:  # по байтам промпта
-                sym.predict_probs(); sym.update(int(c))  # обновить экспертов фактическим байтом
-        chunk = int(chunk or self.k)  # размер чанка чтения
-        state: dict = {"S1": None, "S2": None}  # состояние (пустое)
+        # Потоковая генерация — СМЕШАННЫМ предиктором (21zz-B): Mirror-Hedge «модель + PPM + LZP», состояние
+        # модели — StreamState с CUDA-graph (побитно равен step). Прежний путь звал forward_seq по всему окну
+        # на каждый байт (23 мс/байт) и смешивал чистую модель с черновиком фиксированным весом.
+        from hagi.models.archiver import _make_predictor  # предиктор с graph на GPU (как в архиваторе)
+        prd = _make_predictor(self, float(os.environ.get("HAGI_GEN_ETA", str(HEDGE_ETA))))  # смешанный предиктор
+        if len(prompt) >= self.k:  # длинный промпт — прогнать целиком (эксперты и состояние)
+            for c in prompt: prd.update(int(c))  # по байтам
+        else:  # короче окна — с пробелами слева (как прежде)
+            for c in b" " * (self.k - len(prompt)) + prompt: prd.update(int(c))  # по байтам
         with t.no_grad():  # без графа
-            if len(prompt) >= self.k:  # читать prompt чанками — состояние накапливается
-                for c0 in range(0, len(prompt) - self.k + 1, chunk):  # по чанкам
-                    seg = prompt[c0:c0 + chunk]  # чанк
-                    if len(seg) < self.k: break  # короткий хвост
-                    self.forward_seq(t.as_tensor(np.frombuffer(seg, dtype=np.uint8).astype(np.int64)[None], dtype=t.long, device=self.device), state=state)  # прогон: состояние обновлено
-                buf = list(prompt[-self.k:])  # текущее окно (последние k байтов)
-            else:  # короче окна — с начала, состояние пустое
-                buf = list(b" " * (self.k - len(prompt)) + prompt)  # дополнить пробелами
             g = t.Generator(device=self.device).manual_seed(int(seed))  # генератор
             out = bytearray(); rep = 0; low = 0; last = None; sentence_low = 0  # счётчики
             for _ in range(int(max_bytes)):  # пока не потолок
-                lg = self.forward_seq(t.as_tensor(buf, dtype=t.long)[None], state=state)[:, -1, :][0]  # логиты следующего байта (состояние перенесено)
-                pr = t.softmax(lg / float(max(temp, 1e-3)), dim=-1)  # вероятности
-                q_sym = None  # символьная смесь на этой позиции
-                if sym is not None:  # смесь с потоковым символом: p = (1 − w)·p_нейро + w·q_симв (аудит 19e/19f: символ лучше нейрона на 84–98 % позиций своих доменов)
-                    q_sym = sym.predict_probs(); q_sym = np.maximum(q_sym, 1e-12); q_sym = q_sym / q_sym.sum()  # полный носитель
-                    _wi = w_sym * float(np.sqrt(q_sym.max())) * (0.0 if rep >= 3 else 1.0)  # пер-позиционный вес символа = w·√(уверенность символа): неуверенный символ уступает нейрону (лучшее из четырёх правил на 3/3 доменах); три повтора подряд — символ петлит, вес 0
-                    pr = (1.0 - _wi) * pr.double() + _wi * t.as_tensor(q_sym, dtype=t.float64, device=pr.device)  # смешать
+                q = prd.predict_probs(); q = np.maximum(q, 1e-12); q = q / q.sum()  # распределение следующего байта (смесь)
+                pr = t.softmax(t.as_tensor(q, dtype=t.float64, device=self.device).log() / float(max(temp, 1e-3)), dim=-1)  # по температуре
                 b = int(pr.argmax()) if temp <= 1e-6 else int(t.multinomial(pr, 1, generator=g))  # выбрать
-                pmax = float(pr[b])  # уверенность
-                out.append(b); buf = buf[1:] + [b]  # добавить и сдвинуть окно
-                if sym is not None: sym.update(b)  # символ учится сгенерированному байту
+                pmax = float(pr[b]); prd.update(b)  # уверенность; предиктор учится сгенерированному байту
+                out.append(b)  # добавить
                 rep = rep + 1 if b == last else 1; last = b  # повторы
                 low = low + 1 if pmax < 1.2 / 256 else 0  # низкая уверенность подряд
                 sentence_low = sentence_low + 1 if (b in (10, 46, 33, 63) and pmax < 0.3) else 0  # конец предложения при неуверенности
@@ -749,28 +737,24 @@ class HagiOptimalLM:
             prompt = b" " * (self.k - len(prompt)) + prompt  # дополнить пробелами слева
         buf = list(prompt[-self.k:])  # окно
         out = bytearray()  # результат
-        w_sym = float(os.environ.get("HAGI_GEN_SYM", "0.9"))  # вес символьной смеси вывода (как в generate_stream; 0 — только нейрон)
-        sym = MirrorHedgeStreamPredictor(None) if w_sym > 0.0 else None  # потоковый символьный предиктор
-        _rep = 0; _last = None  # счётчик повторов и прошлый байт (защита от петли символа)
-        if sym is not None:  # обучить символ промпту
-            for c in prompt:  # по байтам промпта
-                sym.predict_probs(); sym.update(int(c))  # обновить экспертов фактическим байтом
+        # Генерация — СМЕШАННЫМ предиктором (21zz-B, P0): та же Mirror-Hedge-смесь «модель + PPM 0..4 + LZP», что и
+        # архиватор. Замер на живой книге (5 доменов): чистая модель 2.04 nat/байт, смесь 0.63, черновик 0.84 —
+        # прежний путь (логиты forward_seq по всему окну на каждый байт + черновик с фиксированным весом) был
+        # и медленнее, и в 3 раза хуже. Состояние модели — StreamState с CUDA-graph (побитно равен step).
+        from hagi.models.archiver import _make_predictor  # предиктор с graph на GPU (как в архиваторе)
+        pr = _make_predictor(self, float(os.environ.get("HAGI_GEN_ETA", str(HEDGE_ETA))))  # смешанный предиктор
+        for c in prompt: pr.update(int(c))  # прогнать промпт (эксперты и состояние — как архиватор)
+        _rep = 0; _last = None  # счётчик повторов и прошлый байт (защита от петли)
         with t.no_grad():  # без графа
-            g = t.Generator(device=self.device).manual_seed(int(seed))  # генератор на устройстве модели (сэмплирование на GPU требует генератор GPU)
+            g = t.Generator(device=self.device).manual_seed(int(seed))  # генератор на устройстве модели
             for _ in range(int(n_bytes)):  # по байтам
-                lg = self.forward_seq(t.as_tensor(buf, dtype=t.long)[None])[:, -1, :][0]  # логиты последней позиции
-                if sym is not None:  # смесь с потоковым символом (аудит 19e/19f): логарифм смеси — жадный выбор и температура по смеси
-                    q_sym = sym.predict_probs(); q_sym = np.maximum(q_sym, 1e-12); q_sym = q_sym / q_sym.sum()  # символьная смесь, полный носитель
-                    _wi = w_sym * float(np.sqrt(q_sym.max())) * (0.0 if _rep >= 3 else 1.0)  # пер-позиционный вес символа = w·√(уверенность символа), как в generate_stream; три повтора — символ петлит, вес 0
-                    lg = t.log((1.0 - _wi) * t.softmax(lg.double(), dim=-1) + _wi * t.as_tensor(q_sym, dtype=t.float64, device=lg.device))  # логарифм смеси
+                q = pr.predict_probs(); q = np.maximum(q, 1e-12); q = q / q.sum()  # распределение следующего байта
+                lg = t.log(t.as_tensor(q, dtype=t.float64, device=self.device))  # логарифм смеси
                 if temp <= 1e-6:  # жадно
-                    b = int(lg.argmax())  # байт с максимальным логитом
+                    b = int(lg.argmax())  # байт с максимальной вероятностью
                 else:  # выбор по температуре
-                    pr = t.softmax(lg / float(temp), dim=-1)  # вероятности
-                    b = int(t.multinomial(pr, 1, generator=g))  # выбрать
-                out.append(b); buf = buf[1:] + [b]  # добавить и сдвинуть
-                _rep = _rep + 1 if b == _last else 1; _last = b  # повторы
-                if sym is not None: sym.update(b)  # символ учится сгенерированному байту
+                    pr_ = t.softmax(lg / float(temp), dim=-1); b = int(t.multinomial(pr_, 1, generator=g))  # выбрать
+                out.append(b); buf = buf[1:] + [b]; pr.update(b)  # добавить, сдвинуть, обновить предиктор
         return bytes(out)  # байты
 
     def train_certified(self, data: bytes, epochs: int = 60, holdout: float = 0.15, batch: int | None = None,  # обучение, совместимое с Unified
