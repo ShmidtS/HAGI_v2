@@ -288,6 +288,7 @@ def coded_size_term(model: "HagiOptimalLM") -> t.Tensor:  # суммарная �
 
 
 EMB_ROWS2_MIN_FRAC = 0.10  # для auto: строка берётся, пока её вклад в остаточную ошибку не меньше этой доли вклада первой строки
+SPIKE_OFF = os.environ.get("HAGI_SPIKE_OFF", "0") == "1"  # A/B: спайк выключен всегда (разрывная функция round делает WY- и пошаговую ветки GDN численно разными; без спайка — 2.6e-5)
 SPIKE_START = 0.8  # спайкинг включается с этой доли шагов обучения (последние 20%)
 
 
@@ -1420,7 +1421,7 @@ class HagiOptimalLM:
         self.bypass_fit(data[:cut], no_fail=getattr(self, "_bypass_replay_mode", False) or getattr(self, "_bj_on", False))  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (реплей или приём с журналом: без отказов — опровержение записей старого домена новым не есть забывание; честная рекалибровка — при пересборке словаря по всей книге) (контроль остаётся невидимым)
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0; self._spike_zeros_t = t.zeros((), dtype=t.long, device=self.device)  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
-            self.spike_off = step < SPIKE_START * total_steps  # последние 20% шагов — со спайкингом (доводка STE)
+            self.spike_off = (step < SPIKE_START * total_steps) or SPIKE_OFF  # HAGI_SPIKE_OFF=1 — всегда выключен; иначе: последние 20% шагов — со спайкингом (доводка STE)
             opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else ((_ms + (1.0 - _ms) * (1.0 - (step - warmup) / max(1, total_steps - warmup))) if LR_DECAY == "linear" else (max(_ms, (1.0 + (step - warmup) / max(1, warmup)) ** (-POLY_P)) if LR_DECAY == "poly" else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))))))  # разогрев, затем линейный отжиг | поли-расписание (1 + s/w)^−p, PolyStep | косинусный отжиг
             if state_carry:  # поток: подряд идущие чанки, состояние переносится
                 starts = stream_pos  # старты потоков
@@ -1542,7 +1543,7 @@ class HagiOptimalLM:
             else:  # снимок лучше
                 with t.no_grad():  # без графа
                     for p, q in zip(self.params(), live): p.copy_(q)  # вернуть снимок
-        self.spike_off = False  # после обучения спайкинг действует всегда (если задан)
+        self.spike_off = SPIKE_OFF  # после обучения спайкинг действует всегда (если задан spike_k); HAGI_SPIKE_OFF=1 — выключен
         _nh = neuro_ce()  # ошибка нейрона на контроле при выбранных весах
         _val_ok = bool(math.isfinite(best_val) and math.isfinite(h0))  # контроль — число: иначе better(nan, ·) всегда ложно, лучший снимок остаётся начальным и обучение молча ничего не меняет (дефект 91c2eff: nan в контроле сутки выключал ремонт забывания)
         self._last_val_ok = _val_ok  # признак: контроль конечен (train_certified вернёт val_ok, ingest откатит иначе)
