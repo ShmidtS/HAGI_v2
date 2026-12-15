@@ -748,7 +748,7 @@ class Unified:
         # 21zz-D/add.42: серия подряд ПРИНЯТЫХ приёмов адаптером с CE нового > 3 — мера простоя ствола (авария:
         # ствол принимает только адаптером, домен фактически не выучен, откатов 0.8–0.96).
         _seq = [e for e in self.domains.values() if isinstance(e, dict) and e.get("accept_via") and e.get("ce") is not None and not e.get("rolled_back")]  # принятые приёмы книги
-        _seq = sorted(_seq, key=lambda e: int(e.get("trained_at") or 0))  # по времени приёма
+        _seq = sorted(_seq, key=lambda e: str(e.get("trained_at") or ""))  # по времени приёма (ISO-строка — лексикографически)
         _streak = 0  # длина серии с конца
         for e in reversed(_seq):  # с последнего
             if e.get("accept_via") == "adapter" and float(e.get("ce") or 0.0) > 3.0: _streak += 1  # адаптером и не выучен
