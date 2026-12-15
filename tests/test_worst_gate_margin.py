@@ -315,19 +315,20 @@ def test_polar_express_10_certifies_full_spectrum():  # Table3Cert: 10 шаго�
     assert p5_at(3, 0.01) < 0.3 and p5_at(3, 1e-3) < 0.05, "3 шага должны подавлять малые σ (известное свойство)"  # констатация предела 3 шагов
 
 
-def test_repair_round_vetoes_harm_to_any_domain():  # раунд ремонта отклоняется, если ЛЮБОЙ домен подорожал сверх tol (AnchorRelay по всем), а не только argmax
-    import numpy as np, torch as t  # массивы
-    from hagi.selfdev import unified as UM  # модуль
-    import hagi.models.optimal_lm as M  # модель
-    m = M.HagiOptimalLM(); u = UM.Unified.__new__(UM.Unified); u.model = m; u.domains = {"a": {"bytes": 20000}, "b": {"bytes": 20000}}; u.REPAIR_WORST = True; u.WORST_TOL_ROLLBACK = 0.25  # контур
-    u._vec_names = ["a", "b"]; u._vec_bounds = [0, 4, 8]; u.REPAIR_SHARE = "wf"; u.REPAIR_ROUNDS = 1; u.REPAIR_LR = 3e-4; u.REPAIR_BYTES = 1000  # срезы
-    post = np.array([5.0, 5, 5, 5, 1.0, 1, 1, 1]); new = np.array([1.0, 1, 1, 1, 1.5, 1.5, 1.5, 1.5])  # худший «починили», но b подорожал на 0.5 > tol
-    def drift(vec):  # наихудший прирост среди двух доменов
-        return max(float(vec[0:4].mean() - post[0:4].mean()), float(vec[4:8].mean() - post[4:8].mean()))  # наихудший прирост
-    _b, _a = drift(post), drift(new); _any = max(float(new[0:4].mean() - post[0:4].mean()), float(new[4:8].mean() - post[4:8].mean()))  # argmax-дрейф и прирост любого домена
-    _worse = bool((_a > _b) or (_any > u.WORST_TOL_ROLLBACK))  # то же правило, что в _repair_forgetting
-    assert _worse, "вред домену б (0.5 > 0.25) должен давать отказ, хотя дрейф худшего упал"  # отказ раунда
-
+def test_repair_round_vetoes_harm_to_any_domain():  # раунд ремонта отклоняется, если вред ЛЮБОМУ домену доказан (парный радиус с клипом, не сырой прирост): 21zz-E
+    import numpy as np  # массивы
+    import hagi.selfdev.unified as UM  # модуль
+    from hagi.base.trunk_ops import paired_margin_eb_clipped as pmc  # радиус с клипом
+    u = UM.Unified.__new__(UM.Unified); u.WORST_TOL_ROLLBACK = 0.25  # контур без модели
+    rng = np.random.default_rng(5); n = 400  # окон на домен — достаточно, чтобы радиус был меньше 0.25
+    post = np.concatenate([rng.normal(5.0, 0.3, n), rng.normal(1.0, 0.3, n)])  # домен a (худший) и домен b до раунда
+    new = np.concatenate([rng.normal(1.0, 0.3, n), post[n:] + 0.5 + rng.normal(0.0, 0.1, n)])  # a починили, b подорожал на 0.5 > tol
+    u._vec_names = ["a", "b"]; u._vec_bounds = [0, n, 2 * n]  # срезы
+    b = u._vec_bounds; worst = -np.inf  # доказанный вред по доменам — то же правило, что в _repair_forgetting
+    for q in range(2):  # по доменам
+        dq = post[int(b[q]):int(b[q + 1])] - new[int(b[q]):int(b[q + 1])]  # «до − после» (> 0 — помог)
+        rr, tt = pmc(-dq, c=1.0, n_states=2, delta=0.05); worst = max(worst, float(np.clip(-dq, -1.0, 1.0).mean()) - tt - rr)  # вред = прирост − хвост − радиус
+    assert worst > u.WORST_TOL_ROLLBACK, f"вред домену b (0.5 nat) должен быть доказан: {worst:.3f} > 0.25"  # отказ раунда
 
 def test_repair_bytes_extra_quota_follows_round_harm():
     """Раунд ремонта с выигрышем, забракованный одним доменом, не стоп: вред домена добавляется к его

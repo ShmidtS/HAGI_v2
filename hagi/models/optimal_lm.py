@@ -1419,7 +1419,7 @@ class HagiOptimalLM:
                 by = t.as_tensor(np.stack([tr_arr[s + 1: s + 1 + seq_len] for s in starts]), dtype=t.long, device=self.device)  # цели
                 opt.zero_grad()  # сброс
                 opt._tok = int(getattr(opt, "_tok", 0)) + int(bx.numel())  # токены обучения — для оценки FLOPs (TO-CODE §70)
-                _tmK = int(getattr(self, "trunk_mask_k", TRUNK_MASK_K)); self._trunk_mask = bool(_tmK > 0 and (step + 1) % _tmK == 0)  # K — из self.trunk_mask_k (trunk_stalled) или константа  # маскированный проход ствола (TO-CODE 51 / AlternatingJoint): каждые K совместных шагов один шаг без словаря — структурное поле ствола сертифицируется отдельно (KL(p‖q_trunk) не влечётся совместной моделью); 0 — выключено
+                _tmK = int(getattr(self, "trunk_mask_k", TRUNK_MASK_K)); self._trunk_mask = bool(_tmK > 0 and (step + 1) % _tmK == 0); self.trunk_mask_steps = int(getattr(self, "trunk_mask_steps", 0)) + int(self._trunk_mask)  # счётчик маскированных шагов (журнал раунда ремонта, 21zz add.44) K — из self.trunk_mask_k (trunk_stalled) или константа  # маскированный проход ствола (TO-CODE 51 / AlternatingJoint): каждые K совместных шагов один шаг без словаря — структурное поле ствола сертифицируется отдельно (KL(p‖q_trunk) не влечётся совместной моделью); 0 — выключено
                 loss = mixed_loss(self.forward_seq(bx, state=state), by, starts)  # потеря по всем T позициям (смесь с символьной частью при HAGI_MIX_W < 1)
                 self._trunk_mask = False  # совместный режим восстановлен
                 if QAT_CODED_LAM > 0 and step >= total_steps - QAT_CODED_COOL: loss = loss + QAT_CODED_LAM * coded_size_term(self)  # доводка: веса, которые дешевле кодируются
