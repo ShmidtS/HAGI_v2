@@ -374,6 +374,13 @@ def muon_orth(G: t.Tensor, iters: int = 5) -> t.Tensor:
     return X.to(G.dtype)  # в тип градиента
 
 
+def recursive_moment(m: "t.Tensor", g: "t.Tensor", g_prev: "t.Tensor | None", mu: float) -> "t.Tensor":
+    """Рекурсивный STORM-момент (21zz-0/add.17, `momentum_gap_recursive`): m' = g + (1−μ)(m − g_prev).
+    g — градиент текущего шага, g_prev — прошлого (None на первом шаге: m₀ = 0 ⇒ m' = g). Зазор
+    сокращается точно: ‖m' − g‖² = (1−μ)²‖m − g_prev‖² — без посылки hκ и без (1−μ)(1+κ) ≤ 1."""
+    return g if g_prev is None else g + (1.0 - mu) * (m - g_prev)  # первый шаг: m′ = g; далее — рекурсия
+
+
 class HybridMuonAdamW:
     """Muon для 2D-весов, AdamW для остальных; проекция градиента и шага на дополнение GPM."""
 
@@ -396,6 +403,7 @@ class HybridMuonAdamW:
         self._chi_acc: dict[int, list] = {}  # накопители следов по матрицам
         self._chi_hist: dict[int, list] = {}  # готовые χ по матрицам (окно chi_window шагов)
         self.gpm_left: dict[str, t.Tensor] = {}  # ИМЯ веса -> базис левого подпространства (столбцы)
+        self._g_prev_m: dict[int, t.Tensor] = {}  # градиент ПРОШЛОГО шага по индексу матрицы (для рекурсивного STORM, HAGI_MOMENT_RECURSIVE)
         self.gpm_right: dict[str, t.Tensor] = {}  # ИМЯ веса -> базис правого подпространства (столбцы)
         self._scale = 1.0  # множитель шага (косинусное расписание)
         # Экспоненциальное среднее весов (EMA): сглаживает шум шагов; в конце обучения сравнивается
@@ -455,10 +463,10 @@ class HybridMuonAdamW:
                 g = (p.grad if (Ul is None and Ur is None and p.grad.dtype == t.float32) else self._proj_out(p.grad.float(), Ul, Ur))  # градиент вне защищённого подпространства (быстрый путь без базиса)
                 buf = self.m_buf[idx]  # буфер момента
                 if self.momentum * float((buf * g).sum()) < -(1.0 - MUON_KAPPA) * float((g * g).sum()):  # «почти антикогерентный» момент: порог −(1−κ)‖g‖² (momentum_gain_kappa: несброшенный момент даёт gain ⟨v,g⟩ ≥ κ‖g‖²; прежний κ=1 — лишь ≥ 0 без границы)
-                    buf.copy_(g)  # сброс: полный сигнал нового градиента
+                    buf.copy_(t.zeros_like(g) if MOMENT_RECURSIVE else g)  # сброс: полный сигнал нового градиента (в рекурсивной форме — в ноль: сброс в g обнуляет зазор навсегда, recursive_det_degenerate)
                     self.momentum_resets += 1  # учесть сброс
-                elif MOMENT_RECURSIVE:  # рекурсивный момент (аудит 2026-12-15 A1, storm_step_recursive): m′ = g′ + (1−β)(m − g); зазор = (1−β)²‖m−g‖² без посылки hκ; A/B по приёму
-                    buf.copy_(g + (1.0 - self.momentum) * (buf - g))  # сам шаг момента: копия в буфер
+                elif MOMENT_RECURSIVE:  # рекурсивный STORM (21zz-0/add.17, momentum_gap_recursive): m′ = g + (1−β)(m − g_prev); g_prev — градиент ПРОШЛОГО шага; зазор (1−β)²‖m−g_prev‖² без hκ
+                    buf.copy_(recursive_moment(buf, g, self._g_prev_m.get(idx), self.momentum))  # шаг момента; g_prev хранится по блоку
                 else:  # когерентный EMA-момент сохраняется
                     buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
                 _v = g + self.momentum * buf  # Нестеров: g + μ·buf
@@ -473,6 +481,7 @@ class HybridMuonAdamW:
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
                 self._ns_flops = int(getattr(self, "_ns_flops", 0)) + int(10 * self.ns_iters * float(_v.shape[0]) * float(_v.shape[1]) * min(_v.shape[0], _v.shape[1]))  # FLOPs Ньютон–Шульца: ≈ 10·m·n·r на итерацию (5 matmul, ×2) — ось IdealModel4 (TO-CODE §70)
                 if CAUTIOUS: upd = t.where(upd * g < 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B)
+                if MOMENT_RECURSIVE: self._g_prev_m[idx] = g.detach().clone()  # градиент текущего шага — станет g_prev следующего
                 self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
