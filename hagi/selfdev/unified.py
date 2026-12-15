@@ -511,8 +511,9 @@ class Unified:
             _probe_hit = (_g_p is not None and _g_p > self.PROBE_FACTOR * self.WORST_TOL_ROLLBACK)  # ранняя тревога: вред почти итоговый (add.15: вред плоский по шагам)
             entry["probe"] = {"growth": (None if _g_p is None else round(float(_g_p), 4)), "name": _nm_p, "hit": bool(_probe_hit), "sec": round(time.perf_counter() - _tp0, 1)}  # лог: ранний прирост (q, f измеряются по книге)
             if _probe_hit:  # откат по пробе: веса и словари — как были до приёма, обучение не продолжается
-                for _n, _q in zip(self.model.param_names(), self.model.params()):  # по всем параметрам модели
-                    if _n in incumbent_state: _q.copy_(incumbent_state[_n].to(_q.device))  # веса := снимок
+                with _t.no_grad():  # откат весов — вне графа (как обычный ROLLBACK)
+                    for _n, _q in zip(self.model.param_names(), self.model.params()):  # по всем параметрам модели
+                        if _n in incumbent_state: _q.copy_(incumbent_state[_n].to(_q.device))  # веса := снимок
                 if incumbent_bypass is not None: self.model.bypass_rollback(incumbent_bypass)  # словари := журнал
                 reps = [{"best_holdout_ce": 99.0, "probe_hit": True}]  # итог: CE не измерялся (99 = «нет ключа»), приём пойдёт по пути отката
         for rep_i in range(0 if entry.get("reused_negative") else max(1, repeat)):  # по повторам, минимум 1 (0 — доказанный отрицательный сертификат повторно не обучается)
