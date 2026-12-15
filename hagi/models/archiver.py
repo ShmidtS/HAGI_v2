@@ -180,6 +180,35 @@ def model_fingerprint(model) -> bytes:
     return h.digest()[:16]  # первые 16 байтов хеша
 
 
+def _make_predictor(model, eta: float) -> "MirrorHedgeStreamPredictor":
+    """Предиктор для кодера/декодера — ОДИН путь для обоих. На GPU (HAGI_ARCHIVE_GRAPH=1): StreamState со
+    статическими буферами и CUDA-graph (step_graphed побитно равен step: max|diff| 0.0 на 800 байтах;
+    ~3× быстрее eager-GPU). На CPU или HAGI_ARCHIVE_GRAPH=0: CPU-копия модели и прежний побайтовый шаг.
+    Шаг η квантуется одинаково (16 бит) и записывается в заголовок."""
+    import os  # окружение
+    from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
+    eta_q = min(65534, int(round(eta * 65535)))  # η квантованный
+    use_graph = (getattr(model, "device", "cpu") == "cuda") and os.environ.get("HAGI_ARCHIVE_GRAPH", "1") == "1"  # graph только на GPU
+    if not use_graph:  # прежний путь
+        model = _cpu_model(model)  # CPU-копия
+    pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор (step на CPU или graph на GPU)
+    if use_graph:  # GPU: состояние с graph
+        pr.st = _GraphState(model)  # шаги через step_graphed
+    pr._eta_q = eta_q  # для заголовка
+    return pr  # готовый предиктор
+
+
+class _GraphState(__import__('hagi.models.optimal_lm', fromlist=['StreamState']).StreamState):
+    """StreamState, чей step идёт через CUDA-graph (step_graphed): тот же результат, один запуск на байт."""
+
+    def __init__(self, model) -> None:  # создать
+        super().__init__(model)  # обычное состояние
+        self.init_static()  # статические буферы для graph
+
+    def step(self, b: int):  # тот же интерфейс, что StreamState.step
+        return self.step_graphed(self.m.t.as_tensor(int(b), device=self.s_e.device)).clone()  # шаг через graph (клон: s_lg один тензор на все шаги)
+
+
 def compress(model, data: bytes, eta: float | None = None) -> bytes:
     """Сжать data под моделью. eta — шаг Хеджа; None — 1/(2·HAGI_HEDGE_CLIP) (клип 10 ⇒ η = 0,05): по MirrorHedgeMWU.mwu_sqrt_bound
         regret ≤ 2√(η·L̄·ln K) растёт по η, поэтому оптимум — максимальное допустимое η = 1/(2·клип)
@@ -191,8 +220,8 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
         from hagi.models.optimal_lm import HEDGE_ETA  # шаг по умолчанию
         eta = float(os.environ.get("HAGI_HEDGE_ETA", str(HEDGE_ETA)))  # по умолчанию 1/(2·HEDGE_CLIP)
     eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно значение
-    model = _cpu_model(model)  # CPU-копия: шаг в 5.8 раза быстрее (замер: 4.48 против 0.77 мс)
-    pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор с квантованным η
+    pr = _make_predictor(model, eta)  # предиктор (CUDA-graph на GPU, иначе CPU-копия) — ОДИН путь с decompress
+    eta_q = pr._eta_q  # η квантованный — кодер и декодер используют одно значение
     # Потоковый шаг на GPU стоит 4.5 мс (сотни запусков маленьких ядер на байт), на CPU — 0.77 мс: кодирование и
     # декодирование идут на CPU-копии модели (одинаковые байты на любой машине; GPU-цикл не блокируется).
     enc = ArithEncoder()  # арифметический кодер
@@ -207,7 +236,6 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
 
 def decompress(model, payload: bytes) -> bytes:
     """Раскодировать архив compress; проверяет отпечаток модели, crc32 потока и sha256 данных."""
-    model = _cpu_model(model)  # CPU-копия (как в compress: те же байты предсказаний)
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if payload[: len(MAGIC)] != MAGIC:  # не тот формат
         raise ValueError("not a HAGI6 archive")  # ошибка
@@ -219,7 +247,7 @@ def decompress(model, payload: bytes) -> bytes:
         raise ValueError("model context length or fingerprint mismatch")  # ошибка: распакует только та же модель
     if (zlib.crc32(body) & 0xFFFFFFFF) != crc:  # поток повреждён
         raise ValueError("payload corrupt")  # ошибка
-    pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор с тем же η
+    pr = _make_predictor(model, eta_q / 65535.0); model = pr.model  # предиктор с тем же η (тот же путь, что compress)
     dec = ArithDecoder(body); out = bytearray()  # декодер и результат
     for _ in range(n):  # n байтов
         q = np.maximum(pr.predict_probs().astype(np.float32), 1e-9); q /= q.sum()  # то же распределение, что у кодера

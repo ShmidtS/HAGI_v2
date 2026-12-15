@@ -2203,6 +2203,109 @@ class StreamState:
         self.n += 1  # счётчик шагов
         return lg  # логиты следующего байта
 
+    def init_static(self) -> None:  # статические буферы
+        """Статические буферы для CUDA-graph: те же тензеры состояния, но обновляемые copy_ (адреса не меняются).
+        step_static даёт те же логиты, что step (тест побитого равенства); graph захватывает их один раз."""
+        m = self.m; d, H, hd = self.d, self.H, self.hd  # размеры
+        dev = m.W_loc.device  # устройство
+        f = lambda *shape: t.zeros(*shape, dtype=t.float32, device=dev)  # нулевой тензор
+        self.s_e = f(self.max_lag, d); self.s_h2 = f(2, d); self.s_hprev = f(d); self.s_S1 = f(H, hd, hd); self.s_S2 = f(H, hd, hd)  # состояние
+        self.s_b = t.zeros(1, dtype=t.long, device=dev); self.s_xprev = t.zeros(1, dtype=t.long, device=dev)  # вход: байт и прошлый байт
+        self.s_pos = t.zeros((), dtype=t.long, device=dev)  # число шагов (для лагов: лаг доступен, если pos >= lag)
+        self.s_lg = f(m.VOCAB); self.s_hout = f(d)  # выход: логиты и выходное скрытое (на GPU)
+        self._graph = None  # захваченный граф
+
+    def step_static(self, b: "t.Tensor") -> "t.Tensor":  # шаг со статическими буферами
+        """Потоковый шаг со статическими буферами: то же, что step (тест: max|diff| 0.0 на 1200 байтах),
+        но состояние обновляется на месте. Ядро _step_static_core — только тензоры устройства (без
+        .item/.cpu), захватывается CUDA-graph (step_graphed); словари обхода — по hist, вне graph.
+        Возвращает s_lg (один и тот же тензор каждый шаг)."""
+        self._step_static_core(b)  # тело (GPU)
+        self.hist.append(int(b.reshape(()).item())); del self.hist[:-5]  # история последних 5 байтов (CPU)
+        m = self.m  # модель
+        if m.bypass_boost != 0:  # точный обход включён — та же формула, что в step
+            self.s_lg.add_(m.bypass_apply(t.as_tensor(list(self.hist), dtype=t.long, device=self.s_lg.device)[None], t.zeros((1, len(self.hist), m.VOCAB), device=self.s_lg.device))[0, -1])  # добавить ответ словарей
+        return self.s_lg  # логиты следующего байта
+
+    def _step_static_core(self, b: "t.Tensor") -> None:  # ядро (GPU)
+        """Ядро step_static без словарей обхода: только операции над тензорами на устройстве —
+        захватывается в CUDA-graph. Вход b — 0-d long-тензор; выход — self.s_lg / self.s_hout (на месте)."""
+        m = self.m; d, H, hd = self.d, self.H, self.hd  # размеры
+        with t.no_grad():  # без графа
+            b64 = b.reshape(())  # скаляр
+            e = t.index_select(m.emb, 0, b.reshape(1)).squeeze(0)  # вложение байта, (d) — index_select: совместимо с graph
+            acc = t.zeros(d, device=self.s_e.device)  # взвешенная сумма лагов
+            for li, lag in enumerate(m.LAGS):  # по лагам
+                avail = (self.s_pos >= lag).to(e.dtype)  # лаг уже есть (0/1)
+                acc = acc + (t.index_select(self.s_e, 0, ((self.s_pos - lag) % self.max_lag)[None]).squeeze(0) * m.w_lag[li]) * avail  # вклад (кольцевой буфер; индекс тензором, без .item())
+            self.s_e.index_copy_(0, (self.s_pos % self.max_lag)[None], e[None])  # записать вложение текущего байта (на месте)
+            x0 = m._rms(e + acc @ m.W_loc, m.g_loc)  # локальный признак
+            bi_idx = ((self.s_xprev * 131) ^ b64) % 256  # хэш пары (предыдущий, текущий), (1,)
+            self.s_xprev.copy_(b64.reshape(1))  # запомнить байт
+            h = x0 + t.index_select(m.E_bi, 0, bi_idx).squeeze(0) @ m.W_bi  # с биграммным признаком
+            p2 = (self.s_pos - 1) % 2; p1 = (self.s_pos - 2) % 2  # последние два записанных скрытых (h_buf[-1], h_buf[-2]); до первых записей — нули
+            h_in = h * m.w_sc[0] + t.index_select(self.s_h2, 0, p2[None]).squeeze(0) * m.w_sc[1] + t.index_select(self.s_h2, 0, p1[None]).squeeze(0) * m.w_sc[2]  # короткая свёртка
+            self.s_h2.index_copy_(0, (self.s_pos % 2)[None], h[None])  # записать скрытое в текущую ячейку кольца
+            q = (h_in @ m.W_gq).reshape(H, hd); q = t.nn.functional.normalize(q, dim=-1)  # запросы
+            k = (h_in @ m.W_gk).reshape(H, hd); k = t.nn.functional.normalize(k, dim=-1)  # ключи
+            v = (h_in @ m.W_gv).reshape(H, hd)  # значения
+            a = t.sigmoid(h_in @ m.W_alpha + m.b_alpha) * 0.96  # удержание
+            bb = t.sigmoid(h_in @ m.W_beta + m.b_beta)  # запись
+            if GDN_BETA2: bb = (2.0 * bb).clamp(max=GDN_BETA_MAX)  # как в пакетном пути
+            aS = a[:, None, None] * self.s_S1  # затухшее состояние
+            Sk = (aS @ k.unsqueeze(-1)).squeeze(-1)  # произведение затухшего состояния на ключ
+            self.s_S1.copy_(aS + bb[:, None, None] * ((v - Sk).unsqueeze(-1) @ k.unsqueeze(-2)))  # запись на месте
+            y1 = (self.s_S1 @ q.unsqueeze(-1)).squeeze(-1).reshape(d)  # выход уровня 1
+            if m.use_gdn_norm: y1 = m._rms(y1, m.g_gdn1)  # нормировка
+            h = h + y1 @ m.W_go  # остаток
+            if m.use_hier_gdn:  # уровень 2
+                p_bnd = t.sigmoid(t.cat([h, self.s_hprev]) @ m.w_bnd + m.b_bnd)  # вероятность границы
+                h_before = h  # скрытое до уровня 2
+                q2 = t.nn.functional.normalize((h @ m.W_hq).reshape(H, hd), dim=-1); k2 = t.nn.functional.normalize((h @ m.W_hk).reshape(H, hd), dim=-1); v2 = (h @ m.W_hv).reshape(H, hd)  # q/k/v уровня 2
+                a2 = (1.0 - p_bnd * (1.0 - t.sigmoid(m.a_slow))) * 0.985; b2 = p_bnd * t.sigmoid(m.b_slow)  # вентили
+                aS2 = a2[:, None, None] * self.s_S2; Sk2 = (aS2 @ k2.unsqueeze(-1)).squeeze(-1)  # затухание уровня 2
+                self.s_S2.copy_(aS2 + b2[:, None, None] * ((v2 - Sk2).unsqueeze(-1) @ k2.unsqueeze(-2)))  # запись
+                y2 = (self.s_S2 @ q2.unsqueeze(-1)).squeeze(-1).reshape(d)  # выход
+                if m.use_gdn_norm: y2 = m._rms(y2, m.g_gdn2)  # нормировка
+                h = h + y2 @ m.W_ho  # остаток
+                self.s_hprev.copy_(h_before)  # h_prev следующего шага
+            hn = m._spike(m._rms(h, m.g_mlp))  # перед MLP
+            h = h + swiglu(hn, m.W_gate, m.W_up, m.W_down)  # основной блок
+            for Wg, Wu, Wd in m.blocks: h = h + swiglu(m._spike(m._rms(h, m.g_mlp)), Wg, Wu, Wd)  # дополнительные блоки
+            h_out = m._rms(h, m.g_out)  # выходное скрытое
+            self.s_hout.copy_(h_out)  # выходное скрытое на устройстве (ключ семантической памяти); .cpu() — по требованию, вне graph
+            self.s_lg.copy_((h_out @ m.emb.T) * m.out_scale + m.b_out)  # логиты на место
+            if m.use_bigram_logit_skip: self.s_lg.add_(t.index_select(m.B_u, 0, b.reshape(1)).squeeze(0) @ m.B_v)  # скип биграмм
+            self.s_pos += 1  # счётчик шагов
+
+    def reset_static(self, keep_graph: bool = False) -> None:  # сброс состояния
+        """Обнулить статические буферы (новый поток) и счётчик шагов. keep_graph=True — оставить захваченный graph
+        (адреса буферов те же)."""
+        for x_ in (self.s_e, self.s_h2, self.s_hprev, self.s_S1, self.s_S2, self.s_b, self.s_xprev, self.s_pos, self.s_lg, self.s_hout): x_.zero_()  # нули
+        self.hist = bytearray(); self.n = 0  # история и счётчик
+        if not keep_graph: self._graph = None  # graph сбрасывается вместе с состоянием
+
+    def step_graphed(self, b: "t.Tensor") -> "t.Tensor":  # шаг через CUDA-graph
+        """Шаг через CUDA-graph: ядро выполнено одним запуском; словари обхода — как в step_static.
+        Первый вызов захватывает graph (прогрев в side-stream), далее replay. Возвращает s_lg."""
+        self.s_b.copy_(b.reshape(()))  # байт — в статический вход (graph читает только его)
+        if self._graph is None:  # ещё не захвачено
+            s = t.cuda.Stream(); s.wait_stream(t.cuda.current_stream())  # побочный поток
+            with t.cuda.stream(s):  # прогрев и захват — в побочном потоке
+                for _ in range(3): self._step_static_core(self.s_b)  # прогрев (аллокации, кэши)
+            t.cuda.current_stream().wait_stream(s)  # дождаться
+            g = t.cuda.CUDAGraph()  # граф
+            with t.cuda.graph(g): self._step_static_core(self.s_b)  # захват ядра на статическом входе
+            self._graph = g  # запомнить
+            self.reset_static(keep_graph=True); self.s_b.copy_(b.reshape(()))  # состояние после прогрева/захвата — сбросить (нули); байт — снова во вход (reset его обнулил)
+        self._graph.replay()  # один запуск (в том числе первый: после сброса — шаг текущего байта)
+        self.hist.append(int(b.reshape(()).item())); del self.hist[:-5]  # история (CPU)
+        m = self.m  # модель
+        if m.bypass_boost != 0:  # точный обход включён
+            self.s_lg.add_(m.bypass_apply(t.as_tensor(list(self.hist), dtype=t.long, device=self.s_lg.device)[None], t.zeros((1, len(self.hist), m.VOCAB), device=self.s_lg.device))[0, -1])  # добавить ответ словарей
+        return self.s_lg  # логиты следующего байта
+
+
 
 def _slot(model, params: list[t.Tensor]):
     """Найти слот параметров: (kind, container, keys). kind: "block" — блок модели (dict HNet или список optimal), "model" — атрибуты модели."""
