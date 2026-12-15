@@ -704,7 +704,8 @@ class Unified:
             _P = sum(q.numel() for q in self.model.params())  # число параметров после приёма
             _dE = float(new_ce_before - entry["tail_ce"])  # измеренный выигрыш (нат)
             _thr = 2.0 * ADMIT_MEM_COST * widen.get("dparams", 0) / max(1, _P)  # порог: 2·λ_B·δB
-            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr), "dparams": int(widen.get("dparams", 0) or 0), "mem_cost": round(float(ADMIT_MEM_COST) * float(widen.get("dparams", 0) or 0) / max(1, _P), 6)}  # итог оплаты роста; цена расширения λ_B·δB и его параметры — прежде в Ψ₅ попадали только блоки
+            _dc = int(widen.get("dparams", 0) or 0) / max(1, _P)  # δC/C — прирост вычислений на окно (Ψ₆, widen_payback_cost_iff): matvec по новым осям ∝ доле новых параметров; λ_C в натах неизвестна — лог без порога
+            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr), "dparams": int(widen.get("dparams", 0) or 0), "dc_frac": round(_dc, 5), "mem_cost": round(float(ADMIT_MEM_COST) * float(widen.get("dparams", 0) or 0) / max(1, _P), 6)}  # итог оплаты роста; цена расширения λ_B·δB и его параметры — прежде в Ψ₅ попадали только блоки
             if _dE < _thr:  # рост не оплачен обучением
                 self._WIDEN_UNPAID = getattr(self, "_WIDEN_UNPAID", 0) + 1  # счётчик (откат widen необратим при RMSNorm: обнуление новых осей меняет rms старых — Net2Shrink 14l верен только для линейных слоёв)
         entry["old_ce"] = old_ce  # записать CE на старых доменах
