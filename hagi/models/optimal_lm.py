@@ -239,6 +239,7 @@ MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  
 DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
 DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
 VEC_OPT = os.environ.get("HAGI_VEC_OPT", "adamw")  # способ шага векторов и таблиц: adamw (основной) | lion (шаг по знаку интерполированного момента, Lion.sgn/signStep; A/B)
+MOMENT_RECURSIVE = int(os.environ.get("HAGI_MOMENT_RECURSIVE", "0"))  # 1 — рекурсивный момент Muon m′ = g′ + (1−β)(m − g) вместо EMA (аудит 2026-12-15 A1); A/B по приёму
 CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
 LION_LR = float(os.environ.get("HAGI_LION_LR", "3e-3"))  # шаг Lion для векторов и таблиц
 LOOKAHEAD = int(os.environ.get("HAGI_LOOKAHEAD", "0"))  # k > 0 — медленные веса: каждые k шагов быстрые веса заменяются средним (Lookahead.slowStep; A/B)
@@ -456,7 +457,9 @@ class HybridMuonAdamW:
                 if self.momentum * float((buf * g).sum()) < -(1.0 - MUON_KAPPA) * float((g * g).sum()):  # «почти антикогерентный» момент: порог −(1−κ)‖g‖² (momentum_gain_kappa: несброшенный момент даёт gain ⟨v,g⟩ ≥ κ‖g‖²; прежний κ=1 — лишь ≥ 0 без границы)
                     buf.copy_(g)  # сброс: полный сигнал нового градиента
                     self.momentum_resets += 1  # учесть сброс
-                else:  # когерентный момент сохраняется
+                elif MOMENT_RECURSIVE:  # рекурсивный момент (аудит 2026-12-15 A1, storm_step_recursive): m′ = g′ + (1−β)(m − g); зазор = (1−β)²‖m−g‖² без посылки hκ; A/B по приёму
+                    buf.copy_(g + (1.0 - self.momentum) * (buf - g))  # сам шаг момента: копия в буфер
+                else:  # когерентный EMA-момент сохраняется
                     buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
                 _v = g + self.momentum * buf  # Нестеров: g + μ·buf
                 if self.chi_window > 0:  # спектральная концентрация шума момента (TO-CODE 17z): χ = m·tr M²/(tr M)², M = bufᵀbuf — без SVD
