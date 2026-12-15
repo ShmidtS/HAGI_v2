@@ -1141,16 +1141,27 @@ class HagiOptimalLM:
         d, H = self.dim, self.n_heads  # ширина и головы
         hd = d // H  # ширина головы
         E = self.emb[x_seq]  # вложения байтов (B, T, d)
-        acc = causal_lags(E, self.w_lag, self.LAGS)  # взвешенная сумма лагов
+        # Перенос коротких буферов между чанками (gdnScan_append: разбиение ничего не меняет, если переносить
+        # ВСЁ состояние). state["pre"]: e — вложения последних max(LAGS) байтов (P, d), старые первыми;
+        # h — два скрытых ДО свёртки (2, d); hp — h_prev уровня 2 (d,); x — прошлый байт. Лаги достают буфер
+        # слева от E (первые позиции чанка видят ровно e_buf[-lag] из StreamState.step); GDN — только полезные.
+        _pre = (state.get("pre") if state else None)  # перенесённые буферы (None — нулевые, как прежде)
+        _P = max(self.LAGS)  # длина буфера лагов
+        _Eb = (t.as_tensor(_pre["e"], dtype=E.dtype, device=E.device)[None] if _pre is not None else t.zeros((1, _P, d), dtype=E.dtype, device=E.device))  # (1, P, d)
+        E_ext = t.cat([_Eb.expand(B, -1, -1), E], dim=1)  # (B, P + T, d): буфер + полезные вложения
+        acc = causal_lags(E_ext, self.w_lag, self.LAGS)[:, _P:]  # взвешенная сумма лагов для полезных позиций
         if capture is not None: capture[id(self.W_loc)] = (E + acc).detach().reshape(-1, d)  # вход W_loc
         x0 = self._rms(E + acc @ self.W_loc, self.g_loc)  # локальный признак
-        x_m1 = t.cat([t.zeros((B, 1), dtype=t.long, device=x_seq.device), x_seq[:, : T - 1]], dim=1)  # предыдущий байт (0 на позиции 0)
+        _xm1 = t.full((B, 1), int(_pre["x"]) if _pre is not None else 0, dtype=t.long, device=x_seq.device)  # прошлый байт (из переноса или 0; по всем элементам пакета)
+        x_m1 = t.cat([_xm1, x_seq[:, : T - 1]], dim=1)  # предыдущий байт
         bi_idx = ((x_m1 * 131) ^ x_seq) % 256  # хэш пары байтов
         if capture is not None: capture[id(self.W_bi)] = self.E_bi[bi_idx].detach().reshape(-1, self.E_bi.shape[1])  # вход W_bi — вложения пары байтов
         _bi = self.E_bi[bi_idx] @ self.W_bi  # биграммный признак
         if capture is not None: (_terms(capture).__setitem__('loc', x0.detach()), _terms(capture).__setitem__('bigram', _bi.detach())) if _terms(capture) is not None else None  # слагаемые остатка (диагностика 21zt: signed-доли)
         h = x0 + _bi  # добавить биграммный признак
-        h_in = causal_lags(h, self.w_sc, (0, 1, 2))  # короткая 3-tap свёртка
+        h_pre = h  # скрытое ДО свёртки (буфер h_buf: два последних)
+        _hb = (t.as_tensor(_pre["h"], dtype=h.dtype, device=h.device)[None] if _pre is not None else t.zeros((1, 2, d), dtype=h.dtype, device=h.device))  # (1, 2, d)
+        h_in = causal_lags(t.cat([_hb.expand(B, -1, -1), h], dim=1), self.w_sc, (0, 1, 2))[:, 2:]  # короткая 3-tap свёртка (первые позиции достают буфер)
         if capture is not None:  # входы Q/K/V уровня 1 — один h_in
             for W in (self.W_gq, self.W_gk, self.W_gv): capture[id(W)] = h_in.detach().reshape(-1, d)  # записать
         if capture is not None:  # вентили уровня 1 — тот же h_in
@@ -1177,7 +1188,9 @@ class HagiOptimalLM:
         if capture is not None: (_terms(capture).__setitem__('gdn1', _g1.detach()) if _terms(capture) is not None else None)  # слагаемое (диагностика 21zt)
         h = h + _g1  # остаточное соединение
         if self.use_hier_gdn:  # уровень 2
-            h_prev = t.cat([t.zeros((B, 1, d), device=h.device), h[:, : T - 1]], dim=1)  # предыдущее скрытое
+            _hp0 = (t.as_tensor(_pre["hp"], dtype=h.dtype, device=h.device)[None, None].expand(B, -1, -1) if _pre is not None else t.zeros((B, 1, d), dtype=h.dtype, device=h.device))  # h_prev уровня 2 на позиции 0 (из переноса; по всем элементам пакета)
+            h_prev = t.cat([_hp0, h[:, : T - 1]], dim=1)  # предыдущее скрытое
+            h_before2 = h  # скрытое до уровня 2 (h_prev следующего шага = последнее такое)
             if capture is not None: capture[id(self.w_bnd)] = t.cat([h, h_prev], dim=-1).detach().reshape(-1, 2 * d)  # вход гейта границ
             p_bnd = t.sigmoid(t.cat([h, h_prev], dim=-1) @ self.w_bnd + self.b_bnd)  # вероятность границы (B, T, 1)
             Q2 = t.nn.functional.normalize(qkv(self.W_hq, h), dim=-1)  # запросы уровня 2
@@ -1217,6 +1230,9 @@ class HagiOptimalLM:
             h = h + _blk  # добавить
             if capture is not None: capture[id(Wd)] = mid_b.detach().reshape(-1, mid_b.shape[-1])  # вход Wd
         if capture is not None: (_terms(capture).__setitem__('h_final', h.detach()) if _terms(capture) is not None else None)  # остаток на входе последней _rms (диагностика 21zt)
+        if state is not None and B == 1:  # короткие буферы для следующего чанка (поток, B = 1) — те же, что StreamState после T шагов
+            _hp_last = (h_before2[0, -1] if self.use_hier_gdn else t.zeros(d, dtype=h.dtype, device=h.device))  # h_prev уровня 2 (если уровня 2 нет — нули)
+            state["pre"] = {"e": E_ext[0, -_P:].detach().clone(), "h": t.cat([_hb[0].expand(B, -1, -1), h_pre], dim=1)[0, -2:].detach().clone(), "hp": _hp_last.detach().clone(), "x": int(x_seq[0, -1])}  # вложения, два скрытых, h_prev, прошлый байт
         return h  # форма: пакет, время, ширина
 
     def forward_seq(self, x_seq: t.Tensor, state: dict | None = None, capture: dict | None = None) -> t.Tensor:  # логиты по всем позициям (B, T, 256); state — перенос состояния GDN между чанками
