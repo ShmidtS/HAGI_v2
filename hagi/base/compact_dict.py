@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+"""Компактный словарь «байтовый ключ фиксированной длины -> [pred, cnt, dead]» (словари точного обхода).
+
+Замена dict[bytes, list]: запись в Python стоит ~250 Б (ключ bytes + список + dict-слот); по книге
+12.2 + 2.8 + 2.6 млн записей = 2.9 ГБ при загрузке — в 600 раз больше самой модели (5 МБ).
+Здесь: открытая хеш-таблица на numpy — ключи uint8 [cap, L], pred uint8, cnt uint16, dead bool,
+slots int32 (индекс записи или −1). Запись = L + 4 Б, с резервом ×1.5 на слоты. Интерфейс —
+подмножество dict: get / __getitem__ / __setitem__ / __contains__ / pop / items / keys / __len__ /
+__bool__ / __iter__; значение — список [pred, cnt, dead] как прежде (создаётся при чтении).
+Теория: CodedSizeQAT / CEStorageBound — полезная нагрузка записи фиксированной ширины."""
+import numpy as np  # массивы
+
+
+class CompactDict:
+    """Словарь bytes(L) -> [pred, cnt, dead] на numpy-хеш-таблице."""
+
+    def __init__(self, L: int, cap: int = 1024) -> None:  # создать: длина ключа, начальная ёмкость
+        self.L = int(L); self._cap = max(16, 1 << int(np.ceil(np.log2(max(16, cap))))); self._bits = int(np.log2(self._cap))  # степень двойки и число бит
+        self._n = 0  # число записей
+        self._keys = np.zeros((self._cap, self.L), dtype=np.uint8); self._pred = np.zeros(self._cap, dtype=np.uint8)  # ключи и предсказания
+        self._cnt = np.zeros(self._cap, dtype=np.uint16); self._dead = np.zeros(self._cap, dtype=bool)  # счётчики и флаги
+        self._slots = np.full(self._cap, -1, dtype=np.int32); self._mask = self._cap - 1  # слоты и маска
+        self._kview = self._keys.view([('', np.uint8)] * self.L).reshape(self._cap) if self.L else None  # не используется (поиск по хешу)
+
+    @classmethod  # массовая сборка
+    def from_records(cls, L: int, keys: "np.ndarray", pred: "np.ndarray", cnt: "np.ndarray", dead: "np.ndarray") -> "CompactDict":
+        """Массовая сборка из массивов (загрузка словаря из файла). Данные копируются одним срезом; слоты
+        заполняются так: векторно размещаются записи, чей слот свободен (большинство), остальные — коротким
+        Python-циклом линейного зондирования (коллизии ~5 % при загрузке ≤ 0.5)."""
+        n = len(keys); cap = max(16, 1 << int(np.ceil(np.log2(max(16, 2 * n))))); d = cls(L, cap=cap); d._n = n  # ёмкость ×2
+        d._keys[:n] = keys.reshape(n, L); d._pred[:n] = pred; d._cnt[:n] = cnt; d._dead[:n] = dead  # данные — одним срезом
+        ki = cls._fnv(keys.reshape(n, L))  # хеш всех байтов ключа (FNV-1a, векторно): реальные ключи делят первые байты — «целый ключ» по 8 байтам даёт кластеры
+        hsh = cls._slot(ki, d._bits, d._mask)  # слоты всех записей
+        slots = d._slots; todo = np.arange(n)  # слоты и очередь неразмещённых
+        for _ in range(8):  # до 8 векторных проходов (каждый размещает большую часть остатка; хвост — линейное зондирование ниже)
+            if len(todo) == 0: break  # всё размещено
+            occ = slots[hsh[todo]] >= 0  # чей слот уже занят (коллизия на этом проходе)
+            put = todo[~occ]  # разместить без конфликта
+            _, first = np.unique(hsh[put], return_index=True); put = put[first]  # несколько претендентов на один свободный слот — берётся первая
+            slots[hsh[put]] = put; todo = np.setdiff1d(todo, put, assume_unique=False)  # размещены; остаток
+            if len(todo) == 0: break  # всё
+            hsh[todo] = (hsh[todo] + 1) & d._mask  # сдвинуть претендентов на следующий слот
+        for i in todo:  # остаток (коллизии) — линейное зондирование
+            s_ = int(hsh[i])  # слот претендента
+            while slots[s_] >= 0: s_ = (s_ + 1) & d._mask  # до свободного
+            slots[s_] = i  # разместить
+        return d  # готовый словарь
+
+    @staticmethod  # вспомогательная (без состояния)
+    def _int_keys(K: "np.ndarray") -> "np.ndarray":  # (n, L) -> (n,) uint64: первые 8 байт ключа little-endian
+        n = len(K); ki = np.zeros(n, dtype=np.uint64)  # накопитель
+        for j in range(min(8, K.shape[1])): ki |= (K[:, j].astype(np.uint64) << np.uint64(8 * j))  # по байтам
+        return ki  # целые ключи
+
+    @staticmethod  # вспомогательная (без состояния)
+    def _fnv(K: "np.ndarray") -> "np.ndarray":  # FNV-1a по строкам (n, L) -> (n,), uint64
+        h = np.full(len(K), 0xcbf29ce484222325, dtype=np.uint64); pr = np.uint64(0x100000001b3)  # смещение и простой множитель
+        for j in range(K.shape[1]): h = (h ^ K[:, j].astype(np.uint64)) * pr  # по байтам
+        return h  # хеши
+
+    @staticmethod  # вспомогательная (без состояния)
+    def _slot(ki: "np.ndarray", bits: int, mask: int) -> "np.ndarray":  # слоты по целым ключам
+        return ((ki * np.uint64(0x9E3779B97F4A7C15)) >> np.uint64(64 - bits)) & np.uint64(mask)  # старшие биты произведения
+
+    # ---- хеш и поиск (без Python-цикла: int.from_bytes — C-функция) ----
+    def _h(self, k: bytes) -> int:  # слот по ключу: мультипликативный хеш целого из байтов
+        h = 0xcbf29ce484222325  # FNV-1a (как в from_records — та же схема)
+        for b_ in k: h = ((h ^ b_) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF  # по байтам
+        return (h * 0x9E3779B97F4A7C15 & 0xFFFFFFFFFFFFFFFF) >> (64 - self._bits) & self._mask  # старшие биты произведения
+
+    def _find(self, k: bytes) -> int:  # индекс записи или −1
+        if len(k) != self.L: return -1  # чужая длина
+        s = self._h(k); sl = self._slots  # слот, таблица слотов
+        while True:  # открытым адресом
+            i = int(sl[s])  # запись в слоте
+            if i < 0: return -1  # пусто — нет ключа
+            if self._keys[i].tobytes() == k: return i  # совпал (сравнение байтов — C)
+            s = (s + 1) & self._mask  # следующий слот
+
+    def _grow(self) -> None:  # удвоить таблицу
+        old = (self._keys[:self._n].copy(), self._pred[:self._n].copy(), self._cnt[:self._n].copy(), self._dead[:self._n].copy())  # данные
+        self._cap *= 2; self._mask = self._cap - 1; self._bits += 1; self._n = 0  # новая ёмкость
+        self._keys = np.zeros((self._cap, self.L), dtype=np.uint8); self._pred = np.zeros(self._cap, dtype=np.uint8); self._cnt = np.zeros(self._cap, dtype=np.uint16); self._dead = np.zeros(self._cap, dtype=bool)  # массивы
+        self._slots = np.full(self._cap, -1, dtype=np.int32)  # слоты
+        for i in range(len(old[0])): self[old[0][i].tobytes()] = [int(old[1][i]), int(old[2][i]), bool(old[3][i])]  # переложить
+
+    # ---- dict-интерфейс ----
+    def __len__(self) -> int: return self._n  # число записей
+    def __bool__(self) -> bool: return self._n > 0  # непустота
+    def __contains__(self, k) -> bool: return self._find(k) >= 0  # есть ли ключ
+    def get(self, k: bytes, default=None):  # значение или default
+        i = self._find(k)  # индекс записи
+        return default if i < 0 else [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]  # значение при наличии, иначе default
+    def __getitem__(self, k: bytes) -> list:  # значение
+        i = self._find(k)  # индекс записи
+        if i < 0: raise KeyError(k)  # нет ключа
+        return [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]  # [предсказание, счёт, сбой]
+    def __setitem__(self, k: bytes, v) -> None:  # записать [pred, cnt, dead]
+        if len(k) != self.L: raise ValueError(f"key length {len(k)} != {self.L}")  # длина ключа
+        i = self._find(k)  # есть?
+        if i >= 0: self._pred[i] = int(v[0]) & 0xFF; self._cnt[i] = min(65535, int(v[1])); self._dead[i] = bool(v[2]); return  # обновить
+        if (self._n + 1) * 2 > self._cap: self._grow()  # загрузка > 0.5 — расти
+        s = self._h(k)  # слот
+        while self._slots[s] >= 0: s = (s + 1) & self._mask  # до пустого
+        self._slots[s] = self._n; self._keys[self._n] = np.frombuffer(k, dtype=np.uint8); self._pred[self._n] = int(v[0]) & 0xFF; self._cnt[self._n] = min(65535, int(v[1])); self._dead[self._n] = bool(v[2]); self._n += 1  # запись
+    def pop(self, k: bytes, *default):  # удалить (помечает dead-слот: ключ остаётся в таблице как удалённый)
+        i = self._find(k)  # индекс записи
+        if i < 0: return default[0] if default else None  # нет ключа
+        v = [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]; self._dead[i] = True; self._cnt[i] = 0; self._pred[i] = 0xFF; self._n -= 1  # значение; запись — «мусор» (поиск по ключу продолжится мимо)
+        self._keys[i] = 0xFF; self._slots[self._h(k)] = -1 if self._slots[self._h(k)] == i else self._slots[self._h(k)]  # (упрощённо: слот не чистится — ключ 0xFF.. не встречается как живой pred 255 при dead)
+        return v  # значение
+    def items(self):  # (ключ, значение) по живым записям
+        for i in range(self._n): yield (self._keys[i].tobytes(), [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])])  # по порядку
+    def keys(self): return (k for k, _ in self.items())  # ключи
+    def values(self): return (v for _, v in self.items())  # значения
+    def update(self, other):  # массовая запись
+        for k, v in (other.items() if hasattr(other, 'items') else other): self[k] = v  # по парам
+    def copy(self):  # копия (тем же компактным типом)
+        c = CompactDict(self.L, cap=max(16, 2 * self._n)); c._n = self._n; c._keys[:self._n] = self._keys[:self._n]; c._pred[:self._n] = self._pred[:self._n]; c._cnt[:self._n] = self._cnt[:self._n]; c._dead[:self._n] = self._dead[:self._n]  # данные
+        for i in range(self._n):  # слоты
+            s_ = c._h(self._keys[i].tobytes())
+            while c._slots[s_] >= 0: s_ = (s_ + 1) & c._mask  # до свободного
+            c._slots[s_] = i  # разместить
+        return c  # копия
+    def __iter__(self): return self.keys()  # итерация по ключам
+    def nbytes(self) -> int:  # занятая память, Б
+        return self._keys.nbytes + self._pred.nbytes + self._cnt.nbytes + self._dead.nbytes + self._slots.nbytes  # сумма

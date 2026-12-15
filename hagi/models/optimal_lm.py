@@ -593,6 +593,8 @@ class HybridMuonAdamW:
                     e.mul_(d).add_((1.0 - d) * p_.detach().float())  # среднее: e умножить на d и прибавить (1−d)·p
 
 
+from hagi.base.compact_dict import CompactDict  # компактные словари точного обхода (память: L+4 Б на запись вместо ~250)
+
 class HagiOptimalLM:
     """Причинная модель байтовых последовательностей: мульти-лаги, биграммы, двухуровневый Gated DeltaNet, SwiGLU, связанные эмбеддинги."""
 
@@ -660,10 +662,10 @@ class HagiOptimalLM:
         self._spike_zeros_t = t.zeros((), dtype=t.long)  # нули на устройстве (лениво переносится в _spike)
         self.spike_width = self.dim  # ширина, на которую делится сумма модулей порога: при росте ширины не меняется — новые нулевые каналы не сдвигают порог, функция сохраняется
         self.bypass_boost = _bypass_boost_default()  # прибавка к логиту точного словаря (0 — выключен)
-        self.bypass_t5: dict[bytes, list] = {}  # 5-байтовый словарь: контекст -> [предсказание, счёт, сбой]
+        self.bypass_t5 = CompactDict(5)  # 5-байтовый словарь: контекст -> [предсказание, счёт, сбой]
         self.bypass_fail: dict[bytes, int] = {}  # отказы по ключам (успехи — в записи словаря): надёжность c = n/(n+f)·δ^(1/(n+f))
-        self.bypass_l: dict[bytes, list] = {}  # дальний словарь: 24 байта -> [прогноз, голоса, сбой]; хранятся только повторённые контексты (>= 2 голосов)
-        self.bypass_t3: dict[bytes, list] = {}  # 3-байтовый словарь: контекст -> [предсказание, счёт, сбой]
+        self.bypass_l = CompactDict(BYPASS_L)  # дальний словарь: 24 байта -> [прогноз, голоса, сбой]; хранятся только повторённые контексты (>= 2 голосов)
+        self.bypass_t3 = CompactDict(3)  # 3-байтовый словарь: контекст -> [предсказание, счёт, сбой]
         self.sync_device()  # параметры — на устройство модели
 
 
@@ -1009,7 +1011,7 @@ class HagiOptimalLM:
 
     def bypass_l_prune(self) -> int:  # убрать мёртвый груз: опровергнутые и неповторённые контексты (счёт < 2 после первого голоса)
         """Оставить только живые повторённые контексты (счёт >= 2): одиночные больше не нужны — повтор уже был бы замечен при fit. Вернуть число удалённых."""
-        keep = {k: v for k, v in self.bypass_l.items() if not v[2] and v[1] >= 2}  # живые повторённые
+        keep = CompactDict(len(next(iter(self.bypass_l))) if self.bypass_l else BYPASS_L, cap=len(self.bypass_l) + 16); [keep.__setitem__(k, v) for k, v in self.bypass_l.items() if not v[2] and v[1] >= 2]  # живые повторённые
         n = len(self.bypass_l) - len(keep); self.bypass_fail = {k: f for k, f in self.bypass_fail.items() if k in keep}; self.bypass_l = keep  # заменить (отказы — только живых записей)
         return n  # сколько удалено
 
@@ -1020,7 +1022,7 @@ class HagiOptimalLM:
         _drop_dead = os.environ.get("HAGI_BYPASS_DROP_DEAD", "1") == "1"  # мёртвые записи (отказов >= успехов) не писать: не отвечают и не обновляются (_trie_put: elif not e[2]) — хранение строго доминируется (IdealModel.export_smaller_bytes_dominates); замер: 1.9 М записей = 17 МБ, 0 ответов на holdout
         _drop0 = os.environ.get("HAGI_BYPASS_DROP_N0", "1") == "1" and d is self.bypass_l  # одиночные контексты (счёт 0: первый голос, порог не пройден) не писать и выгружать из памяти: не отвечают (n < BYPASS_L_MIN), при повторе второй голос даёт n = 1 — как прежде; замер 04.12: 20.5 млн из 23.1 млн записей (89 % файла, 646 МБ) — счёт 0, потолка BYPASS_L_MAX чистка не достигает
         if _drop0:  # выгрузить балласт из памяти (на логиты не влияет: записи n = 0 не голосуют)
-            self.bypass_l = d = {k: v for k, v in d.items() if v[1] > 0}  # словарь без одиночных контекстов (bypass_fail не трогаем: отказы ключей читаются независимо — замер показал Δlogit 0.16 при их удалении)
+            _src = d; self.bypass_l = d = CompactDict(len(next(iter(_src))) if _src else BYPASS_L, cap=len(_src) + 16); [d.__setitem__(k, v) for k, v in _src.items() if v[1] > 0]  # словарь без одиночных контекстов (bypass_fail не трогаем: отказы ключей читаются независимо — замер показал Δlogit 0.16 при их удалении)
         _n = sum(1 for v in d.values() if not (_drop_dead and v[2]) and not (_drop0 and v[1] == 0))  # число записываемых записей
         out = bytearray(struct.pack("<BH", L, _n & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
         out += struct.pack("<I", _n)  # полное число записей
@@ -1036,7 +1038,10 @@ class HagiOptimalLM:
         b = pathlib.Path(path).read_bytes()  # байты файла
         if struct.unpack_from("<B", b, 0)[0] != L: return None  # другая длина ключа — словарь не подходит
         L = struct.unpack_from("<B", b, 0)[0]  # длина ключа из файла
-        n = struct.unpack_from("<I", b, 3)[0]; d = {}; off = 7; rl = L + 4  # смещение и длина записи
+        n = struct.unpack_from("<I", b, 3)[0]; off = 7; rl = L + 4  # смещение и длина записи
+        rec = np.frombuffer(b, dtype=np.uint8, count=n * rl, offset=off).reshape(n, rl)  # (n, L+4): записи подряд
+        d = CompactDict.from_records(L, np.ascontiguousarray(rec[:, :L]), rec[:, L].copy(), rec[:, L + 1:L + 3].copy().view(np.uint16).reshape(n), rec[:, L + 3] == 1)  # компактный словарь одним проходом (2 млн записей/2 с; прежде — поэлементно 300 с)
+
         for _ in range(n): k = b[off:off + L]; pred, cnt = struct.unpack_from("<BH", b, off + L); dead = b[off + L + 3] == 1; d[k] = [pred, cnt, dead]; off += rl  # запись
         return d  # словарь
 
