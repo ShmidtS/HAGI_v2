@@ -1147,7 +1147,7 @@ class HagiOptimalLM:
         # слева от E (первые позиции чанка видят ровно e_buf[-lag] из StreamState.step); GDN — только полезные.
         _pre = (state.get("pre") if state else None)  # перенесённые буферы (None — нулевые, как прежде)
         _P = max(self.LAGS)  # длина буфера лагов
-        _Eb = (t.as_tensor(_pre["e"], dtype=E.dtype, device=E.device)[None] if _pre is not None else t.zeros((1, _P, d), dtype=E.dtype, device=E.device))  # (1, P, d)
+        _Eb = (t.as_tensor(_pre["e"], dtype=E.dtype, device=E.device)[None] if _pre is not None else t.zeros((1, _P, d), dtype=E.dtype, device=E.device))  # (1, P, d): буфер вложений
         E_ext = t.cat([_Eb.expand(B, -1, -1), E], dim=1)  # (B, P + T, d): буфер + полезные вложения
         acc = causal_lags(E_ext, self.w_lag, self.LAGS)[:, _P:]  # взвешенная сумма лагов для полезных позиций
         if capture is not None: capture[id(self.W_loc)] = (E + acc).detach().reshape(-1, d)  # вход W_loc
@@ -1160,7 +1160,7 @@ class HagiOptimalLM:
         if capture is not None: (_terms(capture).__setitem__('loc', x0.detach()), _terms(capture).__setitem__('bigram', _bi.detach())) if _terms(capture) is not None else None  # слагаемые остатка (диагностика 21zt: signed-доли)
         h = x0 + _bi  # добавить биграммный признак
         h_pre = h  # скрытое ДО свёртки (буфер h_buf: два последних)
-        _hb = (t.as_tensor(_pre["h"], dtype=h.dtype, device=h.device)[None] if _pre is not None else t.zeros((1, 2, d), dtype=h.dtype, device=h.device))  # (1, 2, d)
+        _hb = (t.as_tensor(_pre["h"], dtype=h.dtype, device=h.device)[None] if _pre is not None else t.zeros((1, 2, d), dtype=h.dtype, device=h.device))  # (1, 2, d): буфер двух скрытых
         h_in = causal_lags(t.cat([_hb.expand(B, -1, -1), h], dim=1), self.w_sc, (0, 1, 2))[:, 2:]  # короткая 3-tap свёртка (первые позиции достают буфер)
         if capture is not None:  # входы Q/K/V уровня 1 — один h_in
             for W in (self.W_gq, self.W_gk, self.W_gv): capture[id(W)] = h_in.detach().reshape(-1, d)  # записать

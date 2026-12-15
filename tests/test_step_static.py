@@ -48,7 +48,7 @@ def test_forward_hidden_state_pre_chunking():
         assert "pre" in st and tuple(st["pre"]["e"].shape) == (max(m.LAGS), m.dim)  # буферы возвращены
         # без переноса коротких буферов (только S) первые позиции чанка расходятся — перенос действительно нужен
         st2 = {}; parts2 = []  # только S
-        for c0 in range(0, 200, 32):
+        for c0 in range(0, 200, 32):  # чанки по 32
             st2.pop("pre", None); parts2.append(m.forward_hidden(x[c0:c0 + 32][None], state=st2))  # S без pre
         H2 = t.cat(parts2, dim=1)  # результат
         assert float((H2 - H_ref).abs().max()) > 1e-3  # без pre — расхождение на границах
