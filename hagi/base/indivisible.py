@@ -17,6 +17,7 @@ max(v·x) <= Phi_tau <= max(v·x) + tau·ln|F_B|; sum_i c_i·P(x_i = 1) <= B.
 вверх, бюджет вниз (десятичная арифметика), допустимость сохраняется.
 """
 from __future__ import annotations  # отложенные аннотации типов
+from collections.abc import Sequence  # типизированные последовательности (аннотации)
 from dataclasses import dataclass  # неизменяемые записи
 import math  # математика
 MAX_SMOOTH_DP_CELLS = 250_000  # предел состояний дифференцируемого DP

@@ -19,6 +19,9 @@ import struct  # упаковка и распаковка двоичных за�
 import zlib  # контрольная сумма потока
 
 import numpy as np  # численные массивы
+from typing import TYPE_CHECKING  # импорты только для аннотаций
+if TYPE_CHECKING:  # только для средств проверки типов
+    from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор (аннотация)
 
 MAGIC = b"HAGI6"  # сигнатура архива
 TOP, HALF, Q1, Q3 = 0xFFFFFFFF, 0x80000000, 0x40000000, 0xC0000000  # константы кодера: 2^32−1, 2^31, 2^30, 3·2^30
