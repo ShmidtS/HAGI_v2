@@ -213,7 +213,7 @@ def test_repair_share_wf_default_and_raw_sum_is_one_before_normalisation():  # T
 def test_trunk_mask_pass_disables_bypass_every_k_steps():  # TO-CODE 51: маскированный проход ствола — bypass_apply возвращает вход без изменений при _trunk_mask; default K=4
     import torch as t  # тензоры
     import hagi.models.optimal_lm as M  # модуль модели
-    assert M.TRUNK_MASK_K == 4  # default по A/B (замороженная книга, 3 домена: trunk_div +0.03..+0.13 -> −0.015..−0.14)
+    assert M.TRUNK_MASK_K == 0  # default 0: маскированный шаг вредит раунду ремонта (21zz-F: repair.gain −0.60 при K=4, +0.05 при K=0); сам механизм проверяется ниже с явным K
     m = M.HagiOptimalLM.__new__(M.HagiOptimalLM); m.bypass_boost = -1.0; m.bypass_t5 = {b"abcd": (65, 5, False)}; m.bypass_t3 = {}; m.bypass_l = {}  # минимальная модель с непустым словарём
     lg = t.zeros(1, 5, 256); x = t.tensor([[[97, 98, 99, 100, 65]]])  # логиты и окно
     m._trunk_mask = True; out = m.bypass_apply(x, lg)  # маскированный проход
