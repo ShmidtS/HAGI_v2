@@ -32,7 +32,7 @@ def test_retention_metric_is_trunk_only():  # метрика удержания 
     m.train_optimal(bytes(range(32, 127)) * 200, epochs=1, batch=32, seq_len=m.k, seed=7, max_steps_per_epoch=60, gpm_left={}, log_every=0)  # выучить материал (создаёт словари)
     c = E._clone(m)  # копия для фитнеса
     for k in ("bypass_t5", "bypass_t3", "bypass_l", "gpm_left"):  # словари обхода и защиты
-        assert isinstance(getattr(c, k, {}), dict) and not getattr(c, k, {})  # копия без словарей
+        import collections.abc as _cabc; assert isinstance(getattr(c, k, {}), _cabc.Mapping) and not getattr(c, k, {})  # копия без словарей
     data = bytes(range(32, 127)) * 200  # тот же материал
     assert E._ce_on(c, data) > 0.0  # ствол без словаря ошибается — метрика честная
     assert np.isfinite(E._ce_on(c, data))  # замер конечен

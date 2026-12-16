@@ -8,6 +8,7 @@ slots int32 (индекс записи или −1). Запись = L + 4 Б, с
 подмножество dict: get / __getitem__ / __setitem__ / __contains__ / pop / items / keys / __len__ /
 __bool__ / __iter__; значение — список [pred, cnt, dead] как прежде (создаётся при чтении).
 Теория: CodedSizeQAT / CEStorageBound — полезная нагрузка записи фиксированной ширины."""
+import collections.abc  # абстрактный контракт словаря
 import numpy as np  # массивы
 
 
@@ -39,15 +40,15 @@ class _Rec:  # живое представление записи словаря
     def __hash__(self): return hash((self[0], self[1], self[2]))  # по полям
 
 
-class CompactDict:
+class CompactDict(collections.abc.MutableMapping):  # контракт словаря (Mapping): isinstance(x, Mapping), == с dict
     """Словарь bytes(L) -> [pred, cnt, dead] на numpy-хеш-таблице."""
 
     def __init__(self, L: int, cap: int = 1024) -> None:  # создать: длина ключа, начальная ёмкость
         self.L = int(L); self._cap = max(16, 1 << int(np.ceil(np.log2(max(16, cap))))); self._bits = int(np.log2(self._cap))  # степень двойки и число бит
-        self._n = 0  # число записей
+        self._n = 0; self._used = 0; self._tombs = 0  # живые записи, занятые индексы (включая надгробия), число надгробий
         self._keys = np.zeros((self._cap, self.L), dtype=np.uint8); self._pred = np.zeros(self._cap, dtype=np.uint8)  # ключи и предсказания
         self._cnt = np.zeros(self._cap, dtype=np.uint16); self._dead = np.zeros(self._cap, dtype=bool)  # счётчики и флаги
-        self._slots = np.full(self._cap, -1, dtype=np.int32); self._mask = self._cap - 1  # слоты и маска
+        self._slots = np.full(self._cap, -1, dtype=np.int32); self._mask = self._cap - 1; self._tombs = 0  # слоты (−1 пусто, −2 надгробие) и маска
         self._kview = self._keys.view([('', np.uint8)] * self.L).reshape(self._cap) if self.L else None  # не используется (поиск по хешу)
 
     @classmethod  # массовая сборка
@@ -55,7 +56,7 @@ class CompactDict:
         """Массовая сборка из массивов (загрузка словаря из файла). Данные копируются одним срезом; слоты
         заполняются так: векторно размещаются записи, чей слот свободен (большинство), остальные — коротким
         Python-циклом линейного зондирования (коллизии ~5 % при загрузке ≤ 0.5)."""
-        n = len(keys); cap = max(16, 1 << int(np.ceil(np.log2(max(16, 2 * n))))); d = cls(L, cap=cap); d._n = n  # ёмкость ×2
+        n = len(keys); cap = max(16, 1 << int(np.ceil(np.log2(max(16, 2 * n))))); d = cls(L, cap=cap); d._n = n; d._used = n  # ёмкость ×2
         d._keys[:n] = keys.reshape(n, L); d._pred[:n] = pred; d._cnt[:n] = cnt; d._dead[:n] = dead  # данные — одним срезом
         ki = cls._fnv(keys.reshape(n, L))  # хеш всех байтов ключа (FNV-1a, векторно): реальные ключи делят первые байты — «целый ключ» по 8 байтам даёт кластеры
         hsh = cls._slot(ki, d._bits, d._mask)  # слоты всех записей
@@ -101,16 +102,19 @@ class CompactDict:
         s = self._h(k); sl = self._slots  # слот, таблица слотов
         while True:  # открытым адресом
             i = int(sl[s])  # запись в слоте
-            if i < 0: return -1  # пусто — нет ключа
+            if i == -1: return -1  # пусто — нет ключа
+            if i == -2: s = (s + 1) & self._mask; continue  # надгробие — цепочка продолжается
             if self._keys[i].tobytes() == k: return i  # совпал (сравнение байтов — C)
             s = (s + 1) & self._mask  # следующий слот
 
-    def _grow(self) -> None:  # удвоить таблицу
-        old = (self._keys[:self._n].copy(), self._pred[:self._n].copy(), self._cnt[:self._n].copy(), self._dead[:self._n].copy())  # данные
-        self._cap *= 2; self._mask = self._cap - 1; self._bits += 1; self._n = 0  # новая ёмкость
+    def _grow(self) -> None:  # удвоить таблицу (и заодно убрать надгробия): перенос живых записей
+        idx = self._live_indices()  # живые
+        old = (self._keys[idx].copy(), self._pred[idx].copy(), self._cnt[idx].copy(), self._dead[idx].copy())  # данные живых
+        self._cap *= 2; self._mask = self._cap - 1; self._bits += 1; self._n = 0; self._used = 0; self._tombs = 0  # новая ёмкость
         self._keys = np.zeros((self._cap, self.L), dtype=np.uint8); self._pred = np.zeros(self._cap, dtype=np.uint8); self._cnt = np.zeros(self._cap, dtype=np.uint16); self._dead = np.zeros(self._cap, dtype=bool)  # массивы
         self._slots = np.full(self._cap, -1, dtype=np.int32)  # слоты
         for i in range(len(old[0])): self[old[0][i].tobytes()] = [int(old[1][i]), int(old[2][i]), bool(old[3][i])]  # переложить
+
 
     # ---- dict-интерфейс ----
     def __len__(self) -> int: return self._n  # число записей
@@ -127,32 +131,58 @@ class CompactDict:
         if len(k) != self.L: raise ValueError(f"key length {len(k)} != {self.L}")  # длина ключа
         i = self._find(k)  # есть?
         if i >= 0: self._pred[i] = int(v[0]) & 0xFF; self._cnt[i] = min(65535, int(v[1])); self._dead[i] = bool(v[2]); return  # обновить
-        if (self._n + 1) * 2 > self._cap: self._grow()  # загрузка > 0.5 — расти
+        if (self._used + 1) * 2 > self._cap or self._tombs > self._cap // 4: self._grow()  # загрузка > 0.5 (с надгробиями) — расти/упаковывать
         s = self._h(k)  # слот
-        while self._slots[s] >= 0: s = (s + 1) & self._mask  # до пустого
-        self._slots[s] = self._n; self._keys[self._n] = np.frombuffer(k, dtype=np.uint8); self._pred[self._n] = int(v[0]) & 0xFF; self._cnt[self._n] = min(65535, int(v[1])); self._dead[self._n] = bool(v[2]); self._n += 1  # запись
-    def pop(self, k: bytes, *default):  # удалить (помечает dead-слот: ключ остаётся в таблице как удалённый)
+        while self._slots[s] >= 0: s = (s + 1) & self._mask  # до пустого или надгробия
+        if self._slots[s] == -2: self._tombs -= 1  # надгробие занято
+        self._slots[s] = self._used; self._n += 1; self._keys[self._used] = np.frombuffer(k, dtype=np.uint8); self._pred[self._used] = int(v[0]) & 0xFF; self._cnt[self._used] = min(65535, int(v[1])); self._dead[self._used] = bool(v[2]); self._used += 1  # запись
+    def pop(self, k: bytes, *default):  # удалить запись: слот — надгробие (−2), цепочка коллизий не рвётся; данные стёрты
         i = self._find(k)  # индекс записи
         if i < 0: return default[0] if default else None  # нет ключа
-        v = [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]; self._dead[i] = True; self._cnt[i] = 0; self._pred[i] = 0xFF; self._n -= 1  # значение; запись — «мусор» (поиск по ключу продолжится мимо)
-        self._keys[i] = 0xFF; self._slots[self._h(k)] = -1 if self._slots[self._h(k)] == i else self._slots[self._h(k)]  # (упрощённо: слот не чистится — ключ 0xFF.. не встречается как живой pred 255 при dead)
-        return v  # значение
+        out = [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]  # снимок значения
+        s = self._h(k)  # домашний слот
+        while self._slots[s] != i: s = (s + 1) & self._mask  # до слота этой записи
+        self._slots[s] = -2; self._tombs += 1; self._n -= 1  # надгробие; живых меньше
+        self._dead[i] = True; self._cnt[i] = 0; self._pred[i] = 0xFF; self._keys[i] = 0xFF  # стереть данные (запись мертва и недостижима)
+        if self._tombs > self._cap // 4: self._rebuild()  # надгробий много — перестроить таблицу (упаковка)
+        return out  # значение
+
+    def __delitem__(self, k: bytes) -> None:  # del d[k] (контракт MutableMapping)
+        if k not in self: raise KeyError(k)  # как у dict
+        self.pop(k)  # удалить
+    def _live_indices(self) -> "np.ndarray":  # индексы живых записей (слот ≥ 0)
+        sl = self._slots[self._slots >= 0]  # индексы записей в слотах
+        return np.sort(sl) if len(sl) else np.zeros(0, dtype=np.int64)  # по возрастанию
+
+    def _rebuild(self) -> None:  # перестроить таблицу по живым записям без надгробий (данные упаковываются в начало)
+        idx = self._live_indices()  # живые
+        _src = (self._keys[idx].copy(), self._pred[idx].copy(), self._cnt[idx].copy(), self._dead[idx].copy())  # копии живых (источник и приёмник пересекаются)
+        self._keys[:len(idx)] = _src[0]; self._pred[:len(idx)] = _src[1]; self._cnt[:len(idx)] = _src[2]; self._dead[:len(idx)] = _src[3]  # упаковать
+        self._n = len(idx); self._used = len(idx); self._tombs = 0; self._slots = np.full(self._cap, -1, dtype=np.int32)  # счётчики и чистая таблица
+        for i in range(self._n):  # по живым
+            s = self._h(self._keys[i].tobytes())  # домашний слот
+            while self._slots[s] >= 0: s = (s + 1) & self._mask  # до свободного
+            self._slots[s] = i  # поставить
+
     def items(self):  # (ключ, значение) по живым записям
-        for i in range(self._n): yield (self._keys[i].tobytes(), _Rec(self, i))  # по порядку
+        for i in self._live_indices().tolist(): yield (self._keys[i].tobytes(), _Rec(self, i))  # по живым записям (индексы после pop-надгробий не упакованы)
     def keys(self): return (k for k, _ in self.items())  # ключи
     def values(self): return (v for _, v in self.items())  # значения
     def update(self, other):  # массовая запись
         for k, v in (other.items() if hasattr(other, 'items') else other): self[k] = v  # по парам
-    def __eq__(self, o) -> bool:  # побитное равенство словарей (записи и значения)
-        if not isinstance(o, CompactDict) or len(o) != len(self) or o.L != self.L: return False  # другой тип/размер/длина ключа
-        return all((k in o) and (o[k][0] == v[0] and o[k][1] == v[1] and o[k][2] == v[2]) for k, v in self.items())  # каждая запись — та же
-    def copy(self):  # копия (тем же компактным типом)
-        c = CompactDict(self.L, cap=max(16, 2 * self._n)); c._n = self._n; c._keys[:self._n] = self._keys[:self._n]; c._pred[:self._n] = self._pred[:self._n]; c._cnt[:self._n] = self._cnt[:self._n]; c._dead[:self._n] = self._dead[:self._n]  # данные
-        for i in range(self._n):  # слоты
-            s_ = c._h(self._keys[i].tobytes())  # слот ключа
+    def __eq__(self, o) -> bool:  # побитное равенство со словарём любого типа (dict, CompactDict): те же ключи и значения
+        if not isinstance(o, collections.abc.Mapping) or len(o) != len(self): return False  # другой тип/размер
+        return all((k in o) and list(o[k]) == [v[0], v[1], v[2]] for k, v in self.items())  # каждая запись — та же
+    def copy(self):  # копия (тем же компактным типом): только живые записи
+        idx = self._live_indices()  # живые
+        c = CompactDict(self.L, cap=max(16, 2 * len(idx))); c._n = len(idx); c._used = len(idx)  # новая таблица
+        c._keys[:len(idx)] = self._keys[idx]; c._pred[:len(idx)] = self._pred[idx]; c._cnt[:len(idx)] = self._cnt[idx]; c._dead[:len(idx)] = self._dead[idx]  # данные
+        for i in range(len(idx)):  # слоты
+            s_ = c._h(c._keys[i].tobytes())  # домашний слот
             while c._slots[s_] >= 0: s_ = (s_ + 1) & c._mask  # до свободного
-            c._slots[s_] = i  # разместить
+            c._slots[s_] = i  # поставить
         return c  # копия
+
     def __iter__(self): return self.keys()  # итерация по ключам
     def nbytes(self) -> int:  # занятая память, Б
         return self._keys.nbytes + self._pred.nbytes + self._cnt.nbytes + self._dead.nbytes + self._slots.nbytes  # сумма
