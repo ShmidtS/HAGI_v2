@@ -465,7 +465,7 @@ class Unified:
         # рост добавлял блок (params() удлинялся), обучение мог заменить объекты параметров (EMA),
         # и откат копировал чужие тензоры (RuntimeError 48 vs 24) либо не те веса.
         _tds = [float((self.domains.get(nm) or {}).get("trunk_div", {}).get("delta") or 0.0) for nm in list(self.domains)[-3:] if isinstance(self.domains.get(nm), dict) and (self.domains[nm].get("trunk_div") or {}).get("delta") is not None]  # trunk_div последних доменов книги
-        stalled = len(_tds) >= 3 and all(x >= 0.0 for x in _tds[-3:]); self.model.trunk_mask_k = (0 if stalled else int(os.environ.get("HAGI_TRUNK_MASK_K", "4")))  # trunk_stalled (TO-CODE 55): ствол не снижает свою дивергенцию W = 3 приёма подряд — маскировку отключить (совместный прогресс на этих шагах не считать успехом ствола)
+        stalled = len(_tds) >= 3 and all(x >= 0.0 for x in _tds[-3:]); self.model.trunk_mask_k = (0 if stalled else int(os.environ.get("HAGI_TRUNK_MASK_K", str(__import__("hagi.models.optimal_lm", fromlist=["TRUNK_MASK_K"]).TRUNK_MASK_K)))))  # trunk_stalled (TO-CODE 55): ствол не снижает свою дивергенцию W = 3 приёма подряд — маскировку отключить (совместный прогресс на этих шагах не считать успехом ствола)
         widen = self._maybe_widen(source, data)  # авто-рост ширины по насыщению GPM (до снимка: расширение логиты не меняет)
         incumbent_state = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # имя -> копия веса
         self._incumbent_numel = sum(q.numel() for q in self.model.params())  # число параметров до приёма (для MDL-цены worst-гейта)
