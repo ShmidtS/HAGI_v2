@@ -20,3 +20,11 @@ def test_cevec_cache_reuses_windows_bitwise():  # второй вызов с т�
     with t.no_grad():  # без графа
         v3, _ = u._old_domains_ce_vec("d1")  # другой exclude — другой ключ, окна пересобраны
     assert not np.array_equal(v1, v3), "другой exclude должен дать другой вектор (в него входит d0)"  # ключ различает
+
+
+def test_cert_soft_goes_to_separate_journal():  # мягкие нарушения сертификатов не вытесняют критимые
+    import hagi.models.optimal_lm as OM  # модуль модели
+    OM._CERT_VIOLATIONS.clear(); OM._CERT_SOFT.clear()  # чистые журналы
+    assert OM.cert_check(False, "x.soft", "d", soft=True) is False and OM.cert_check(False, "x.hard", "d") is False  # обе проверки не прошли
+    assert [v["cert"] for v in OM._CERT_VIOLATIONS] == ["x.hard"] and [v["cert"] for v in OM._CERT_SOFT] == ["x.soft"], "мягкие и критимые — в разных журналах"  # раздельно
+    assert OM.cert_check(True, "x.ok") is True and len(OM._CERT_SOFT) == 1  # выполненная посылка не пишется

@@ -1347,7 +1347,8 @@ class HagiOptimalLM:
                 c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(HEDGE_CLIP, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
                 cert_check(HEDGE_ETA * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={HEDGE_ETA} clip={HEDGE_CLIP}")  # 13a/13h: η·клип потерь <= 1/2 (mwu_sqrt_bound)
                 _hbal = float((HEDGE_ETA * c.mean(axis=0)).max()) if c.size else 0.0  # max по позициям η·L̄ (L̄ — средняя кумулятивная потеря экспертов): вторая посылка mwu_sqrt_bound (TO-CODE 21zc)
-                cert_check(_hbal <= math.log(pq.shape[0]) + 1e-12, "hedge.hbal_within_theorem", f"η·L̄ = {_hbal:.3g} > ln K = {math.log(pq.shape[0]):.3g}: позиций в теореме {int(((HEDGE_ETA * c.mean(axis=0)) <= math.log(pq.shape[0]) + 1e-12).sum()) if c.size else 0} из {c.shape[1]}")  # 21zc: за пределом действует только безусловная часть mwu_double_upper (−ln W ≤ ln K + η·ℓ_min)
+                cert_check(_hbal <= math.log(pq.shape[0]) + 1e-12, "hedge.hbal_within_theorem", soft=True,  # мягкое: посылка mwu_sqrt_bound — шаговая потеря, в коде кумулятивная; за пределом действует безусловная mwu_double_upper
+                        detail=f"η·L̄ = {_hbal:.3g} > ln K = {math.log(pq.shape[0]):.3g}: позиций в теореме {int(((HEDGE_ETA * c.mean(axis=0)) <= math.log(pq.shape[0]) + 1e-12).sum()) if c.size else 0} из {c.shape[1]}")  # 21zc: за пределом действует только безусловная часть mwu_double_upper (−ln W ≤ ln K + η·ℓ_min)
                 wq = np.exp(-HEDGE_ETA * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта — ЭВРИСТИКА вне теоремы (в mwu_sqrt_bound пола и сдвига c − c.min нет: сдвиг на веса не влияет, пол влияет); η = 0.05
                 q = (wq * pq).sum(axis=0)  # символьная часть
                 fW = lambda W: float(-np.log(np.maximum(W * pne_np + (1.0 - W) * q, 1e-12)).mean())  # F(W) = Σ −log(W·p + (1 − W)·q): выпукла по W, минимум единственный
@@ -2333,6 +2334,7 @@ def _slot(model, params: list[t.Tensor]):
 
 
 _CERT_VIOLATIONS: list = []  # журнал нарушений посылок сертификатов (13h): имя, детали, время; читает selftrace
+_CERT_SOFT: list = []  # «мягкие» нарушения (режим ожидаем и обработан кодом: argmin за η_cert — шаг обрезан; η·L̄ за ln K — действует безусловная mwu_double_upper): отдельный журнал, чтобы не вытеснять критимые (лимит 200); читает selftrace
 
 
 def safe_head_step(model: "HagiOptimalLM", X: "t.Tensor", y: "t.Tensor", safety: float = 0.9, max_step: float = 1.0, numerical_slack: float = 2e-6) -> dict:
@@ -2366,12 +2368,13 @@ def safe_head_step(model: "HagiOptimalLM", X: "t.Tensor", y: "t.Tensor", safety:
         return {"applied": True, "reason": "per_token_safe", "eta": eta, "max_ce_increase": worst, "mean_ce_drop": float((ce0 - ce1).mean())}  # применено
 
 
-def cert_check(cond: bool, name: str, detail: str = "") -> bool:  # проверка посылки сертификата в рантайме (13h)
+def cert_check(cond: bool, name: str, detail: str = "", soft: bool = False) -> bool:  # проверка посылки сертификата в рантайме; soft — ожидаемый режим, отдельный журнал (13h)
     """Каждая числовая граница из теоремы обёрнута проверкой посылок. Нарушение -> запись в журнал (не исключение:
     цикл важнее) и False — вызывающий код обязан ответить HOLD (не применять границу)."""
     ok = bool(cond)  # вердикт
-    if not ok and len(_CERT_VIOLATIONS) < 200:  # предел журнала
-        _CERT_VIOLATIONS.append({"cert": name, "detail": detail[:200], "t": time.strftime("%Y-%m-%d %H:%M:%S")})  # запись
+    _jl = _CERT_SOFT if soft else _CERT_VIOLATIONS  # журнал: мягкие нарушения — отдельно
+    if not ok and len(_jl) < 200:  # предел журнала
+        _jl.append({"cert": name, "detail": detail[:200], "t": time.strftime("%Y-%m-%d %H:%M:%S")})  # запись
     return ok  # посылка выполнена?
 
 
@@ -2488,7 +2491,8 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                 for _ in range(60):  # расширение удвоением
                     if _gprime(_hi2) > 0.0: break  # корень внутри
                     _lo = _hi2; _hi2 *= 2.0  # вправо
-                cert_check(False, "certified_step.argmin_beyond_cert", f"argmin правее eta_cert={eta_cert:.4g} (eta0={eta0:.4g}, скобка ≤ {_hi2:.3g}): шаг обрезан до eta_cert")  # сколько шагов упирается в край
+                cert_check(False, "certified_step.argmin_beyond_cert", soft=True,  # мягкое: шаг обрезан до η_cert (обработано кодом)
+                      detail=f"argmin правее eta_cert={eta_cert:.4g} (eta0={eta0:.4g}, скобка ≤ {_hi2:.3g}): шаг обрезан до eta_cert")  # сколько шагов упирается в край
                 _eta_b = _hi  # край скобки — сертифицированный шаг
             else:  # g' меняет знак на скобке. Корней может быть ДВА (MixMajorantTwoMinima: в склейке ветвей производная
                 # min скачет вниз; бисекция по знаку g' находит левый локальный минимум и теряет до 8 % убывания, TO-CODE 21v).

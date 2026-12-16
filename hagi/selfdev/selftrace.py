@@ -461,7 +461,7 @@ def maybe_selftrace(counter: list[int], every: int | None = None) -> dict[str, A
     try:  # под защитой
         rep = self_optimize(); rep["evolve"] = evolve()  # отчёт трассировки + АКТИВНАЯ петля модели (профиль -> правка -> автотест -> A/B -> применение/откат)
         try:  # журнал нарушений посылок сертификатов (13h) — для совместного анализа
-            from hagi.models.optimal_lm import _CERT_VIOLATIONS; rep["cert_violations"] = list(_CERT_VIOLATIONS[-50:]); rep["cert_violations_total"] = len(_CERT_VIOLATIONS)  # последние 50
+            from hagi.models.optimal_lm import _CERT_VIOLATIONS, _CERT_SOFT; rep["cert_violations"] = list(_CERT_VIOLATIONS[-50:]); rep["cert_violations_total"] = len(_CERT_VIOLATIONS); rep["cert_soft"] = list(_CERT_SOFT[-20:]); rep["cert_soft_total"] = len(_CERT_SOFT)  # последние 50
         except Exception as e: rep["cert_violations_error"] = repr(e)[:200]  # защита
         try:  # аудит bigram-скипа (TO-CODE 38–40): DERIVED ранг для следующего load — пересчёт раз в 4 самотрассировки
             if counter[0] % 4 == 0:  # раз в 4 самотрассировки
