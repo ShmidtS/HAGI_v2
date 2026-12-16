@@ -247,6 +247,7 @@ POLY_P = float(os.environ.get("HAGI_POLY_P", "0.5"))  # p поли-распис�
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
+SEQ_MAX_POS = int(os.environ.get("HAGI_SEQ_MAX_POS", "32768"))  # потолок позиций (B·T) на один проход инференса без графа: пик видеопамяти активаций ~0.2 ГБ вместо десятков
 TRUNK_MASK_K = int(os.environ.get("HAGI_TRUNK_MASK_K", "4"))  # каждые K шагов — шаг ствола без словаря (TO-CODE 51, AlternatingJoint; FREE, default 4 по A/B на замороженной книге: trunk_div за приём +0.034/+0.011/+0.129 при K=0 -> −0.015/−0.028/−0.142 при K=4, CE новых доменов одинаков, все приёмы приняты; CE ствола без словаря 3.47–3.59 против совместной 2.44 — словарь скрывает недоученный ствол)  # потолок модуля логитов (нат): защита от катастрофических CE (float32-переходы при растянутом состоянии)
 GDN_BETA2 = os.environ.get("HAGI_GDN_BETA2", "1") == "1"  # запись GDN в полном диапазоне (0, 2): β = 2σ — обобщённое отражение Хаусхолдера (GDNBridge.gdn_beta_readout); выключено: меняет функцию обученной книги
 # Момент Muon поверх генома эволюции (пусто — выключен, момент берётся из генома, как прежде).
@@ -799,6 +800,8 @@ class HagiOptimalLM:
 
     def logits(self, ctx: t.Tensor) -> t.Tensor:  # логиты следующего байта (B, 256) с адаптером, если задан
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
+        if not t.is_grad_enabled() and ctx.dim() == 2 and ctx.shape[0] * ctx.shape[1] > SEQ_MAX_POS:  # память активаций ограничена позициями (IdealModel4.bytes): инференс без графа — чанками по контекстам
+            return t.cat([self.logits(ctx[i0:i0 + SEQ_MAX_POS // ctx.shape[1]]) for i0 in range(0, ctx.shape[0], SEQ_MAX_POS // ctx.shape[1])], dim=0)  # (B, 256) — маленький выход вместо (B, T, 256)
         h_out = self._rms(self.forward_hidden(ctx), self.g_out)  # скрытое последней позиции
         h_out = self._apply_adapter(h_out)  # адаптер домена
         h_last = h_out[:, -1, :]  # последняя позиция
@@ -1226,6 +1229,10 @@ class HagiOptimalLM:
         return h  # форма: пакет, время, ширина
 
     def forward_seq(self, x_seq: t.Tensor, state: dict | None = None, capture: dict | None = None) -> t.Tensor:  # логиты по всем позициям (B, T, 256); state — перенос состояния GDN между чанками
+        # Память активаций ограничена числом позиций (IdealModel4.bytes): при B·T > SEQ_MAX_POS инференс без state/capture/графа идёт чанками по строкам —
+        # строки (окна) независимы, результат побитно равен цельному прогону (test_seq_chunk_memory); замер 16.12: B=4096 окон — 10.4 ГБ, B=15000 — 37.8 ГБ пик.
+        if state is None and capture is None and not t.is_grad_enabled() and x_seq.dim() == 2 and x_seq.shape[0] * x_seq.shape[1] > SEQ_MAX_POS:  # инференс без графа/state/capture — чанки
+            return t.cat([self.forward_seq(x_seq[i0:i0 + SEQ_MAX_POS // x_seq.shape[1]]) for i0 in range(0, x_seq.shape[0], SEQ_MAX_POS // x_seq.shape[1])], dim=0)  # чанки по строкам
         h_out = self._rms(self.forward_hidden(x_seq, capture=capture, state=state), self.g_out)  # нормированный выход (словарь захвата передаётся внутрь)
         if capture is not None: capture[-1] = h_out.detach().reshape(-1, self.dim)  # вход softmax-головы emb (правое подпространство)
         lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
