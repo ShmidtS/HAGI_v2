@@ -2169,20 +2169,26 @@ class Unified:
         dev = getattr(self.model, "device", "cpu")  # устройство модели
         vec_tr: list = []  # вектор CE ствола без словаря (те же окна, тот же проход)
         Xs: list = []; ys: list = []  # окна и ответы всех доменов (ОДИН батч — модель+агент: 8 вызовов logits -> 1; замер 631 окно: 0.15 с -> 0.01 с, побитно равные CE)
-        bounds = [0]; names_in: list = []  # границы доменов и имена вошедших (та же раскладка, что прежде)
-        for name in sample:  # по выбранным доменам — только сбор окон
-            d = self._domain_bytes(name, self.domains[name])  # байты домена
-            idx = np.frombuffer(d, dtype=np.uint8).astype(np.int64)  # байты в целые индексы
-            if len(idx) < self.model.k + 64:  # короче k + 64
-                continue  # пропустить
-            k = self.model.k  # длина контекста
-            n = len(idx) - k  # n = len − k — число начал окон
-            budget = self.OLD_GATE_WINDOWS; cap = 4096  # бюджет и потолок окон на домен
-            w = int(min(cap, max(16, budget // max(1, len(sample)))))  # окон на домен
-            sel = self._gate_window_starts(n, w, k)  # начала окон — подмножество ПОЛНОЙ стабильной сетки домена
-            Xs.append(np.stack([idx[i:i + k] for i in sel]))  # окна X_i = idx[i..i+k−1]
-            ys.append(idx[sel + k])  # ответы y_i = idx[i+k]
-            bounds.append(bounds[-1] + len(sel)); names_in.append(name)  # граница и имя
+        _ck = (len(self.domains), exclude, max_domains, tuple(extra or ()))  # ключ кэша окон: состав книги и аргументы (выборка детерминирована: rng(11), бюджет, стабильная сетка)
+        _cc = getattr(self, "_cevec_cache", None)  # кэш окон прошлого вызова
+        if _cc is not None and _cc[0] == _ck:  # те же домены и аргументы — окна те же (12 вызовов на приём = 67 % времени, профиль 16.12; сборка ~30 с из 186)
+            Xs, ys, bounds, names_in = _cc[1], _cc[2], list(_cc[3]), list(_cc[4])  # переиспользовать собранные окна
+        else:  # собрать окна
+            bounds = [0]; names_in: list = []  # границы доменов и имена вошедших (та же раскладка, что прежде)
+            for name in sample:  # по выбранным доменам — только сбор окон
+                d = self._domain_bytes(name, self.domains[name])  # байты домена
+                idx = np.frombuffer(d, dtype=np.uint8).astype(np.int64)  # байты в целые индексы
+                if len(idx) < self.model.k + 64:  # короче k + 64
+                    continue  # пропустить
+                k = self.model.k  # длина контекста
+                n = len(idx) - k  # n = len − k — число начал окон
+                budget = self.OLD_GATE_WINDOWS; cap = 4096  # бюджет и потолок окон на домен
+                w = int(min(cap, max(16, budget // max(1, len(sample)))))  # окон на домен
+                sel = self._gate_window_starts(n, w, k)  # начала окон — подмножество ПОЛНОЙ стабильной сетки домена
+                Xs.append(np.stack([idx[i:i + k] for i in sel]))  # окна X_i = idx[i..i+k−1]
+                ys.append(idx[sel + k])  # ответы y_i = idx[i+k]
+                bounds.append(bounds[-1] + len(sel)); names_in.append(name)  # граница и имя
+            self._cevec_cache = (_ck, Xs, ys, bounds, names_in)  # запомнить окна до первого прохода
         with t.no_grad():  # без градиентов
             for c0 in range(0, len(Xs), 64):  # чанки по 64 домена (память)
                 Xc = np.concatenate(Xs[c0:c0 + 64]); yc = np.concatenate(ys[c0:c0 + 64])  # склейка чанка
