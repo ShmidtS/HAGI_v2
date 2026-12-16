@@ -11,6 +11,34 @@ __bool__ / __iter__; значение — список [pred, cnt, dead] как 
 import numpy as np  # массивы
 
 
+class _Rec:  # живое представление записи словаря [pred, cnt, dead]: как список, но запись индекса пишется в массивы таблицы
+    __slots__ = ("_d", "_i")  # без словаря атрибутов
+
+    def __init__(self, d: "CompactDict", i: int) -> None:  # таблица и индекс записи
+        self._d = d; self._i = i  # сохранить
+
+    def __len__(self) -> int: return 3  # три поля
+    def __iter__(self):  # по значениям
+        yield self[0]; yield self[1]; yield self[2]  # предсказание, счёт, сбойность
+
+    def __getitem__(self, j: int):  # чтение поля
+        if j == 0: return int(self._d._pred[self._i])  # предсказание
+        if j == 1: return int(self._d._cnt[self._i])  # счёт успехов
+        if j == 2: return bool(self._d._dead[self._i])  # сбойность
+        raise IndexError(j)  # только 0..2
+
+    def __setitem__(self, j: int, v) -> None:  # запись поля — в массив таблицы
+        if j == 0: self._d._pred[self._i] = int(v) & 0xFF  # предсказание
+        elif j == 1: self._d._cnt[self._i] = min(65535, int(v))  # счёт (потолок uint16)
+        elif j == 2: self._d._dead[self._i] = bool(v)  # сбойность
+        else: raise IndexError(j)  # только 0..2
+
+    def __eq__(self, o):  # сравнение со списком/кортежем
+        return (isinstance(o, (list, tuple)) and len(o) == 3 and [self[0], self[1], self[2]] == [o[0], o[1], o[2]]) or (isinstance(o, _Rec) and o[0] == self[0] and o[1] == self[1] and o[2] == self[2])  # по полям
+    def __repr__(self) -> str: return repr([self[0], self[1], self[2]])  # как список
+    def __hash__(self): return hash((self[0], self[1], self[2]))  # по полям
+
+
 class CompactDict:
     """Словарь bytes(L) -> [pred, cnt, dead] на numpy-хеш-таблице."""
 
@@ -90,11 +118,11 @@ class CompactDict:
     def __contains__(self, k) -> bool: return self._find(k) >= 0  # есть ли ключ
     def get(self, k: bytes, default=None):  # значение или default
         i = self._find(k)  # индекс записи
-        return default if i < 0 else [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]  # значение при наличии, иначе default
-    def __getitem__(self, k: bytes) -> list:  # значение
+        return default if i < 0 else _Rec(self, i)  # живое представление записи (как list): мутация e[1] += 1 пишется в таблицу (как у dict)
+    def __getitem__(self, k: bytes) -> "_Rec":  # значение
         i = self._find(k)  # индекс записи
         if i < 0: raise KeyError(k)  # нет ключа
-        return [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])]  # [предсказание, счёт, сбой]
+        return _Rec(self, i)  # живое представление [pred, cnt, dead]
     def __setitem__(self, k: bytes, v) -> None:  # записать [pred, cnt, dead]
         if len(k) != self.L: raise ValueError(f"key length {len(k)} != {self.L}")  # длина ключа
         i = self._find(k)  # есть?
@@ -110,11 +138,14 @@ class CompactDict:
         self._keys[i] = 0xFF; self._slots[self._h(k)] = -1 if self._slots[self._h(k)] == i else self._slots[self._h(k)]  # (упрощённо: слот не чистится — ключ 0xFF.. не встречается как живой pred 255 при dead)
         return v  # значение
     def items(self):  # (ключ, значение) по живым записям
-        for i in range(self._n): yield (self._keys[i].tobytes(), [int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i])])  # по порядку
+        for i in range(self._n): yield (self._keys[i].tobytes(), _Rec(self, i))  # по порядку
     def keys(self): return (k for k, _ in self.items())  # ключи
     def values(self): return (v for _, v in self.items())  # значения
     def update(self, other):  # массовая запись
         for k, v in (other.items() if hasattr(other, 'items') else other): self[k] = v  # по парам
+    def __eq__(self, o) -> bool:  # побитное равенство словарей (записи и значения)
+        if not isinstance(o, CompactDict) or len(o) != len(self) or o.L != self.L: return False  # другой тип/размер/длина ключа
+        return all((k in o) and (o[k][0] == v[0] and o[k][1] == v[1] and o[k][2] == v[2]) for k, v in self.items())  # каждая запись — та же
     def copy(self):  # копия (тем же компактным типом)
         c = CompactDict(self.L, cap=max(16, 2 * self._n)); c._n = self._n; c._keys[:self._n] = self._keys[:self._n]; c._pred[:self._n] = self._pred[:self._n]; c._cnt[:self._n] = self._cnt[:self._n]; c._dead[:self._n] = self._dead[:self._n]  # данные
         for i in range(self._n):  # слоты
