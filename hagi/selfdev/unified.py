@@ -340,7 +340,7 @@ class Unified:
             holdout_ce, old_ce, growth, repair, regression, seconds. Для куска
             короче 4096 байт обучение не идёт, возвращается skipped="too_small"."""
         self._INGEST_T0 = time.time()  # начало приёма (для timing.ingest_sec)
-        _th0 = [q.detach().clone() for q in self.model.params()]  # веса до приёма: для step_norm = ‖Δθ‖ (21zz add.50)
+        _th0 = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # веса до приёма по именам: step_norm = ‖Δθ‖ и step_norm_cover — доля параметров, вошедших в норму (21zz add.50, 21zz-G)
         import numpy as np  # численные массивы
 
         # Защита от выхода за пределы каталога: имя вида "../../evil" выводило
@@ -761,7 +761,12 @@ class Unified:
             _mo_beta = _mo_beta if _mo_beta is not None else float(_evolved()["momentum"])  # фактический β: флаг > геном
         except Exception: _mo_beta = None  # генома нет — не записываем
         entry["momentum"] = (None if _mo_beta is None else round(float(_mo_beta), 4))  # журнал: β момента приёма
-        entry["step_norm"] = (round(float(sum(float((_p0 - _p1).pow(2).sum()) for _p0, _p1 in zip(_th0, self.model.params()) if _p0.shape == _p1.shape)) ** 0.5), 6) if _th0 is not None else None  # ‖Δθ‖ за приём по параметрам, сохранившим форму (рост блоков добавляет параметры — не в норме); проверка «STORM-шаг крупнее» (21zz add.50)
+        _cur = dict(zip(self.model.param_names(), self.model.params())); _tot0 = sum(p0.numel() for p0 in _th0.values()); _sq = 0.0; _cov = 0  # текущие по именам; всего параметров до; сумма квадратов; покрыто
+        for _n, _p0 in _th0.items():  # по параметрам до приёма
+            _p1 = _cur.get(_n)  # тот же параметр после
+            if _p1 is None or _p1.shape != _p0.shape: continue  # параметр добавлен/удалён/изменил форму (рост, слияние) — не в норме
+            _sq += float((_p0.detach() - _p1.detach()).pow(2).sum()); _cov += _p0.numel()  # разность и покрытие
+        entry["step_norm"] = round(_sq ** 0.5, 6); entry["step_norm_cover"] = round(_cov / max(1, _tot0), 4)  # ‖Δθ‖ по совпавшим имени и форме; доля параметров (21zz-G)
 
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): защитить активации домена в GPM
             from hagi.models.optimal_lm import update_gpm_bases  # обновление базисов
@@ -3070,7 +3075,7 @@ class Unified:
             u.fibers = {}  # банк
             for dom, pars in st["fibers"].items():  # по доменам
                 fib = CortexFiber.__new__(CortexFiber)  # без конструктора
-                for n, v in pars.items(): setattr(fib, n, _t.nn.Parameter(_t.as_tensor(v)))  # параметры
+                for n, v in pars.items(): setattr(fib, n, _t.nn.Parameter(_t.as_tensor(v, device=getattr(u.model, 'device', 'cpu'))))  # параметры — на устройство модели (иначе logits_delta: биграммная таблица на CPU, вход на GPU — падение живого цикла 17.12)
                 u.fibers[dom] = fib  # добавить
         if "gpm_left" in st:  # восстановить базисы GPM
             # Сохранённые базисы действуют при обучении (train_optimal читает model.gpm_left),
