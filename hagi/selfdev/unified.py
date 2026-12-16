@@ -848,6 +848,7 @@ class Unified:
             entry["gpm_tail"] = self._gpm_tail_last; self._gpm_tail_last = None  # доля отброшенной энергии по именам весов (19g: усечение по убыванию S оптимально)
         entry["timing"] = {"ingest_sec": round(time.time() - self._INGEST_T0, 1) if getattr(self, "_INGEST_T0", None) else None, "save_sec": getattr(self, "last_save_sec", None)}  # длительность приёма и прошлого сохранения (прошлого — та же операция)
         self.save()  # сохранить веса и книгу
+        if _t.cuda.is_available(): _t.cuda.empty_cache()  # вернуть аллокатору резерв после пиков гейтов (память активаций ограничена позициями — но кэш держал бы пик между доменами)
         return {  # итог ingest
             "source": source,  # имя домена
             "bytes": len(data),  # число байт
@@ -2199,7 +2200,10 @@ class Unified:
                 for _i in _fib_i:  # по доменам с волокном
                     _X = t.as_tensor(Xs[_i], dtype=t.long, device=dev); _y = t.as_tensor(ys[_i], dtype=t.long, device=dev)  # те же окна сетки гейта
                     _lg = self.model.logits(_X)  # логиты ствола + словарь — тот же путь, что у вектора гейта
-                    _lg = _lg + _fibs[names_in[_i]].logits_delta(self.model._rms(self.model.forward_hidden(_X), self.model.g_out), _X)[:, -1, :]  # волокно домена — добавка по последней позиции
+                    _fb = _fibs[names_in[_i]]; from hagi.models.optimal_lm import SEQ_MAX_POS as _SMP  # потолок позиций на проход инференса
+                    _rows = max(1, _SMP // self.model.k)  # чанк окон на проход (память активаций ограничена позициями, IdealModel4.bytes)
+                    _dl = t.cat([_fb.logits_delta(self.model._rms(self.model.forward_hidden(_X[j:j + _rows]), self.model.g_out), _X[j:j + _rows])[:, -1, :] for j in range(0, _X.shape[0], _rows)], dim=0)  # волокно домена — добавка по последней позиции, по чанкам окон
+                    _lg = _lg + _dl  # логиты ствола + словарь + волокно
                     _a, _b = bounds[_i], bounds[_i + 1]  # срез домена
                     _all[_a:_b] = t.nn.functional.cross_entropy(_lg, _y, reduction="none").double().cpu().numpy()  # CE с волокном
                     self.domains[names_in[_i]]["gate_ce_fiber"] = round(float(_all[_a:_b].mean()), 5)  # диагностика: CE домена с волокном на сетке гейта
