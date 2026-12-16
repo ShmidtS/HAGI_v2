@@ -340,6 +340,7 @@ class Unified:
             holdout_ce, old_ce, growth, repair, regression, seconds. Для куска
             короче 4096 байт обучение не идёт, возвращается skipped="too_small"."""
         self._INGEST_T0 = time.time()  # начало приёма (для timing.ingest_sec)
+        _th0 = [q.detach().clone() for q in self.model.params()]  # веса до приёма: для step_norm = ‖Δθ‖ (21zz add.50)
         import numpy as np  # численные массивы
 
         # Защита от выхода за пределы каталога: имя вида "../../evil" выводило
@@ -760,6 +761,7 @@ class Unified:
             _mo_beta = _mo_beta if _mo_beta is not None else float(_evolved()["momentum"])  # фактический β: флаг > геном
         except Exception: _mo_beta = None  # генома нет — не записываем
         entry["momentum"] = (None if _mo_beta is None else round(float(_mo_beta), 4))  # журнал: β момента приёма
+        entry["step_norm"] = (round(float(sum(float((_p0 - _p1).pow(2).sum()) for _p0, _p1 in zip(_th0, self.model.params())) ** 0.5), 6) if _th0 is not None else None)  # ‖Δθ‖ за приём (натуральный масштаб весов): проверка «STORM-шаг крупнее» (21zz add.50)
 
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): защитить активации домена в GPM
             from hagi.models.optimal_lm import update_gpm_bases  # обновление базисов
