@@ -754,6 +754,12 @@ class Unified:
             if e.get("accept_via") == "adapter" and float(e.get("ce") or 0.0) > 3.0: _streak += 1  # адаптером и не выучен
             else: break  # серия прервалась
         entry["adapter_streak"] = int(_streak)  # журнал: ствол заблокирован, если ≥ 6
+        _mo_beta = getattr(self.model, "MOMENTUM_OVERRIDE", None)  # фактический β момента: явный флаг > геном эволюции (21zz add.49: условие STORM β ≥ 1/2)
+        try:  # из генома эволюции, если флага нет
+            from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
+            _mo_beta = _mo_beta if _mo_beta is not None else float(_evolved()["momentum"])  # фактический β: флаг > геном
+        except Exception: _mo_beta = None  # генома нет — не записываем
+        entry["momentum"] = (None if _mo_beta is None else round(float(_mo_beta), 4))  # журнал: β момента приёма
 
         if hasattr(self.model, "forward_seq"):  # причинная модель (optimal): защитить активации домена в GPM
             from hagi.models.optimal_lm import update_gpm_bases  # обновление базисов
