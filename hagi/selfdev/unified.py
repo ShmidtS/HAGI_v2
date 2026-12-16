@@ -385,6 +385,14 @@ class Unified:
         ddir = CKPT_DIR / "domains"  # каталог с байтами доменов
         ddir.mkdir(parents=True, exist_ok=True)  # создать каталог и родительские, если их нет
         self.write_domain(source, data)  # записать байты в <ddir>/<source>.bin (и в кэш книги)
+        if self.SURPRISE_TAU > 0 and hasattr(self.model, "bypass_fit"):  # 21zz-H: приём ожидаемого домена вреден (h1 < 2.5: 529 вред / 229 польза) — допуск по неожиданности
+            _h1 = self._h1(source, entry)  # безмодельная энтропия домена (порядки 1–2, KT) — до обучения
+            if _h1 < self.SURPRISE_TAU:  # домен ожидаем (KL ≈ 0): словарь ничего не покупает, правка ствола платит — запоминание без шага ствола
+                self.model.bypass_fit(data)  # словарная запись (тот же обход, что при обучении)
+                entry["no_trunk"] = True; entry["ce"] = None; entry["surprise"] = {"h1": round(float(_h1), 4), "tau": self.SURPRISE_TAU, "branch": "dict_only"}  # журнал: ствол не менялся, CE не измерялся
+                entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S"); self._INGEST_T0 = time.time()  # метка времени (для save-структуры)
+                self.save()  # сохранить состояние
+                return {"source": source, "bytes": len(data), "new": is_new, "skipped": None, "no_trunk": True, "h1": round(float(_h1), 4)}  # запомнен без обучения
         # Повтор ВСЕХ доменов против забывания (накопительная книга). Явный
         # целочисленный replay_cap оставлен только для быстрых тестов.
         parts = []  # байты старых доменов для повтора
@@ -1135,6 +1143,7 @@ class Unified:
     WORST_CAT_FRAC = float(os.environ.get("HAGI_WORST_CAT_FRAC", "0.02"))  # доля катастрофических окон для отката (FREE; ns_0857: b 40 nat, sig2 54–109, прирост 1.5–2.0 — принято из-за клипа)
     PROBE_GATE = int(os.environ.get("HAGI_PROBE_GATE", "0"))  # 1 — ранняя проба после первой эпохи (21zz-A/add.13): worst старых > PROBE_FACTOR·TOL ⇒ откат без дообучения; вред плоский по шагам (add.15), probe_worthwhile_iff; A/B
     PROBE_FACTOR = float(os.environ.get("HAGI_PROBE_FACTOR", "2.0"))  # порог пробы в долях WORST_TOL_ROLLBACK (add.13: 2·TOL — терпит ложные тревоги f ≤ 0.66)
+    SURPRISE_TAU = float(os.environ.get("HAGI_SURPRISE_TAU", "0"))  # порог неожиданности h1 для шага ствола (21zz-H/add.56; 0 — выключен; A/B: τ ∈ {3.0, 4.0})
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
     WORST_MIN_KNOWLEDGE = float(os.environ.get("HAGI_WORST_MIN_KNOWLEDGE", "0.0"))  # не судить в worst-гейте домены со знанием K = h₁ − ce меньше этого (21zz add.16: невыученные дали 240 из 966 откатов; unlearned_loss_le); 0 — выключено; A/B
     WORST_SKIP_ENTROPIC = os.environ.get("HAGI_WORST_SKIP_ENTROPIC", "1") == "1"  # домены БЕЗ СТРУКТУРЫ (энтропия 1-го порядка >= 0.985·ln256 — свойство данных, а не модели) не судят в worst-гейте: у шума нечего забывать, CE на нём лишь колеблется вокруг равномерного

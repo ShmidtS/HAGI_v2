@@ -28,3 +28,15 @@ def test_cert_soft_goes_to_separate_journal():  # мягкие нарушени�
     assert OM.cert_check(False, "x.soft", "d", soft=True) is False and OM.cert_check(False, "x.hard", "d") is False  # обе проверки не прошли
     assert [v["cert"] for v in OM._CERT_VIOLATIONS] == ["x.hard"] and [v["cert"] for v in OM._CERT_SOFT] == ["x.soft"], "мягкие и критимые — в разных журналах"  # раздельно
     assert OM.cert_check(True, "x.ok") is True and len(OM._CERT_SOFT) == 1  # выполненная посылка не пишется
+
+def test_surprise_tau_dict_only_branch(tmp_path, monkeypatch):  # 21zz-H: ожидаемый домен (h1 < τ) запоминается словарём без шага ствола
+    import pathlib  # пути
+    from hagi.selfdev import unified as UM  # цикл
+    monkeypatch.setattr(UM, "CKPT_DIR", tmp_path); (tmp_path / "domains").mkdir()  # изолированная книга
+    monkeypatch.setattr(UM.Unified, "SURPRISE_TAU", 3.0)  # флаг включён (дефолт 0 — выключен)
+    u = UM.Unified(); w0 = [q.detach().clone() for q in u.model.params()]  # веса до
+    txt = b"the quick brown fox jumps over the lazy dog. " * 400  # ожидаемый текст (h1 ≈ 0.95)
+    r = u.ingest("exp", txt, epochs=1)  # приём
+    assert r.get("no_trunk") is True and r.get("h1") < 3.0 and u.domains["exp"].get("surprise", {}).get("branch") == "dict_only", f"ожидался словарный путь: {r}"  # ветка
+    assert all(t.equal(a, b) for a, b in zip(w0, u.model.params())), "ствол не должен меняться"  # ствол цел
+    assert u.model.bypass_t5, "словари должны получить записи"  # запоминание
