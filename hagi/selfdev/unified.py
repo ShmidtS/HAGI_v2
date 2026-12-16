@@ -512,21 +512,7 @@ class Unified:
             reps = [dict(_neg_hit.get("rep", {}))]  # итог повтора — сохранённый
         else:  # обычный путь
             reps = []  # итоги повторов обучения
-        _probe_hit = False  # ранняя проба (21zz-A, HAGI_PROBE_GATE): после первой эпохи worst старых уже > PROBE_FACTOR·TOL ⇒ откат без дообучения
-        if self.PROBE_GATE and not entry.get("reused_negative") and epochs > 1 and pre_layout is not None and self.WORST_GATE:  # проба: включена, более одной эпохи, есть раскладка «до»
-            _tp0 = time.perf_counter(); self.model.train_certified(combined, epochs=1, holdout=holdout_frac, holdout_seed=7 + len(self.domains) * 17)  # первая эпоха (тот же holdout-разрез, что rep 0)
-            _n_p, _v_p = self._old_domains_ce_vec(exclude=source)  # вектор старых после первой эпохи (~10 с)
-            _g_p, _nm_p = self._worst_domain_growth(pre_layout, (_v_p, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший рост
-            _probe_hit = (_g_p is not None and _g_p > self.PROBE_FACTOR * self.WORST_TOL_ROLLBACK)  # ранняя тревога: вред почти итоговый (add.15: вред плоский по шагам)
-            entry["probe"] = {"growth": (None if _g_p is None else round(float(_g_p), 4)), "name": _nm_p, "hit": bool(_probe_hit), "sec": round(time.perf_counter() - _tp0, 1)}  # лог: ранний прирост (q, f измеряются по книге)
-            if _probe_hit:  # откат по пробе: веса и словари — как были до приёма, обучение не продолжается
-                with _t.no_grad():  # откат весов — вне графа (как обычный ROLLBACK)
-                    for _n, _q in zip(self.model.param_names(), self.model.params()):  # по всем параметрам модели
-                        if _n in incumbent_state: _q.copy_(incumbent_state[_n].to(_q.device))  # веса := снимок
-                if incumbent_bypass is not None: self.model.bypass_rollback(incumbent_bypass)  # словари := журнал
-                reps = [{"best_holdout_ce": 99.0, "probe_hit": True}]  # итог: CE не измерялся (99 = «нет ключа»), приём пойдёт по пути отката
         for rep_i in range(0 if entry.get("reused_negative") else max(1, repeat)):  # по повторам, минимум 1 (0 — доказанный отрицательный сертификат повторно не обучается)
-            if _probe_hit: break  # ранняя проба провалена: дообучение не выполняется
 
             _cov = (self.model.bypass_coverage(data) if (self.COVER_EPOCHS and hasattr(self.model, "bypass_coverage")) else 0.0)  # словарное покрытие нового домена
             _ep = (1 if _cov >= 0.8 else max(1, epochs // 2)) if _cov >= 0.5 else epochs  # высокое покрытие: нейросети нечему долго учиться — меньше эпох (иначе переобучение на остатке двигает старые домена)
@@ -619,7 +605,8 @@ class Unified:
                 old_ce_pre is not None and old_ce_post is not None  # обе CE измерены
                 and (old_ce_post > old_ce_pre * 1.25  # CE_после > 1.25·CE_до
                      or self._worst_exceeds(pre_layout, source, _post_vec)))  # либо наихудший домен выше допуска (тот же вектор)
-        regression = bool(regression) or bool(_probe_hit)  # проба провалена — откат независимо от итогового гейта (весам уже возвращён снимок)
+        regression = bool(regression)  # откат по гейтам вреда старым
+
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False}  # диагностика наихудшего домена
         self._recent_worst = list(getattr(self, "_recent_worst", []))  # наихудшие домены последних приёмов (anchor veto роста блоков целит в них первыми)
@@ -1141,11 +1128,8 @@ class Unified:
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_CAT_D = float(os.environ.get("HAGI_WORST_CAT_D", "10.0"))  # вред окна (nat), считаемый катастрофическим (FREE; обычный приём: b до 8.7 nat, cat 7 % при пороге 3 — не катастрофа)
     WORST_CAT_FRAC = float(os.environ.get("HAGI_WORST_CAT_FRAC", "0.02"))  # доля катастрофических окон для отката (FREE; ns_0857: b 40 nat, sig2 54–109, прирост 1.5–2.0 — принято из-за клипа)
-    PROBE_GATE = int(os.environ.get("HAGI_PROBE_GATE", "0"))  # 1 — ранняя проба после первой эпохи (21zz-A/add.13): worst старых > PROBE_FACTOR·TOL ⇒ откат без дообучения; вред плоский по шагам (add.15), probe_worthwhile_iff; A/B
-    PROBE_FACTOR = float(os.environ.get("HAGI_PROBE_FACTOR", "2.0"))  # порог пробы в долях WORST_TOL_ROLLBACK (add.13: 2·TOL — терпит ложные тревоги f ≤ 0.66)
     SURPRISE_TAU = float(os.environ.get("HAGI_SURPRISE_TAU", "0"))  # порог неожиданности h1 для шага ствола (21zz-H/add.56; 0 — выключен; A/B: τ ∈ {3.0, 4.0})
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
-    WORST_MIN_KNOWLEDGE = float(os.environ.get("HAGI_WORST_MIN_KNOWLEDGE", "0.0"))  # не судить в worst-гейте домены со знанием K = h₁ − ce меньше этого (21zz add.16: невыученные дали 240 из 966 откатов; unlearned_loss_le); 0 — выключено; A/B
     WORST_SKIP_ENTROPIC = os.environ.get("HAGI_WORST_SKIP_ENTROPIC", "1") == "1"  # домены БЕЗ СТРУКТУРЫ (энтропия 1-го порядка >= 0.985·ln256 — свойство данных, а не модели) не судят в worst-гейте: у шума нечего забывать, CE на нём лишь колеблется вокруг равномерного
     ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
     WORST_SKIP_RANDOM = os.environ.get("HAGI_WORST_SKIP_RANDOM", "0") == "1"  # домены с CE >= RANDOM_CE (несжимаемые) не участвуют в worst-гейте; выключено: A/B показал, что за несжимаемым стоит сжимаемый домен с тем же дрейфом (0.33-0.48); откатанные домены исключаются всегда
@@ -2349,9 +2333,8 @@ class Unified:
         worst, worst_name = float("-inf"), None  # наихудший прирост и его домен
         for i, nm in enumerate(n_pre):  # по доменам
             a, b = int(b_pre[i]), int(b_pre[i + 1])  # границы окон домена
-            _k_h = self._h1(nm, self.domains.get(nm) or {}); _k_ce = (self.domains.get(nm) or {}).get("ce")  # знание домена: K = h₁ − ce (21zz-A, knowledge_loss_eq_ce_growth)
             # невыученный домен пропускается только пока после шага K′ = h₁ − CE ≥ 0: при K′ < 0 прирост не ограничен допуском (unlearned_ce_growth_unbounded, 21zz add.22)
-            if (self.WORST_MIN_KNOWLEDGE > 0 and _k_h is not None and _k_ce is not None and _k_h - float(_k_ce) < self.WORST_MIN_KNOWLEDGE and _k_h - float(np.asarray(v_post[a:b], dtype=float).mean()) >= 0.0) or (getattr(self, "WORST_SKIP_ENTROPIC", False) and (self.domains.get(nm) or {}).get("entropic")) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or bool((self.domains.get(nm) or {}).get("degenerate")) or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
+            if (getattr(self, "WORST_SKIP_ENTROPIC", False) and (self.domains.get(nm) or {}).get("entropic")) or (self.WORST_MIN_BYTES > 0 and int((self.domains.get(nm) or {}).get("bytes") or 0) < self.WORST_MIN_BYTES) or (self.domains.get(nm) or {}).get("rolled_back") or bool((self.domains.get(nm) or {}).get("degenerate")) or (self.WORST_SKIP_RANDOM and float(np.asarray(v_pre[a:b], dtype=float).mean()) >= self.RANDOM_CE):  # откатанный домен (не в модели — его дрейф не потеря знаний; 17/39 откатов) не блокирует приём; несжимаемый (CE >= RANDOM_CE) — только с флагом (A/B: за ним стоит сжимаемый домен с тем же дрейфом)
                 continue  # пропустить (в среднем CE остаётся)
             grow = float(np.asarray(v_post[a:b], dtype=float).mean() - np.asarray(v_pre[a:b], dtype=float).mean())  # прирост CE домена
             if grow > worst:  # хуже
