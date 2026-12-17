@@ -1531,7 +1531,7 @@ class Unified:
         19/20 сертифицированы, Σ выигрыша CE 27.1 nat, 998 с, ~4.9 К параметров на волокно."""
         import collections  # счётчик
         harm = collections.defaultdict(float)  # суммарный вред по жертве (нат): ранжирование по вреду, не по числу событий (ревью 9380c2d: 75 %/87 % устранённого вреда при k = 20/40 против 71 %/84 %)
-        for v in self.domains.values():
+        for v in self.domains.values():  # по записям книги
             if isinstance(v, dict) and v.get("worst_name"): harm[v["worst_name"]] += float(v.get("worst_growth") or 0.0)  # накопить
         cnt = collections.Counter(harm)  # топ по суммарному вреду
         done, tried = [], []  # сертифицированные, попытки
