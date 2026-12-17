@@ -613,7 +613,7 @@ class Unified:
         regression = bool(regression)  # откат по гейтам вреда старым
 
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
-        worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False}  # диагностика наихудшего домена
+        worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False, "worst_after": getattr(self, "_worst_after", None)}  # диагностика наихудшего домена
         self._recent_worst = list(getattr(self, "_recent_worst", []))  # наихудшие домены последних приёмов (anchor veto роста блоков целит в них первыми)
         _unp = getattr(self, "_anchor_unprotected", None)  # домены вне защиты по опоре (заполняет _anchor_exceeds; None — гейт по опоре не вызывался)
         if _unp:  # есть незащищённые
@@ -1173,6 +1173,7 @@ class Unified:
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
+    WORST_ACCEPT = float(os.environ.get("HAGI_WORST_ACCEPT", "0"))  # потолок прироста CE наихудшего старого домена после ремонта (nat), без радиуса (21zz-J; 0 — выключен; A/B {∞, 1.0})
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
     ANCHOR_CAT_PROVEN = os.environ.get("HAGI_ANCHOR_CAT_PROVEN", "1") == "1"  # порог катастрофы якорного гейта — по доказанной доле окон (Хефдинг), а не сырой; 20bi
@@ -1183,7 +1184,6 @@ class Unified:
     REPAIR_HURT_BETA = float(os.environ.get("HAGI_REPAIR_HURT_BETA", "0.5"))  # затухание накопленного вреда по домену между раундами ремонта (hurt_decay_bound: hurt ≤ Δmax/(1−β) = 2·Δmax)
     REPAIR_ROUNDS = int(os.environ.get("HAGI_REPAIR_ROUNDS", "6"))  # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
     REPAIR_LR = 3e-4  # скорость обучения раунда переучивания: 3·10^−4
-    REPAIR_CLIP_C = float(os.environ.get("HAGI_REPAIR_CLIP_C", "0"))  # клип потерь раунда ремонта (21zz-I add.59): раунд с выигрышем < −c откатывается; 0 — выключен; A/B c ∈ {0, 0.5, 0.9}
     REPAIR_WORST = os.environ.get("HAGI_REPAIR_WORST", "1") == "1"  # раунд ремонта принимается, только если наихудший домен не ухудшился (RepairLoop.loop_f_le); 0 — прежнее правило (приём по одной средней). Замер по книге: в 58 из 389 принятых раундов наихудший домен ухудшился (худший случай +0.598 нат, 9 раз домен ушёл за допуск), средняя это скрывала (TailGate)
     REPAIR_BYTES = 400_000  # не более 400 000 байтов старых доменов на раунд
 
@@ -1260,7 +1260,6 @@ class Unified:
                 if worst is not None and worst > self.WORST_CAT_D:  # катастрофический домен (вред > WORST_CAT_D nat): переучивание старых байт не чинит взрыв — стоп без раундов (ns_0870: 6 раундов, worst_after 11.4)
                     break  # стоп
                 snap = [q.detach().clone() for q in m.params()]  # снимок всех параметров для отката
-                _clip_hit = False  # клип потерь раунда (21zz-I): пока не сработал
                 _ms0 = int(getattr(self.model, "trunk_mask_steps", 0))  # маскированных шагов до раунда
                 quotas: list = []  # квоты байтов по доменам (диагностика отдачи ремонта)
                 old_bytes = self._repair_bytes(sample, probe_post, pre_vec, per_domain, quotas, hurt)  # байты ремонта (стоимость домена — с вредом от отклонённых раундов): доля каждого домена ∝ sqrt(прироста его CE), всего <= REPAIR_BYTES
@@ -1292,12 +1291,11 @@ class Unified:
                         _sq = _dq[_dq < -2.0].size / max(1, int(_dq.size))  # доля окон, где домен подорожал больше 2 нат (сосредоточенный вред: клип его обрезает)
                         if _sq - math.sqrt(math.log(2.0 * _nD / 0.05) / (2.0 * max(1, int(_dq.size)))) > 0.25: _any = max(_any or 0.0, self.WORST_TOL_ROLLBACK + 1e-6)  # доля таких окон доказанно больше четверти (Хефдинг с поправкой на число доменов): вред доказан и без клипа
                 _worse = bool(self.REPAIR_WORST and ((_wb is not None and _wa is not None and _wa > _wb) or (_any is not None and _any > self.WORST_TOL_ROLLBACK)))  # наихудший домен ухудшился либо вред какого-либо домена ДОКАЗАН (прирост минус парный клип-радиус с поправкой на число доменов больше допуска; прежнее правило — сырой прирост > 0.25 у любого из ~1600 доменов — при СКО окна ≈ 3 отбрасывало 12 % раундов, лучшие в книге: выигрыш 0.17–0.42 при границе 0.02) (раньше — только argmax: раунд, «чинивший» худшего, мог жертвовать другими — якоря blake3 1.6→3.7)
-                _clip_hit = bool(self.REPAIR_CLIP_C > 0 and gain is not None and gain < -self.REPAIR_CLIP_C)  # 21zz-I (add.59, clipGain): потеря раунда достигла c — раунд откатывается (ремонт в сумме −159 nat по книге; c = 0.9 → +5)
-                if gain is None or not (gain > margin) or _worse or _clip_hit:  # выигрыш не превысил границу, наихудший домен ухудшился либо клип потерь
+                if gain is None or not (gain > margin) or _worse:  # выигрыш не превысил границу либо наихудший домен ухудшился
                     with _t.no_grad():  # без градиентов
                         for q, s0 in zip(m.params(), snap):  # по параметрам и снимку
                             q.copy_(s0)  # вернуть параметр: q = снимок s0
-                    rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "gain": gain,  # записать раунд: CE до и после, выигрыш ...
+                    rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "gain": gain,  # записать раунд: CE до и после, выигрыш ...
                                    "margin": None if margin == float("inf") else round(margin, 4),  # ... граница (None, если она была +inf) ...
                                    "status": "ROLLBACK"})  # ... статус: откат
                     if gain is not None and margin != float("inf") and gain > margin and new_vec is not None and _b is not None and len(rounds) < self.REPAIR_ROUNDS:  # выигрыш значим, забракован одним доменом (AnchorRelay: каждый домен не деградирует) — не стоп: вред доменам переходит в их квоты (RepairShare minimax по остатку)
@@ -1310,7 +1308,7 @@ class Unified:
                         if _fr < self.REPAIR_HURT_FRAC: continue  # вред сосредоточен в меньшинстве — следующий раунд с поправленными квотами
                         break  # вред у большинства доменов — системный дрейф реплея, квотами не лечится (замер ns_1267: 3 раунда, вред рос у всех)
                     break  # стоп после отката без значимого выигрыша
-                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
+                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
                                "margin": round(margin, 4), "status": "RETRAIN"})  # ... граница с 4 знаками, статус RETRAIN
                 rounds[-1]["per_domain"] = self._repair_yield(sample, post_vec, new_vec, pre_vec, quotas)  # отдача по доменам: прирост до/после раунда и квота (для решения по водонапорнению, RepairShare)
                 if getattr(self, "_wf_c_hat", None) is not None: rounds[-1]["c_hat"], rounds[-1]["c_used"] = self._wf_c_hat  # калибровка c водонапорения по измеренной отдаче (TO-CODE 52); c_used = 1 (доли не зависят от c, Σ share = 1 задаёт r*)
@@ -1348,7 +1346,7 @@ class Unified:
             if new is None or new >= post - 1e-4:  # блок не выиграл: нет замера либо new >= post − 10^−4
                 self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — блок не заработан — снять его
                 m.frozen_blocks.discard(len(m.blocks))  # убрать его номер из замороженных
-                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "status": "ROLLBACK"})  # записать откат
+                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "status": "ROLLBACK"})  # записать откат
                 break  # стоп
             for q in (blk.values() if isinstance(blk, dict) else blk):  # по тензорам блока (rope — словарь, optimal — кортеж)
                 incumbent_state.setdefault(_param_name(self.model, q), q.detach().clone())  # добавить тензор блока к состоянию претендента (только если его нет в снимке)
@@ -1356,7 +1354,7 @@ class Unified:
             # Замер: если общий train_certified продолжает двигать блок починки,
             # старые домены приходят к +2.62 (хуже, чем без блоков, +0.55).
             # Блок и есть старая память — заморозить.
-            rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "status": "GROW"})  # записать принятый блок
+            rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "status": "GROW"})  # записать принятый блок
             post = new  # текущая CE — новая
         for _r in rounds: _r.setdefault("code_rev", _code_rev())  # ревизия кода на каждой записи раунда (add.57: без неё A/B по ревизиям невозможен)
         return {"rounds": rounds, "why": why,  # итог: раунды и причина ...
@@ -2596,6 +2594,10 @@ class Unified:
                 self._worst_decision = {"anchor_cat": getattr(self, "_anchor_cat", None), "anchor_drift_cum": (None if drift is None else float(drift)), "anchor_drift_step": (None if self._anchor_step_worst == float("-inf") else float(self._anchor_step_worst)), "anchor_resets": int((self.domains.get("_anchor_rev") or {}).get("resets", 0))}  # накопленный сдвиг и прирост за приём — раздельно
                 self._worst_decision.update({"gate": "anchor", "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a, "growth": float(grow), "growth_name": str(_nm)})  # записать ПРИЧИНУ отката: по опоре (какой домен и на сколько), а не только прирост по среднему
                 return True  # откат (накопление недопустимо)
+        self._worst_after = float(grow)  # сырой прирост наихудшего домена после шага (21zz-J: в журнал отдельно от worst по раундам)
+        if self.WORST_ACCEPT > 0 and grow > self.WORST_ACCEPT:  # 21zz-J (P0): жёсткий потолок остаточного вреда без радиуса — 134 принятых приёма с worst > 1 nat (Σ 255 выше допуска), ремонт не снял (R ≈ 0.09)
+            self._worst_decision = {"gate": "worst_accept", "growth": float(grow), "growth_name": str(_nm), "accept": self.WORST_ACCEPT}  # причина отката
+            return True  # откат
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
             return grow > self.WORST_TOL_ROLLBACK  # превышен допуск
         from hagi.base.trunk_ops import paired_margin_eb  # доказуемый радиус разности: эмпирический Бернстайн
