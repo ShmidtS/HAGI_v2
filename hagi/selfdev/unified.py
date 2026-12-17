@@ -389,7 +389,7 @@ class Unified:
             _h1 = self._h1(source, entry)  # безмодельная энтропия домена (порядки 1–2, KT) — до обучения
             if _h1 < self.SURPRISE_TAU:  # домен ожидаем (KL ≈ 0): словарь ничего не покупает, правка ствола платит — запоминание без шага ствола
                 self.model.bypass_fit(data)  # словарная запись (тот же обход, что при обучении)
-                entry["no_trunk"] = True; entry["ce"] = None; entry["surprise"] = {"h1": round(float(_h1), 4), "tau": self.SURPRISE_TAU, "branch": "dict_only"}  # журнал: ствол не менялся, CE не измерялся
+                entry["no_trunk"] = True; entry["ce"] = self._tail_ce(data); entry["surprise"] = {"h1": round(float(_h1), 4), "tau": self.SURPRISE_TAU, "branch": "dict_only"}  # журнал: ствол не менялся, CE не измерялся
                 entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S"); self._INGEST_T0 = time.time()  # метка времени (для save-структуры)
                 self.save()  # сохранить состояние
                 return {"source": source, "bytes": len(data), "new": is_new, "skipped": None, "no_trunk": True, "h1": round(float(_h1), 4)}  # запомнен без обучения
@@ -1349,6 +1349,7 @@ class Unified:
             # Блок и есть старая память — заморозить.
             rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "status": "GROW"})  # записать принятый блок
             post = new  # текущая CE — новая
+        for _r in rounds: _r.setdefault("code_rev", _code_rev())  # ревизия кода на каждой записи раунда (add.57: без неё A/B по ревизиям невозможен)
         return {"rounds": rounds, "why": why,  # итог: раунды и причина ...
                 "forgot": None if post is None else round(post - pre, 4)}  # ... забывание post − pre
 
