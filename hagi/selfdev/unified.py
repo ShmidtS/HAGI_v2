@@ -1183,6 +1183,7 @@ class Unified:
     REPAIR_HURT_BETA = float(os.environ.get("HAGI_REPAIR_HURT_BETA", "0.5"))  # затухание накопленного вреда по домену между раундами ремонта (hurt_decay_bound: hurt ≤ Δmax/(1−β) = 2·Δmax)
     REPAIR_ROUNDS = int(os.environ.get("HAGI_REPAIR_ROUNDS", "6"))  # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
     REPAIR_LR = 3e-4  # скорость обучения раунда переучивания: 3·10^−4
+    REPAIR_CLIP_C = float(os.environ.get("HAGI_REPAIR_CLIP_C", "0"))  # клип потерь раунда ремонта (21zz-I add.59): раунд с выигрышем < −c откатывается; 0 — выключен; A/B c ∈ {0, 0.5, 0.9}
     REPAIR_WORST = os.environ.get("HAGI_REPAIR_WORST", "1") == "1"  # раунд ремонта принимается, только если наихудший домен не ухудшился (RepairLoop.loop_f_le); 0 — прежнее правило (приём по одной средней). Замер по книге: в 58 из 389 принятых раундов наихудший домен ухудшился (худший случай +0.598 нат, 9 раз домен ушёл за допуск), средняя это скрывала (TailGate)
     REPAIR_BYTES = 400_000  # не более 400 000 байтов старых доменов на раунд
 
@@ -1259,6 +1260,7 @@ class Unified:
                 if worst is not None and worst > self.WORST_CAT_D:  # катастрофический домен (вред > WORST_CAT_D nat): переучивание старых байт не чинит взрыв — стоп без раундов (ns_0870: 6 раундов, worst_after 11.4)
                     break  # стоп
                 snap = [q.detach().clone() for q in m.params()]  # снимок всех параметров для отката
+                _clip_hit = False  # клип потерь раунда (21zz-I): пока не сработал
                 _ms0 = int(getattr(self.model, "trunk_mask_steps", 0))  # маскированных шагов до раунда
                 quotas: list = []  # квоты байтов по доменам (диагностика отдачи ремонта)
                 old_bytes = self._repair_bytes(sample, probe_post, pre_vec, per_domain, quotas, hurt)  # байты ремонта (стоимость домена — с вредом от отклонённых раундов): доля каждого домена ∝ sqrt(прироста его CE), всего <= REPAIR_BYTES
@@ -1290,11 +1292,12 @@ class Unified:
                         _sq = _dq[_dq < -2.0].size / max(1, int(_dq.size))  # доля окон, где домен подорожал больше 2 нат (сосредоточенный вред: клип его обрезает)
                         if _sq - math.sqrt(math.log(2.0 * _nD / 0.05) / (2.0 * max(1, int(_dq.size)))) > 0.25: _any = max(_any or 0.0, self.WORST_TOL_ROLLBACK + 1e-6)  # доля таких окон доказанно больше четверти (Хефдинг с поправкой на число доменов): вред доказан и без клипа
                 _worse = bool(self.REPAIR_WORST and ((_wb is not None and _wa is not None and _wa > _wb) or (_any is not None and _any > self.WORST_TOL_ROLLBACK)))  # наихудший домен ухудшился либо вред какого-либо домена ДОКАЗАН (прирост минус парный клип-радиус с поправкой на число доменов больше допуска; прежнее правило — сырой прирост > 0.25 у любого из ~1600 доменов — при СКО окна ≈ 3 отбрасывало 12 % раундов, лучшие в книге: выигрыш 0.17–0.42 при границе 0.02) (раньше — только argmax: раунд, «чинивший» худшего, мог жертвовать другими — якоря blake3 1.6→3.7)
-                if gain is None or not (gain > margin) or _worse:  # выигрыш не превысил границу либо наихудший домен ухудшился
+                _clip_hit = bool(self.REPAIR_CLIP_C > 0 and gain is not None and gain < -self.REPAIR_CLIP_C)  # 21zz-I (add.59, clipGain): потеря раунда достигла c — раунд откатывается (ремонт в сумме −159 nat по книге; c = 0.9 → +5)
+                if gain is None or not (gain > margin) or _worse or _clip_hit:  # выигрыш не превысил границу, наихудший домен ухудшился либо клип потерь
                     with _t.no_grad():  # без градиентов
                         for q, s0 in zip(m.params(), snap):  # по параметрам и снимку
                             q.copy_(s0)  # вернуть параметр: q = снимок s0
-                    rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "gain": gain,  # записать раунд: CE до и после, выигрыш ...
+                    rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "gain": gain,  # записать раунд: CE до и после, выигрыш ...
                                    "margin": None if margin == float("inf") else round(margin, 4),  # ... граница (None, если она была +inf) ...
                                    "status": "ROLLBACK"})  # ... статус: откат
                     if gain is not None and margin != float("inf") and gain > margin and new_vec is not None and _b is not None and len(rounds) < self.REPAIR_ROUNDS:  # выигрыш значим, забракован одним доменом (AnchorRelay: каждый домен не деградирует) — не стоп: вред доменам переходит в их квоты (RepairShare minimax по остатку)
@@ -1307,7 +1310,7 @@ class Unified:
                         if _fr < self.REPAIR_HURT_FRAC: continue  # вред сосредоточен в меньшинстве — следующий раунд с поправленными квотами
                         break  # вред у большинства доменов — системный дрейф реплея, квотами не лечится (замер ns_1267: 3 раунда, вред рос у всех)
                     break  # стоп после отката без значимого выигрыша
-                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
+                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "gain": round(gain, 4), "share": self.REPAIR_SHARE,  # раунд принят: CE до/после, выигрыш, режим доли ...
                                "margin": round(margin, 4), "status": "RETRAIN"})  # ... граница с 4 знаками, статус RETRAIN
                 rounds[-1]["per_domain"] = self._repair_yield(sample, post_vec, new_vec, pre_vec, quotas)  # отдача по доменам: прирост до/после раунда и квота (для решения по водонапорнению, RepairShare)
                 if getattr(self, "_wf_c_hat", None) is not None: rounds[-1]["c_hat"], rounds[-1]["c_used"] = self._wf_c_hat  # калибровка c водонапорения по измеренной отдаче (TO-CODE 52); c_used = 1 (доли не зависят от c, Σ share = 1 задаёт r*)
@@ -1345,7 +1348,7 @@ class Unified:
             if new is None or new >= post - 1e-4:  # блок не выиграл: нет замера либо new >= post − 10^−4
                 self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — блок не заработан — снять его
                 m.frozen_blocks.discard(len(m.blocks))  # убрать его номер из замороженных
-                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "status": "ROLLBACK"})  # записать откат
+                rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "status": "ROLLBACK"})  # записать откат
                 break  # стоп
             for q in (blk.values() if isinstance(blk, dict) else blk):  # по тензорам блока (rope — словарь, optimal — кортеж)
                 incumbent_state.setdefault(_param_name(self.model, q), q.detach().clone())  # добавить тензор блока к состоянию претендента (только если его нет в снимке)
@@ -1353,7 +1356,7 @@ class Unified:
             # Замер: если общий train_certified продолжает двигать блок починки,
             # старые домены приходят к +2.62 (хуже, чем без блоков, +0.55).
             # Блок и есть старая память — заморозить.
-            rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "ce": post, "after": new, "status": "GROW"})  # записать принятый блок
+            rounds.append({"mask_steps": int(getattr(self.model, "trunk_mask_steps", 0)) - _ms0, "clip_hit": bool(_clip_hit), "ce": post, "after": new, "status": "GROW"})  # записать принятый блок
             post = new  # текущая CE — новая
         for _r in rounds: _r.setdefault("code_rev", _code_rev())  # ревизия кода на каждой записи раунда (add.57: без неё A/B по ревизиям невозможен)
         return {"rounds": rounds, "why": why,  # итог: раунды и причина ...
