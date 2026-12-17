@@ -57,3 +57,19 @@ def test_bypass_drop_n1_flag():  # HAGI_BYPASS_DROP_N1: одиночные за�
     assert all(v[1] != 1 for v in m.bypass_t5.values()) and all(v[1] != 1 for v in m.bypass_t3.values()), "одиночные выгружены"  # память
     v = OM.HagiOptimalLM(); v.bypass_t5 = v.bypass_load(tmp / "t5.bin", 5); v.bypass_t3 = v.bypass_load(tmp / "t3.bin", 3)  # прочитать в новую модель
     assert len(v.bypass_t5) == len(m.bypass_t5) and len(v.bypass_t3) == len(m.bypass_t3) and all(x[1] != 1 for x in v.bypass_t5.values()), "файл без одиночных, roundtrip совпадает"  # диск
+
+
+def test_two_pass_admit_zone():  # 21zz-K: зоны двухпроходного допуска — решение по (h, gFhi − gT)
+    from hagi.selfdev import unified as UM  # цикл
+    from hagi.selfdev.unified import Unified  # класс
+    u = Unified.__new__(Unified); u.ADMIT_FALLBACK = True; u.WORST_GATE = True; u.ANCHOR_GATE = False; u.WORST_GATE_MARGIN = True; u.WORST_TOL_ROLLBACK = 0.25; u.WORST_MIN_BYTES = 0; u.WORST_SKIP_ENTROPIC = False; u.WORST_SKIP_RANDOM = False  # контур
+    u._vec_names = ["a"]; u._vec_bounds = [0, 4]; u.domains = {"a": {"ce": 1.0, "bytes": 99999}}; u._admit_gain = 2.0; u._worst_decision = {}  # выигрыш ствола над оценкой сверху = 2 nat
+    pre = np.zeros(4)  # до: нули
+    calls = []  # журнал подмены роста
+    def growth(pre_l, post_l):  # подмена: вред = значение первого окна вектора «после»
+        vv = post_l[0] if isinstance(post_l, tuple) else post_l; vv = vv[0] if isinstance(vv, tuple) else vv; h = float(np.asarray(vv)[0]); calls.append(h); return (h if h > 0 else None), ("a" if h > 0 else None)  # как реальный: нет вреда — (None, None)
+    u._worst_domain_growth = growth  # подмена
+    lay = (pre, u._vec_bounds, u._vec_names)  # раскладка «до»
+    assert u._worst_exceeds(lay, "x", (np.array([2.5] * 4), u._vec_bounds, u._vec_names)) is True and u._worst_decision.get("verdict") == "reject"  # выше верхней оценки: отклонить без подгонки
+    assert u._worst_exceeds(lay, "x", (np.array([1.0] * 4), u._vec_bounds, u._vec_names)) is False and getattr(u, "_two_pass", None) is not None and u._worst_decision.get("verdict") == "zone"  # зона: второй проход
+    assert u._worst_exceeds(lay, "x", (np.array([0.0] * 4), u._vec_bounds, u._vec_names)) is False and u._two_pass is None  # вреда нет — не блокирует, зона не создана

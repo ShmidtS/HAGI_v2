@@ -612,6 +612,16 @@ class Unified:
                 and (old_ce_post > old_ce_pre * 1.25  # CE_после > 1.25·CE_до
                      or self._worst_exceeds(pre_layout, source, _post_vec)))  # либо наихудший домен выше допуска (тот же вектор)
         regression = bool(regression)  # откат по гейтам вреда старым
+        if self.ADMIT_FALLBACK and getattr(self, "_two_pass", None) is not None:  # 21zz-K второй проход: точный gF — CE ствола ⊕ сертифицированное волокно (fallback)
+            _tp = self._two_pass; self._two_pass = None  # снять зону
+            _fib2 = self._gate_fiber(source, data, entry, sampled=True)  # подгонка волокна на отложенной части (ствол не меняется)
+            _gF = (self._fiber_ce(data, _fib2) if _fib2 is not None else None)  # точный fallback; волокно не прошло — решения по нему нет
+            _gT = (None if (ce is None or ce >= 99) else float(ce))  # ошибка ствола на домене: holdout CE после приёма (ce = 99 — не измерялась)
+            _lim = (_gF - _gT) if (_gF is not None and _gT is not None) else _tp[3]  # порог: точный gF − gT, иначе верхняя оценка
+            _rej = bool(_tp[0] > _lim)  # вред старым выше точного порога
+            self._worst_decision = {"gate": "two_pass", "pass": 2, "verdict": ("reject" if _rej else "accept"), "growth": _tp[0], "growth_name": _tp[1], "gFlo_minus_gT": _tp[2], "gFhi_minus_gT": _tp[3], "gF_exact": _gF, "gT": _gT}  # журнал: цена зоны измерима
+            if _rej: regression = True  # откатить приём (общий путь)
+            elif _fib2 is not None: self.fibers[source] = _fib2; entry["ce"] = _gF; entry["accept_via"] = "fiber"  # принять с волокном
 
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False, "worst_after": getattr(self, "_worst_after", None)}  # диагностика наихудшего домена
@@ -2583,6 +2593,7 @@ class Unified:
             v_post = self._last_vec[2]  # использовать (кэш сбрасывается только при изменении модели: ремонт/откат)
         if v_post is None:  # вектор «после» не передан — вычислить (иначе повторный проход по книге ~10 с)
             _n, v_post = self._old_domains_ce_vec(exclude=source)  # вектор «после» (та же выборка: rng(11))
+        self._two_pass = None  # зона двухпроходного допуска (21zz-K) снимается на каждом вызове: решение только этого вызова
         grow, _nm = self._worst_domain_growth(pre_layout, (v_post, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
         if grow is None:  # наихудшего домена нет (раскладка изменилась)
             return False  # не блокирует
@@ -2596,10 +2607,18 @@ class Unified:
                 self._worst_decision.update({"gate": "anchor", "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a, "growth": float(grow), "growth_name": str(_nm)})  # записать ПРИЧИНУ отката: по опоре (какой домен и на сколько), а не только прирост по среднему
                 return True  # откат (накопление недопустимо)
         self._worst_after = float(grow)  # сырой прирост наихудшего домена после шага (21zz-J: в журнал отдельно от worst по раундам)
-        if self.ADMIT_FALLBACK:  # O21 (admit_trunk_eq_min): ствол оправдан ⟺ вред старым ≤ выигрышу ствола над fallback (ce_before − ce_after домена); универсального порога нет — фиксированный A либо пропускает вредный ствол, либо отталкивает выгодный (ns_1276)
-            _g = float(getattr(self, "_admit_gain", 0.0) or 0.0)  # выигрыш ствола на новом домене (нат): ce_before − holdout ce после приёма
-            self._worst_decision = {"gate": "admit_fallback", "growth": float(grow), "growth_name": str(_nm), "gain": _g}  # диагностика
-            return grow > max(0.0, _g)  # вред старым больше выигрыша — откат
+        if self.ADMIT_FALLBACK:  # 21zz-K (twoPass_iff_optimal): двухпроходный допуск — зона [gFlo − gT, gFhi − gT] = [0, ĝF − gT], ĝF = ce_before (оценка сверху на CE волокна); вне зоны решение от волокна не зависит
+            _g = float(getattr(self, "_admit_gain", 0.0) or 0.0)  # выигрыш ствола над оценкой сверху (нат): ce_before − holdout ce после приёма
+            _gFhi = _g; _gFlo = 0.0  # границы зоны: нулевое волокно — тождество ⇒ gFlo = gT
+            if grow <= _gFlo:  # вред не выше нижней границы — принять без подгонки волокна
+                self._worst_decision = {"gate": "two_pass", "pass": 1, "verdict": "accept", "growth": float(grow), "growth_name": str(_nm), "gFlo_minus_gT": _gFlo, "gFhi_minus_gT": _gFhi}; self._worst_after = float(grow)  # журнал
+                return False  # не блокирует
+            if grow > _gFhi:  # вред выше верхней границы — отклонить без подгонки волокна
+                self._worst_decision = {"gate": "two_pass", "pass": 1, "verdict": "reject", "growth": float(grow), "growth_name": str(_nm), "gFlo_minus_gT": _gFlo, "gFhi_minus_gT": _gFhi}  # журнал
+                return True  # откат
+            self._two_pass = (float(grow), str(_nm), _gFlo, _gFhi)  # зона неопределённости: решение после подгонки волокна (второй проход)
+            self._worst_decision = {"gate": "two_pass", "pass": 1, "verdict": "zone", "growth": float(grow), "growth_name": str(_nm), "gFlo_minus_gT": _gFlo, "gFhi_minus_gT": _gFhi}; self._worst_after = float(grow)  # журнал: зона неопределённости
+            return False  # пока не блокирует: решит второй проход
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
             return grow > self.WORST_TOL_ROLLBACK  # превышен допуск
         from hagi.base.trunk_ops import paired_margin_eb  # доказуемый радиус разности: эмпирический Бернстайн
