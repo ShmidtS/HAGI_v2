@@ -1174,8 +1174,7 @@ class Unified:
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
-    ADMIT_FALLBACK = os.environ.get("HAGI_ADMIT_FALLBACK", "0") == "1"  # допуск ствола по сравнению с fallback (O21; 0 — выключен, A/B против контроля и WORST_ACCEPT)
-    WORST_ACCEPT = float(os.environ.get("HAGI_WORST_ACCEPT", "0"))  # потолок прироста CE наихудшего старого домена после ремонта (nat), без радиуса (21zz-J; 0 — выключен; A/B {∞, 1.0})
+    ADMIT_FALLBACK = os.environ.get("HAGI_ADMIT_FALLBACK", "0") == "1"  # допуск ствола по сравнению с fallback (O21; 0 — выключен, A/B против контроля)
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
     ANCHOR_CAT_PROVEN = os.environ.get("HAGI_ANCHOR_CAT_PROVEN", "1") == "1"  # порог катастрофы якорного гейта — по доказанной доле окон (Хефдинг), а не сырой; 20bi
@@ -2597,9 +2596,6 @@ class Unified:
                 self._worst_decision.update({"gate": "anchor", "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a, "growth": float(grow), "growth_name": str(_nm)})  # записать ПРИЧИНУ отката: по опоре (какой домен и на сколько), а не только прирост по среднему
                 return True  # откат (накопление недопустимо)
         self._worst_after = float(grow)  # сырой прирост наихудшего домена после шага (21zz-J: в журнал отдельно от worst по раундам)
-        if self.WORST_ACCEPT > 0 and grow > self.WORST_ACCEPT:  # 21zz-J (P0): жёсткий потолок остаточного вреда без радиуса — 134 принятых приёма с worst > 1 nat (Σ 255 выше допуска), ремонт не снял (R ≈ 0.09)
-            self._worst_decision = {"gate": "worst_accept", "growth": float(grow), "growth_name": str(_nm), "accept": self.WORST_ACCEPT}  # причина отката
-            return True  # откат
         if self.ADMIT_FALLBACK:  # O21 (admit_trunk_eq_min): ствол оправдан ⟺ вред старым ≤ выигрышу ствола над fallback (ce_before − ce_after домена); универсального порога нет — фиксированный A либо пропускает вредный ствол, либо отталкивает выгодный (ns_1276)
             _g = float(getattr(self, "_admit_gain", 0.0) or 0.0)  # выигрыш ствола на новом домене (нат): ce_before − holdout ce после приёма
             self._worst_decision = {"gate": "admit_fallback", "growth": float(grow), "growth_name": str(_nm), "gain": _g}  # диагностика
