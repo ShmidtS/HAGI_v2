@@ -1168,7 +1168,7 @@ class Unified:
     MERGE_TARGET_BYTES = int(os.environ.get("HAGI_MERGE_TARGET", "65536"))  # целевой размер составного домена
     MERGE_EVERY = int(os.environ.get("HAGI_MERGE_EVERY", "1"))  # период (приёмов); 0 — выключено
     DEDUP_EXACT = os.environ.get("HAGI_DEDUP_EXACT", "1") == "1"  # точный дубль живого домена (тот же отпечаток байтов) не принимается: без обучения, без записи, без роста параметров
-    FIBER_TOP = int(os.environ.get("HAGI_FIBER_TOP", "0"))  # O28: сколько топ-жертв (по числу событий worst_name) получить волокно без шага ствола; 0 — выключен
+    FIBER_TOP = int(os.environ.get("HAGI_FIBER_TOP", "0"))  # O28/O31: сколько топ-жертв (по суммарному вреду) получить волокно без шага ствола — улучшение CE доменов (19/20, Σ 27 nat); 0 — выключен
     FIBER_TOP_EVERY = int(os.environ.get("HAGI_FIBER_TOP_EVERY", "20"))  # период (приёмов) прохода защиты
     SHRINK_EVERY = int(os.environ.get("HAGI_SHRINK_EVERY", "8"))  # период проверки сокращения (приёмов)
     SHRINK = True  # самооптимизация размера: сокращение глубины по MDL-сертификату (всегда включено)
@@ -1530,9 +1530,12 @@ class Unified:
         сертифицированные — в банк волокон, accept_via = fiber, CE домена = ствол ⊕ волокно. Замер 17.12 (снимок 78031110cb15):
         19/20 сертифицированы, Σ выигрыша CE 27.1 nat, 998 с, ~4.9 К параметров на волокно."""
         import collections  # счётчик
-        cnt = collections.Counter(v.get("worst_name") for v in self.domains.values() if isinstance(v, dict) and v.get("worst_name"))  # жертвы по числу событий
+        harm = collections.defaultdict(float)  # суммарный вред по жертве (нат): ранжирование по вреду, не по числу событий (ревью 9380c2d: 75 %/87 % устранённого вреда при k = 20/40 против 71 %/84 %)
+        for v in self.domains.values():
+            if isinstance(v, dict) and v.get("worst_name"): harm[v["worst_name"]] += float(v.get("worst_growth") or 0.0)  # накопить
+        cnt = collections.Counter(harm)  # топ по суммарному вреду
         done, tried = [], []  # сертифицированные, попытки
-        for nm in [n for n, _ in cnt.most_common(self.FIBER_TOP)]:  # по топу
+        for nm in sorted(harm, key=lambda k: -harm[k])[:self.FIBER_TOP]:  # по топу суммарного вреда
             e = self.domains.get(nm) or {}  # запись домена
             if not isinstance(e, dict) or e.get("ce") is None or e.get("accept_via") or nm in (self.fibers or {}): continue  # нет знания / уже защищён / уже с волокном
             try: data = self._domain_bytes(nm, e)  # байты
