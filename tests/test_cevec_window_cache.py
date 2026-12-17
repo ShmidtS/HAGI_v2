@@ -41,3 +41,19 @@ def test_surprise_tau_dict_only_branch(tmp_path, monkeypatch):  # 21zz-H: ожи
     assert r.get("no_trunk") is True and r.get("kl_before") < 0.0 and u.domains["exp"].get("surprise", {}).get("branch") == "dict_only", f"ожидался словарный путь: {r}"  # ветка
     assert all(t.equal(a, b) for a, b in zip(w0, u.model.params())), "ствол не должен меняться"  # ствол цел
     assert u.model.bypass_t5, "словари должны получить записи"  # запоминание
+
+
+def test_bypass_drop_n1_flag():  # HAGI_BYPASS_DROP_N1: одиночные записи t5/t3 (счёт 1) не пишутся и выгружаются — как _drop0 для дальнего словаря
+    import pathlib, tempfile  # пути
+    import hagi.models.optimal_lm as OM  # модель
+    m = OM.HagiOptimalLM(); m.spike_k = None; m.bypass_boost = 8.0  # модель без спайкинга
+    m.bypass_fit(b"abcdefgh" * 30 + b"QWERTY" * 2)  # словари: повторённые (счёт ≥ 2) и одиночные (1)
+    tmp = pathlib.Path(tempfile.mkdtemp())  # каталог
+    OM.os.environ["HAGI_BYPASS_DROP_N1"] = "1"  # флаг включён (дефолт 0)
+    try:  # вернуть окружение
+        m.bypass_save(tmp / "t5.bin", d=m.bypass_t5, L=5); m.bypass_save(tmp / "t3.bin", d=m.bypass_t3, L=3)  # сохранить
+    finally:  # всегда
+        OM.os.environ.pop("HAGI_BYPASS_DROP_N1", None)  # вернуть
+    assert all(v[1] != 1 for v in m.bypass_t5.values()) and all(v[1] != 1 for v in m.bypass_t3.values()), "одиночные выгружены"  # память
+    v = OM.HagiOptimalLM(); v.bypass_t5 = v.bypass_load(tmp / "t5.bin", 5); v.bypass_t3 = v.bypass_load(tmp / "t3.bin", 3)  # прочитать в новую модель
+    assert len(v.bypass_t5) == len(m.bypass_t5) and len(v.bypass_t3) == len(m.bypass_t3) and all(x[1] != 1 for x in v.bypass_t5.values()), "файл без одиночных, roundtrip совпадает"  # диск

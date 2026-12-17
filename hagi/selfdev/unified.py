@@ -387,6 +387,11 @@ class Unified:
         self.write_domain(source, data)  # записать байты в <ddir>/<source>.bin (и в кэш книги)
         _h1 = self._h1(source, entry); _ce_b = self._tail_ce(data)  # неожиданность домена (21zz add.62): h1 — безмодельная энтропия, ce_before — CE модели до приёма
         entry["h1"] = float(_h1); entry["ce_before"] = (None if _ce_b is None else round(float(_ce_b), 4)); entry["kl_before"] = (None if _ce_b is None else round(float(_ce_b) - float(_h1), 4))  # журнал: kl_before = ce_before − h1 — единственная правильная мера неожиданности
+        if self.SURPRISE_SKIP_KAPPA is not None and entry["kl_before"] is not None and entry["kl_before"] < self.SURPRISE_SKIP_KAPPA:  # 21zz add.63 ветка 1 (skip_best_when_entry_unprofitable, inexact_entry_cost): KL < κ — запись не окупается и не точна (A/B κ=0: dict_only 2.10 > ce_before 1.96)
+            entry["no_trunk"] = True; entry["no_dict"] = True; entry["ce"] = entry["ce_before"]; entry["surprise"] = {"kl_before": entry["kl_before"], "kappa": self.SURPRISE_SKIP_KAPPA, "branch": "skip"}  # журнал: домен не принят (модель уже знает его лучше своей энтропии)
+            entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # метка времени
+            self.save()  # сохранить состояние
+            return {"source": source, "bytes": len(data), "new": is_new, "skipped": "unprofitable", "kl_before": entry["kl_before"]}  # не принят
         if self.SURPRISE_KAPPA is not None and entry["kl_before"] is not None and entry["kl_before"] < self.SURPRISE_KAPPA and hasattr(self.model, "bypass_fit"):  # 21zz-H/add.62: модель уже знает домен (KL < κ) — словарь ничего не покупает, шаг ствола не оправдан (trunk_step_justified_iff)
             self.model.bypass_fit(data)  # словарная запись (remember_only_is_pure_gain) — запоминание без шага ствола
             entry["no_trunk"] = True; entry["ce"] = self._tail_ce(data); entry["surprise"] = {"kl_before": entry["kl_before"], "kappa": self.SURPRISE_KAPPA, "branch": "dict_only"}  # журнал: ствол не менялся, ce — после bypass_fit
@@ -1128,6 +1133,7 @@ class Unified:
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_CAT_D = float(os.environ.get("HAGI_WORST_CAT_D", "10.0"))  # вред окна (nat), считаемый катастрофическим (FREE; обычный приём: b до 8.7 nat, cat 7 % при пороге 3 — не катастрофа)
     WORST_CAT_FRAC = float(os.environ.get("HAGI_WORST_CAT_FRAC", "0.02"))  # доля катастрофических окон для отката (FREE; ns_0857: b 40 nat, sig2 54–109, прирост 1.5–2.0 — принято из-за клипа)
+    SURPRISE_SKIP_KAPPA = (None if os.environ.get("HAGI_SURPRISE_SKIP_KAPPA", "") == "" else float(os.environ.get("HAGI_SURPRISE_SKIP_KAPPA", "")))  # kl_before < κ — домен не принимать вовсе (21zz add.63 ветка 1; None — выключен)
     SURPRISE_KAPPA = (None if os.environ.get("HAGI_SURPRISE_KAPPA", "") == "" else float(os.environ.get("HAGI_SURPRISE_KAPPA", "")))  # порог kl_before = ce_before − h1 для dict_only (21zz add.62; None — выключен; A/B κ ∈ {0, 0.5})
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
     WORST_SKIP_ENTROPIC = os.environ.get("HAGI_WORST_SKIP_ENTROPIC", "1") == "1"  # домены БЕЗ СТРУКТУРЫ (энтропия 1-го порядка >= 0.985·ln256 — свойство данных, а не модели) не судят в worst-гейте: у шума нечего забывать, CE на нём лишь колеблется вокруг равномерного
