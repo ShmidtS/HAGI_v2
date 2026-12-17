@@ -33,10 +33,11 @@ def test_surprise_tau_dict_only_branch(tmp_path, monkeypatch):  # 21zz-H: ожи
     import pathlib  # пути
     from hagi.selfdev import unified as UM  # цикл
     monkeypatch.setattr(UM, "CKPT_DIR", tmp_path); (tmp_path / "domains").mkdir()  # изолированная книга
-    monkeypatch.setattr(UM.Unified, "SURPRISE_TAU", 3.0)  # флаг включён (дефолт 0 — выключен)
-    u = UM.Unified(); w0 = [q.detach().clone() for q in u.model.params()]  # веса до
-    txt = b"the quick brown fox jumps over the lazy dog. " * 400  # ожидаемый текст (h1 ≈ 0.95)
+    monkeypatch.setattr(UM.Unified, "SURPRISE_KAPPA", 0.0)  # порог по kl_before включён (дефолт None — выключен)
+    u = UM.Unified(); txt = b"the quick brown fox jumps over the lazy dog. " * 400  # текст
+    u.model.bypass_fit(txt); u.model.train_certified(txt * 2, epochs=2, batch=32, log_every=0)  # модель уже выучила этот текст (иначе kl_before > 0 — полный приём)
+    w0 = [q.detach().clone() for q in u.model.params()]  # веса до
     r = u.ingest("exp", txt, epochs=1)  # приём
-    assert r.get("no_trunk") is True and r.get("h1") < 3.0 and u.domains["exp"].get("surprise", {}).get("branch") == "dict_only", f"ожидался словарный путь: {r}"  # ветка
+    assert r.get("no_trunk") is True and r.get("kl_before") < 0.0 and u.domains["exp"].get("surprise", {}).get("branch") == "dict_only", f"ожидался словарный путь: {r}"  # ветка
     assert all(t.equal(a, b) for a, b in zip(w0, u.model.params())), "ствол не должен меняться"  # ствол цел
     assert u.model.bypass_t5, "словари должны получить записи"  # запоминание

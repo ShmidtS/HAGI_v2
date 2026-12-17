@@ -385,14 +385,14 @@ class Unified:
         ddir = CKPT_DIR / "domains"  # каталог с байтами доменов
         ddir.mkdir(parents=True, exist_ok=True)  # создать каталог и родительские, если их нет
         self.write_domain(source, data)  # записать байты в <ddir>/<source>.bin (и в кэш книги)
-        if self.SURPRISE_TAU > 0 and hasattr(self.model, "bypass_fit"):  # 21zz-H: приём ожидаемого домена вреден (h1 < 2.5: 529 вред / 229 польза) — допуск по неожиданности
-            _h1 = self._h1(source, entry)  # безмодельная энтропия домена (порядки 1–2, KT) — до обучения
-            if _h1 < self.SURPRISE_TAU:  # домен ожидаем (KL ≈ 0): словарь ничего не покупает, правка ствола платит — запоминание без шага ствола
-                self.model.bypass_fit(data)  # словарная запись (тот же обход, что при обучении)
-                entry["no_trunk"] = True; entry["ce"] = self._tail_ce(data); entry["surprise"] = {"h1": round(float(_h1), 4), "tau": self.SURPRISE_TAU, "branch": "dict_only"}  # журнал: ствол не менялся, CE не измерялся
-                entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S"); self._INGEST_T0 = time.time()  # метка времени (для save-структуры)
-                self.save()  # сохранить состояние
-                return {"source": source, "bytes": len(data), "new": is_new, "skipped": None, "no_trunk": True, "h1": round(float(_h1), 4)}  # запомнен без обучения
+        _h1 = self._h1(source, entry); _ce_b = self._tail_ce(data)  # неожиданность домена (21zz add.62): h1 — безмодельная энтропия, ce_before — CE модели до приёма
+        entry["h1"] = float(_h1); entry["ce_before"] = (None if _ce_b is None else round(float(_ce_b), 4)); entry["kl_before"] = (None if _ce_b is None else round(float(_ce_b) - float(_h1), 4))  # журнал: kl_before = ce_before − h1 — единственная правильная мера неожиданности
+        if self.SURPRISE_KAPPA is not None and entry["kl_before"] is not None and entry["kl_before"] < self.SURPRISE_KAPPA and hasattr(self.model, "bypass_fit"):  # 21zz-H/add.62: модель уже знает домен (KL < κ) — словарь ничего не покупает, шаг ствола не оправдан (trunk_step_justified_iff)
+            self.model.bypass_fit(data)  # словарная запись (remember_only_is_pure_gain) — запоминание без шага ствола
+            entry["no_trunk"] = True; entry["ce"] = self._tail_ce(data); entry["surprise"] = {"kl_before": entry["kl_before"], "kappa": self.SURPRISE_KAPPA, "branch": "dict_only"}  # журнал: ствол не менялся, ce — после bypass_fit
+            entry["trained_at"] = time.strftime("%Y-%m-%d %H:%M:%S")  # метка времени
+            self.save()  # сохранить состояние
+            return {"source": source, "bytes": len(data), "new": is_new, "skipped": None, "no_trunk": True, "kl_before": entry["kl_before"]}  # запомнен без обучения
         # Повтор ВСЕХ доменов против забывания (накопительная книга). Явный
         # целочисленный replay_cap оставлен только для быстрых тестов.
         parts = []  # байты старых доменов для повтора
@@ -1128,7 +1128,7 @@ class Unified:
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_CAT_D = float(os.environ.get("HAGI_WORST_CAT_D", "10.0"))  # вред окна (nat), считаемый катастрофическим (FREE; обычный приём: b до 8.7 nat, cat 7 % при пороге 3 — не катастрофа)
     WORST_CAT_FRAC = float(os.environ.get("HAGI_WORST_CAT_FRAC", "0.02"))  # доля катастрофических окон для отката (FREE; ns_0857: b 40 nat, sig2 54–109, прирост 1.5–2.0 — принято из-за клипа)
-    SURPRISE_TAU = float(os.environ.get("HAGI_SURPRISE_TAU", "0"))  # порог неожиданности h1 для шага ствола (21zz-H/add.56; 0 — выключен; A/B: τ ∈ {3.0, 4.0})
+    SURPRISE_KAPPA = (None if os.environ.get("HAGI_SURPRISE_KAPPA", "") == "" else float(os.environ.get("HAGI_SURPRISE_KAPPA", "")))  # порог kl_before = ce_before − h1 для dict_only (21zz add.62; None — выключен; A/B κ ∈ {0, 0.5})
     WORST_TOL_ROLLBACK = float(os.environ.get("HAGI_WORST_TOL_ROLLBACK", "0.25"))  # прирост CE одного старого домена, при котором приём откатывается (нат)
     WORST_SKIP_ENTROPIC = os.environ.get("HAGI_WORST_SKIP_ENTROPIC", "1") == "1"  # домены БЕЗ СТРУКТУРЫ (энтропия 1-го порядка >= 0.985·ln256 — свойство данных, а не модели) не судят в worst-гейте: у шума нечего забывать, CE на нём лишь колеблется вокруг равномерного
     ENTROPIC_FRAC = float(os.environ.get("HAGI_ENTROPIC_FRAC", "0.985"))  # доля ln256, выше которой домен считается шумовым
