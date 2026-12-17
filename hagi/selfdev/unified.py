@@ -535,9 +535,8 @@ class Unified:
         # не той, что сохранена). selection_ce остаётся для справки.
         _ph["train"] = round(time.perf_counter() - _tp, 1)  # длительность обучения (все повторы), с
         _tp = time.perf_counter()  # начало фазы адаптеров
-        ce = reps[-1].get("best_holdout_ce", 99)  # CE последнего повтора на отложенных данных (99, если ключа нет)
-        selection_ce = min(r.get("best_holdout_ce", 99)  # минимальная CE по повторам (справочно)
-                           for r in reps)  # по каждому итогу r
+        ce = (reps[-1] if reps else {"best_holdout_ce": 99}).get("best_holdout_ce", 99)  # CE последнего повтора на отложенных данных (99 = нет ключа); нет повторов (доказанный отрицательный сертификат) — CE не измерялась: раньше IndexError
+        selection_ce = min((r.get("best_holdout_ce", 99) for r in reps), default=99)  # минимальная CE по повторам (справочно); пусто — 99
         # Доменные адаптеры. Свежий адаптер — точное тождество (B=0), поэтому путь
         # модели не меняется; обучается адаптер только на новом домене.
         # Адаптеры включены ВСЕГДА (все функции по умолчанию; свежий адаптер —
@@ -901,7 +900,7 @@ class Unified:
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
             "j3": entry.get("j3"),  # три валюты цели в явном виде (диагностика, без свёртки)
             "phases": {**_ph, "repair": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, ремонт)
-            "train_steps": {k: v for k, v in reps[-1].items() if k.startswith("sec_")},  # время шагов обучения и замеров CE внутри train_guarded, с
+            "train_steps": ({k: v for k, v in reps[-1].items() if k.startswith("sec_")} if reps else {}),  # нет повторов — пусто  # время шагов обучения и замеров CE внутри train_guarded, с
             "seconds": round(time.perf_counter() - t0, 1),  # длительность: round(t_конца − t0, 1)
         }
 
