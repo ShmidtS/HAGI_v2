@@ -602,6 +602,7 @@ class Unified:
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
             and (old_ce_post > old_ce_pre * 1.25  # ... и CE_после > 1.25·CE_до (среднее) ...
                  or self._worst_exceeds(pre_layout, source, _post_vec)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)
+        self._fiber_prefit = None  # волокно этого домена ещё не подогнано (сброс на приём)
         _cb = entry.get("ce_before"); _ca = ce if (reps and (reps[-1] or {}).get("best_holdout_ce", 99) != 99) else None; self._admit_gain = (None if (_cb is None or _ca is None) else float(_cb) - float(_ca))  # выигрыш ствола над fallback (O21)
         repair = self._repair_forgetting(source, old_ce_pre, incumbent_state, old_vec_pre)  # ремонт забывания переучиванием старых байт (со скаляром и вектором CE до обучения)
         if repair["rounds"]:  # были раунды ремонта
@@ -620,8 +621,8 @@ class Unified:
             _lim = (_gF - _gT) if (_gF is not None and _gT is not None) else _tp[3]  # порог: точный gF − gT, иначе верхняя оценка
             _rej = bool(_tp[0] > _lim)  # вред старым выше точного порога
             self._worst_decision = {"gate": "two_pass", "pass": 2, "verdict": ("reject" if _rej else "accept"), "growth": _tp[0], "growth_name": _tp[1], "gFlo_minus_gT": _tp[2], "gFhi_minus_gT": _tp[3], "gF_exact": _gF, "gT": _gT}  # журнал: цена зоны измерима
-            if _rej: regression = True  # откатить приём (общий путь)
-            elif _fib2 is not None: self.fibers[source] = _fib2; entry["ce"] = _gF; entry["accept_via"] = "fiber"  # принять с волокном
+            if _fib2 is not None: self.fibers[source] = _fib2; entry["ce"] = _gF; self._fiber_prefit = source  # волокно подогнано во втором проходе (ревью 21zz-K): строка FIBER_ON_ROLLBACK не повторяет подгонку
+            if _rej: regression = True  # откатить приём (общий путь; волокно уже в банке — знания сохранятся)
 
         old_ce = old_ce_post if old_ce_post is not None else old_ce_pre  # итоговая old_ce: после, если измерена, иначе до
         worst_info: dict = {"worst_growth": None, "worst_name": None, "mean_gate_blind": False, "worst_after": getattr(self, "_worst_after", None)}  # диагностика наихудшего домена
@@ -750,7 +751,9 @@ class Unified:
                 fib = self._gate_fiber(source, data, entry)  # кандидат в волокно (ствол не меняется); None — не прошёл гейт
                 if fib is not None:  # волокно полезно на невиденных байтах — сертифицированно
                     self.fibers[source] = fib  # принять в банк
-            elif rolled_back and FIBER_ON_ROLLBACK and len(data) >= 4096:  # домен откатан гейтом вреда: выученное спасти волокном (ствол уже откатан — вред старым 0)
+            elif rolled_back and getattr(self, "_fiber_prefit", None) == source and source in (self.fibers or {}):  # ствол откатан, но волокно уже подогнано и сертифицировано вторым проходом (ADMIT_FALLBACK): домен жив со своим волокном
+                entry["accept_via"] = "fiber"; entry["rolled_back"] = False; rolled_back = False  # знания — вне ствола
+            elif rolled_back and FIBER_ON_ROLLBACK and len(data) >= 4096 and getattr(self, "_fiber_prefit", None) != source:  # волокно уже подогнано вторым проходом (ADMIT_FALLBACK) — не повторять  # домен откатан гейтом вреда: выученное спасти волокном (ствол уже откатан — вред старым 0)
                 fib = self._gate_fiber(source, data, entry, sampled=True)  # сертификат выборочной EB (клип неприменим при n ~ 625)
                 if fib is not None:  # волокно сертифицировано на отложенной части
                     self.fibers[source] = fib  # принять в банк: домен жив со своим волокном
@@ -843,7 +846,9 @@ class Unified:
         merge = self._merge_small_domains() if (self.MERGE and self.MERGE_EVERY > 0 and self._shrink_i % self.MERGE_EVERY == 0) else {"status": "SKIP", "reason": "off"}  # слияние мелких доменов (везде: и при откате — книга та же)
         entry["merge"] = merge  # итог слияния
         shrink = self._maybe_shrink(source) if (not rolled_back and self.SHRINK and (self._shrink_i - 1) % self.SHRINK_EVERY == 0) else {"status": "SKIP", "reason": "every"}  # самооптимизация размера: исключить блок роста, если экономия параметров окупает сертифицированный проигрыш CE
+        fiber_top = self._fiber_top_victims() if (self.FIBER_TOP > 0 and self._shrink_i % self.FIBER_TOP_EVERY == 0) else {"status": "SKIP"}  # O28: волокна топ-жертв — улучшение CE доменов (Σ 27 nat на 19), не защита (O30)
         entry["shrink"] = shrink  # итог сокращения
+        if fiber_top.get("status") == "RAN": entry["fiber_top"] = fiber_top  # итог прохода волокон топ-жертв (O28)
         # Три валюты цели (MDLThreeCurrency: L_pred + λ_M·C_state + λ_R·R_protected) — ТОЛЬКО ЗАПИСЬ, решения не меняет.
         # Мосты в наты: λ_M = ADMIT_MEM_COST (цена памяти при приёме блока) есть; λ_R (цена риска защищаемых задач)
         # НЕ задан — свёртку не делаем, храним каждую валюту в её единицах. По книге (309 принятых приёмов):
@@ -1163,6 +1168,8 @@ class Unified:
     MERGE_TARGET_BYTES = int(os.environ.get("HAGI_MERGE_TARGET", "65536"))  # целевой размер составного домена
     MERGE_EVERY = int(os.environ.get("HAGI_MERGE_EVERY", "1"))  # период (приёмов); 0 — выключено
     DEDUP_EXACT = os.environ.get("HAGI_DEDUP_EXACT", "1") == "1"  # точный дубль живого домена (тот же отпечаток байтов) не принимается: без обучения, без записи, без роста параметров
+    FIBER_TOP = int(os.environ.get("HAGI_FIBER_TOP", "0"))  # O28: сколько топ-жертв (по числу событий worst_name) получить волокно без шага ствола; 0 — выключен
+    FIBER_TOP_EVERY = int(os.environ.get("HAGI_FIBER_TOP_EVERY", "20"))  # период (приёмов) прохода защиты
     SHRINK_EVERY = int(os.environ.get("HAGI_SHRINK_EVERY", "8"))  # период проверки сокращения (приёмов)
     SHRINK = True  # самооптимизация размера: сокращение глубины по MDL-сертификату (всегда включено)
     ANCHOR_GATE = os.environ.get("HAGI_ANCHOR_GATE", "1") == "1"  # гейт по опоре (включён): прирост CE старого домена считается от его CE при приёме (gate_anchor), а не от «до этого приёма» — видит накопление за много приёмов; только домены с опорой
@@ -1517,6 +1524,27 @@ class Unified:
             self.domains.pop(n, None)  # из книги
         self._last_vec = None  # раскладка изменилась
         return rec  # итог
+
+    def _fiber_top_victims(self) -> dict:  # O28: волокна для топ-жертв без шага ствола — улучшение CE доменов книги (защитой не является: O30)
+        """Для доменов с измеренным ce и без защиты (accept_via пуст): _gate_fiber(sampled=True) — сертификат выборочной EB;
+        сертифицированные — в банк волокон, accept_via = fiber, CE домена = ствол ⊕ волокно. Замер 17.12 (снимок 78031110cb15):
+        19/20 сертифицированы, Σ выигрыша CE 27.1 nat, 998 с, ~4.9 К параметров на волокно."""
+        import collections  # счётчик
+        cnt = collections.Counter(v.get("worst_name") for v in self.domains.values() if isinstance(v, dict) and v.get("worst_name"))  # жертвы по числу событий
+        done, tried = [], []  # сертифицированные, попытки
+        for nm in [n for n, _ in cnt.most_common(self.FIBER_TOP)]:  # по топу
+            e = self.domains.get(nm) or {}  # запись домена
+            if not isinstance(e, dict) or e.get("ce") is None or e.get("accept_via") or nm in (self.fibers or {}): continue  # нет знания / уже защищён / уже с волокном
+            try: data = self._domain_bytes(nm, e)  # байты
+            except Exception: continue  # нет байтов (дыра книги)
+            if len(data) < 4096: continue  # коротко
+            try: fib = self._gate_fiber(nm, data, e, sampled=True)  # сертификат волокна (ствол не меняется)
+            except Exception: fib = None  # не сертифицировано
+            tried.append(nm)  # попытка
+            if fib is None: continue  # не прошло
+            self.fibers[nm] = fib; e["accept_via"] = "fiber"; e["ce"] = self._fiber_ce(data, fib); e["fiber_top"] = True  # принять волокно: знания домена — вне ствола
+            done.append(nm)  # успешно
+        return {"status": "RAN", "tried": len(tried), "certified": len(done), "domains": done[:20]}  # итог
 
     def _maybe_shrink(self, source: str) -> dict:  # самооптимизация размера (сокращение глубины)
         """Модель сама уменьшает свой размер: для каждого блока роста i>=1 — проба «блок выключен»
