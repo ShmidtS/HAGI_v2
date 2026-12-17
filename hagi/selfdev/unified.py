@@ -602,6 +602,7 @@ class Unified:
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
             and (old_ce_post > old_ce_pre * 1.25  # ... и CE_после > 1.25·CE_до (среднее) ...
                  or self._worst_exceeds(pre_layout, source, _post_vec)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)
+        _cb = entry.get("ce_before"); _ca = ce if (reps and (reps[-1] or {}).get("best_holdout_ce", 99) != 99) else None; self._admit_gain = (None if (_cb is None or _ca is None) else float(_cb) - float(_ca))  # выигрыш ствола над fallback (O21)
         repair = self._repair_forgetting(source, old_ce_pre, incumbent_state, old_vec_pre)  # ремонт забывания переучиванием старых байт (со скаляром и вектором CE до обучения)
         if repair["rounds"]:  # были раунды ремонта
             old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после ремонта (контракт подмены)
@@ -1173,6 +1174,7 @@ class Unified:
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
+    ADMIT_FALLBACK = os.environ.get("HAGI_ADMIT_FALLBACK", "0") == "1"  # допуск ствола по сравнению с fallback (O21; 0 — выключен, A/B против контроля и WORST_ACCEPT)
     WORST_ACCEPT = float(os.environ.get("HAGI_WORST_ACCEPT", "0"))  # потолок прироста CE наихудшего старого домена после ремонта (nat), без радиуса (21zz-J; 0 — выключен; A/B {∞, 1.0})
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
@@ -2598,6 +2600,10 @@ class Unified:
         if self.WORST_ACCEPT > 0 and grow > self.WORST_ACCEPT:  # 21zz-J (P0): жёсткий потолок остаточного вреда без радиуса — 134 принятых приёма с worst > 1 nat (Σ 255 выше допуска), ремонт не снял (R ≈ 0.09)
             self._worst_decision = {"gate": "worst_accept", "growth": float(grow), "growth_name": str(_nm), "accept": self.WORST_ACCEPT}  # причина отката
             return True  # откат
+        if self.ADMIT_FALLBACK:  # O21 (admit_trunk_eq_min): ствол оправдан ⟺ вред старым ≤ выигрышу ствола над fallback (ce_before − ce_after домена); универсального порога нет — фиксированный A либо пропускает вредный ствол, либо отталкивает выгодный (ns_1276)
+            _g = float(getattr(self, "_admit_gain", 0.0) or 0.0)  # выигрыш ствола на новом домене (нат): ce_before − holdout ce после приёма
+            self._worst_decision = {"gate": "admit_fallback", "growth": float(grow), "growth_name": str(_nm), "gain": _g}  # диагностика
+            return grow > max(0.0, _g)  # вред старым больше выигрыша — откат
         if not self.WORST_GATE_MARGIN:  # точечное сравнение (как прежде)
             return grow > self.WORST_TOL_ROLLBACK  # превышен допуск
         from hagi.base.trunk_ops import paired_margin_eb  # доказуемый радиус разности: эмпирический Бернстайн
