@@ -1396,8 +1396,9 @@ class HagiOptimalLM:
         def mixed_loss(lg: t.Tensor, by: t.Tensor, starts: np.ndarray) -> t.Tensor:  # потеря смеси: W·p_нейро + (1 − W)·p_симв на верном байте
             if mix_w >= 1.0:  # смесь выключена — как прежде
                 return t.nn.functional.cross_entropy(lg.reshape(-1, self.VOCAB), by.reshape(-1))  # ошибка нейрона
-            by_np = by.detach().cpu().numpy(); ps = np.empty((batch, seq_len), dtype=np.float64)  # цели и вероятности символьной части
-            for bi, s_ in enumerate(starts.tolist()):  # по потокам (у каждого свой символьный предиктор и своя история)
+            by_np = by.detach().cpu().numpy(); nb = lg.shape[0]; ps = np.empty((nb, seq_len), dtype=np.float64)  # цели и вероятности символьной части (nb — фактический размер батча lg: полный или половинный)
+            for bi, s_ in enumerate(starts.tolist()[:nb]):  # по потокам (у каждого свой символьный предиктор и своя история)
+                while len(mix_st["P"]) <= bi: mix_st["P"].append(None); mix_st["pos"].append(-1)  # индекс потока (половинный батч может быть шире исходного списка)
                 P = mix_st["P"][bi]  # предиктор потока
                 if P is None or mix_st["pos"][bi] != s_:  # первый шаг или поток оборвался (новый старт): прогреть историей до старта
                     P = mix_st["P"][bi] = MirrorHedgeStreamPredictor(None)  # только символьные эксперты
