@@ -4,15 +4,8 @@
 Столбцы: «Пункт теории» — что сверяется; «Код» — в «в коде» якоря `файл::имя` (заполнен всегда); в «измерено — не принято» — коммит замера/удаления либо причина, почему код оставлен; «Статус» — суть без повторения путей. В «не применимо» столбца «Код» нет.
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 Переизмерение 18.12 на снимке книги ed04e64aaf20: все якоря проверены по HEAD (сводка в разделе «измерено — не принято»).
-| Archiver: предиктор кодера/декодера одним путём, graph на GPU | `hagi/models/archiver.py::_make_predictor` (HAGI_ARCHIVE_GRAPH = 1), `hagi/models/optimal_lm.py::_spike_k_default` | HAGI_ARCHIVE_GRAPH = 1; eta предиктора = HEDGE_ETA |
-| Цикл приёма: эпохи на кусок, текстовая диета, sandbox | `scripts/neuro_symbolic_cycle.py::CYCLE_EPOCHS` (4), `scripts/neuro_symbolic_cycle.py::TEXT_ONLY` (1), `scripts/neuro_symbolic_cycle.py` (HAGI_SANDBOX_EVERY = 1) | CYCLE_EPOCHS = 4, TEXT_ONLY = 1, HAGI_SANDBOX_EVERY = 1 |
-| Selftrace: безопасные правки автотестом в подпроцессе | `hagi/selfdev/selftrace.py` (HAGI_SELFTRACE_EVERY = 24) | HAGI_SELFTRACE_EVERY = 24 |
-| Выводимый шаг γ* = 1/L (HAGI_DERIVED_LR): L измеряется всегда, применяется только при флаге | `hagi/models/lm.py::ByteLM.train_guarded` (HAGI_DERIVED_LR = 0) | DERIVED_LR = 0; last_derived_lr пишется в отчёт |
-| Модель lm.py (ARCH = hnet): TRAIN_BATCH, TRAIN_LR; резервный путь обучения тела | `hagi/base/config.py::TRAIN_BATCH` (64), `hagi/base/config.py::TRAIN_LR` (0.001), `hagi/base/config.py::STATE_FORMAT` (hagi-state), `hagi/models/lm.py` (HAGI_HIDDEN = 48, HAGI_HEADS = 2) | живой путь — Unified.ARCH = optimal; train_guarded читает config.TRAIN_LR / TRAIN_BATCH |
-| Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
-| Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (343)
+## в коде (344)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -359,6 +352,13 @@
 | Hagi/Benchmarks/QuarticWitness.lean — сквозной свидетель: два продуктивных шага на нелинейной цели | `hagi/models/optimal_lm.py::certified_step`, `scripts/arch_bench.py` | два шага — certified_step подряд в train_optimal; бенч — arch_bench |
 | Hagi/Information/MixtureCoding.lean — сжатие смесью экспертов: регрет-форма | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor`, `hagi/models/optimal_lm.py::HEDGE_ETA` (0.05), `hagi/models/optimal_lm.py::HEDGE_CLIP` (10.0) | смесь экспертов — MirrorHedge (η = 0.05, клип 10); кодирования смесью в коде нет |
 | Hagi/Information/BitsBackPerm.lean — bits-back на порядке взаимозаменяемых нейронов | `hagi/models/optimal_lm.py::grow_width` | расширение ширины нулями (grow_width); bits-back кодирования в коде нет |
+| Archiver: предиктор кодера/декодера одним путём, graph на GPU | `hagi/models/archiver.py::_make_predictor` (HAGI_ARCHIVE_GRAPH = 1), `hagi/models/optimal_lm.py::_spike_k_default` | HAGI_ARCHIVE_GRAPH = 1; eta предиктора = HEDGE_ETA |
+| Цикл приёма: эпохи на кусок, текстовая диета, sandbox | `scripts/neuro_symbolic_cycle.py::CYCLE_EPOCHS` (4), `scripts/neuro_symbolic_cycle.py::TEXT_ONLY` (1), `scripts/neuro_symbolic_cycle.py` (HAGI_SANDBOX_EVERY = 1) | CYCLE_EPOCHS = 4, TEXT_ONLY = 1, HAGI_SANDBOX_EVERY = 1 |
+| Selftrace: безопасные правки автотестом в подпроцессе | `hagi/selfdev/selftrace.py` (HAGI_SELFTRACE_EVERY = 24) | HAGI_SELFTRACE_EVERY = 24 |
+| Выводимый шаг γ* = 1/L (HAGI_DERIVED_LR): L измеряется всегда, применяется только при флаге | `hagi/models/lm.py::ByteLM.train_guarded` (HAGI_DERIVED_LR = 0) | DERIVED_LR = 0; last_derived_lr пишется в отчёт |
+| Модель lm.py (ARCH = hnet): TRAIN_BATCH, TRAIN_LR; резервный путь обучения тела | `hagi/base/config.py::TRAIN_BATCH` (64), `hagi/base/config.py::TRAIN_LR` (0.001), `hagi/base/config.py::STATE_FORMAT` (hagi-state), `hagi/models/lm.py` (HAGI_HIDDEN = 48, HAGI_HEADS = 2) | живой путь — Unified.ARCH = optimal; train_guarded читает config.TRAIN_LR / TRAIN_BATCH |
+| Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
+| Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
 ## измерено — не принято (131)
 
@@ -999,6 +999,7 @@
 | Hagi/Autonomy/TTTMatrixStability, Hagi/Growth/PlasticityLedger, Hagi/Information/LabelCache, Hagi/Semantics/XorConjugate, Hagi/Ensemble/CenteredGap, Hagi/Challenge/MasterChallengeV3, Hagi/Runtime/TwoCutoffAccum, Hagi/Runtime/ControllerGates | в коде отсутствует: TTTMatrix, PlasticityLedger, LabelCache, XorConjugate, ControllerGates — 0 вхождений в hagi/, scripts/ |
 | Hagi/System (GrowthAdapter, GrowthStateViews, UnifiedStep, GrowthStateRecompute), Hagi/Architecture (OrthoInjection, SpaceDecoupling) | в коде отсутствует: GrowthState, UnifiedStep — 0 вхождений в hagi/, scripts/; рост — Unified._maybe_grow, волокно — CortexFiber |
 | scripts/*.lean (AllAxiomCheck, NamePool, TrivialLint, inventory) | служебные файлы сборки Lean, теорем нет |
+
 
 
 
