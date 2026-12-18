@@ -104,9 +104,9 @@
 | CE safe-step (CEDescent, CEChain, BatchCEDescent ) | `hagi/models/optimal_lm.py::certified_step` | CE safe-step (CEDescent, CEChain, BatchCEDescent |
 | Adaptive step (AdaptiveMajorizer) | `hagi/models/optimal_lm.py::certified_step` | AdaptiveMajorizer: аргмин мажоранты подбирается адаптивно (бисекция по производной и перепроверка в 3 точках); _adaptive_step в мёртв |
 | GPM/snap/grow-адмиссия (Continual, GrowSnap ) | `hagi/selfdev/unified.py` | GPM/snap/grow-адмиссия (Continual, GrowSnap): snap_rational и snap_obj_bound мертвы, механизм на живом пути — (admissionMargin, вето опоры, снимки для отката) и update_gpm_bases |
-| classify_hold (байт-шум = RANDOM, периодические законы) | `hagi/invent/diagnosis.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): — классификация домена как байтовый шума (RANDOM) или периодического закона |
+| classify_hold (байт-шум = RANDOM, периодические законы) | `hagi/invent/diagnosis.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): классификация домена как байтовый шума (RANDOM) или периодического закона |
 | basis_out_period (перебор 32 896 пар) | `hagi/invent/invention.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): и — перебор базиса с периодическими законами |
-| invent_multi (поиск периода, P=3..8) | `hagi/invent/invention_multi.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): — поиск периода P = 3..8 |
+| invent_multi (поиск периода, P=3..8) | `hagi/invent/invention_multi.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): поиск периода P = 3..8 |
 | compile_factored_gf2 (adder, mul) | `hagi/data/skill_engine.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): ( compile_optimal — метод ProofCarryingANFLearner,:640) — компиляция GF(2)-схем (adder, mul) |
 | ExactBypass (CE=0 на PROVEN-покрытии) | `hagi/selfdev/unified.py` | ExactBypass: маршрут PROVEN_EXACT в (:2897-2906) заполняется символьной половиной (ingest_symbolic, unified_ingest —, которая идёт в реальном цикле (HAGI_SYMBOLIC=1)) |
 | Позиции пар в потоке (стратификация invent_multi) | `hagi/invent/invention_multi.py` | живой путь (символьная половина, HAGI_SYMBOLIC=1 по умолчанию с 3a71e39): Позиции пар в потоке: стратификация внутри ( |
