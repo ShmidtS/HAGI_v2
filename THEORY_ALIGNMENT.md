@@ -7,6 +7,9 @@
 | Archiver: предиктор кодера/декодера одним путём, graph на GPU | `hagi/models/archiver.py::_make_predictor` (HAGI_ARCHIVE_GRAPH = 1), `hagi/models/optimal_lm.py::_spike_k_default` | HAGI_ARCHIVE_GRAPH = 1; eta предиктора = HEDGE_ETA |
 | Цикл приёма: эпохи на кусок, текстовая диета, sandbox | `scripts/neuro_symbolic_cycle.py::CYCLE_EPOCHS` (4), `scripts/neuro_symbolic_cycle.py::TEXT_ONLY` (1), `scripts/neuro_symbolic_cycle.py` (HAGI_SANDBOX_EVERY = 1) | CYCLE_EPOCHS = 4, TEXT_ONLY = 1, HAGI_SANDBOX_EVERY = 1 |
 | Selftrace: безопасные правки автотестом в подпроцессе | `hagi/selfdev/selftrace.py` (HAGI_SELFTRACE_EVERY = 24) | HAGI_SELFTRACE_EVERY = 24 |
+| Выводимый шаг γ* = 1/L (HAGI_DERIVED_LR): L измеряется всегда, применяется только при флаге | `hagi/models/lm.py::ByteLM.train_guarded` (HAGI_DERIVED_LR = 0) | DERIVED_LR = 0; last_derived_lr пишется в отчёт |
+| Модель lm.py (ARCH = hnet): TRAIN_BATCH, TRAIN_LR; резервный путь обучения тела | `hagi/base/config.py::TRAIN_BATCH` (64), `hagi/base/config.py::TRAIN_LR` (0.001), `hagi/base/config.py::STATE_FORMAT` (hagi-state) | живой путь — Unified.ARCH = optimal; train_guarded читает config.TRAIN_LR / TRAIN_BATCH |
+| Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 
 ## в коде (240)
 
@@ -338,7 +341,7 @@
 | Lion.sgn/signStep | удалено (d614f0f) по A/B 18.12: HAGI_VEC_OPT=lion, LION_LR | A/B на живом train_optimal, снимок ed04e64aaf20, n=3 (ns_1722, ns_1650, ns_1276), шаги 165/165: Δ CE нового +0.093 ± 0.026 (t = 3.5), хуже на 3/3 (+0.137, +0.046, +0.095); Δ worst старых +0.31 ± 0.33. ВРЕДИТ → удалён |
 | BitAlloc.lean жадный побитный перенос (e(b) = c/2^b) | в коде не было | по книге (111 записей ремонта, 7520 пар «квота байтов, выигрыш нат» из repair.rounds.per_domain принятых раундов): средний выигрыш на домен за раунд +0.0997 нат (медиана 0.0687), доля положительных 0.71, средняя отдача 1.84e−05 нат/байт. Зависимости выигрыша от числа байтов НЕТ: по квинтилям байтов средний выигрыш +0.76, +0.99, −0.24, −0.64, −0.38 нат (немонотонно), линейная модель R² = 0.018. Форма e(b) = c/2^b при b ~ 10³–10⁴ даёт нуль и противоречит наблюдаемому +0.1 нат — к этим масштабам неприменима. Оценка смешанная: квоты назначаются водонапорением (больше байтов — более забытым доменам), независимой вариации b в книге нет, поэтому режим HAGI_REPAIR_SHARE = "greedy" строить не на чем. Внедрение не делалось |
 | TO-CODE 19h/19i/19j период реплея, декомпозиция забывания | оставлено — _replay_quotas в живом пути, переизмерено по 626 доменам | Период реплея как функция возраста (19h/19i/19j): переизмерено по 626 живым доменам — забывание от опоры не растёт с возрастом (+0.37 ната при возрасте до 100 приёмов, +0.38 при 800+); период по времени к книге не применим |
-| TO-CODE 20o/20p ε-старт query-строк | оставлено — GROW_EPS_W в живом пути | 20o/20p ε-старт query-строк: замер — GROW_EPS_W=0.06 даёт max/Δlogit/ 8.74e-3 (порог 1e-2, запас 14%), при 0 — 1.9e-6; прогноз подтверждён, правка отменена |
+| TO-CODE 20o/20p ε-старт query-строк | оставлено — GROW_EPS_W в живом пути, `hagi/base/trunk_ops.py::LowRankAdapter` (HAGI_ASYM_EPS = 1e-3) | 20o/20p ε-старт query-строк: замер — GROW_EPS_W=0.06 даёт max/Δlogit/ 8.74e-3 (порог 1e-2, запас 14%), при 0 — 1.9e-6; прогноз подтверждён, правка отменена |
 | 20cb/20cd σ-допуск шага storm_step | в коде не было | 20cb/20cd σ-допуск шага storm_step: дословный перенос отклонил 216 из 216 шагов; по книге посылка сдвига выполнена в 38569 из 615659 пар (6.3%), TO-CODE 21g — около 4% |
 | storm_step_dir, storm_step_dir_smul (STORM вдоль произвольного направления) | в коде не было | STORM вдоль произвольного направления: та же посылка hd, что у storm_step — дословный перенос отклонил 216 из 216 шагов; по книге посылка сдвига выполнена в 6.3% пар (38569/615659); STORM-момент удалён |
 | Калибровка κ в STORM | в коде не было | Калибровка κ в STORM: посылка при κ=1 выполнена примерно на 4% пар (TO-CODE 21g), по книге shift_ok 6.3% (38569/615659); живое отношение около 2.7 |
@@ -824,6 +827,7 @@
 | Model/BYOL bl=1-cosS | перезамер 18.12: 1 − cos ∈ [0.054, 1.970] ⊂ [0, 2] на 20000 пар — верно |
 | O64: gpm_quant_then_project_invariant — проекция после квантования сохраняет инвариантность на span(U); проекция до квантования ломает | квантование в обучении не применяется: quantize_model вызывается из unified.py (замер кривой размера) и selftrace.py; HybridMuonAdamW применяет _proj_out к p.grad и к delta, квантования в шаге нет |
 | O65: xor_synergy_mi, discover_spectral_lags — выбор лагов по избыточной синергии XOR, F_bias, матрица интерференции I_ij | в коде отсутствует: discover_spectral_lags, xor_synergy, F_bias, WaterFilling — 0 вхождений в hagi/, scripts/ |
+
 
 
 
