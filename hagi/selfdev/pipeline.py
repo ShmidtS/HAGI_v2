@@ -318,7 +318,7 @@ def unified_ingest(u, source: str, data: bytes, epochs: int = 200,  # модел
                  replay_cap=replay_cap)  # с пределом повтора
     r.setdefault("phases", {})["neural"] = round(_time.perf_counter() - _t0, 1)  # длительность нейронной половины, с
     _t1 = _time.perf_counter()  # начало символьной половины
-    if not config.symbolic_enabled():  # символьная фаза выключена (по умолчанию «0»)
+    if not config.symbolic_enabled():  # символьная фаза выключена (HAGI_SYMBOLIC=0)
         r["symbolic"] = None  # символьной части нет
         return r  # вернуть результат приёма
     registry_before = sum(len(v) for v in  # число законов во всех доменах реестра до символьной фазы

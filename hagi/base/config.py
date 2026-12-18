@@ -73,7 +73,7 @@ def arch() -> str:
 
 def symbolic_enabled() -> bool:
     """Включена ли символьная фаза: HAGI_SYMBOLIC == "1"."""
-    return os.environ.get("HAGI_SYMBOLIC", "0") == "1"  # сравнение с "1"
+    return os.environ.get("HAGI_SYMBOLIC", "1") == "1"  # по умолчанию включена: модель нейро-символьная  # сравнение с "1"
 
 
 
