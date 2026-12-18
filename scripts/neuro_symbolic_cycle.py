@@ -219,7 +219,7 @@ def main() -> None:
                             reply.append( "learned: raw critique " "stream " + str(len(raw)) + "B (buffered to 64K domain)" )  # строка ответа: изучен поток критики # ...длиной len(raw) # ...байтов
                             print( "    [chat] " + chat_file.stem + ": critique stream " + str(len(raw)) + "B", flush=True, )  # печать имени сообщения # ...изучен поток критики # ...длиной len(raw) байтов
                             ( inbox / ( chat_file.stem + ".reply" ) ).write_text( chr(10).join(reply), encoding="utf-8" )  # файл ответа <имя>.reply в каталоге ящика # записать # строки ответа через перевод строки
-                            chat_file.unlink()  # удалить обработанное сообщение
+                            chat_file.unlink(missing_ok=True)  # удалить обработанное сообщение (файл мог исчезнуть между glob и unlink — гонка с производителем; .reply уже записан)
                             continue  # следующее сообщение
                         u.learn_from_dialog( msg, name=dom )  # выучить диалог как домен dom
                         dom_ce = u.domains.get(dom, {}).get( "ce" )  # CE домена диалога или None
@@ -234,7 +234,7 @@ def main() -> None:
                         _tb.print_exc()  # полный стек в stderr (cycle_err_*.log)
                     reply_path = inbox / ( chat_file.stem + ".reply" )  # путь файла ответа
                     reply_path.write_text( chr(10).join( reply ), encoding="utf-8", )  # записать строки ответа через перевод строки # в кодировке UTF-8
-                    chat_file.unlink()  # удалить обработанное сообщение
+                    chat_file.unlink(missing_ok=True)  # удалить обработанное сообщение (гонка с производителем: отсутствие файла — не ошибка, ответ уже записан)
         except Exception:  # ящик необязателен
             pass  # ящик сообщений не обязателен — ошибка игнорируется
   # итог синтезатора законов для этого куска
