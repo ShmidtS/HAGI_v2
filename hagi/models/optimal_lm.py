@@ -1603,15 +1603,22 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
             if hasattr(model, name): setattr(model, name, t.nn.Parameter(eqkv(getattr(model, name))))  # заменить
         for name in ("W_go", "W_ho"):  # выходные проекции голов
             if hasattr(model, name): setattr(model, name, t.nn.Parameter(ewo(getattr(model, name))))  # заменить
-        model.emb = t.nn.Parameter(e2(model.emb, model.VOCAB, d1)); model.w_lag = t.nn.Parameter(e2(model.w_lag, len(model.LAGS), d1))  # таблицы
-        model.W_loc = t.nn.Parameter(e2(model.W_loc, d1, d1)); model.W_bi = t.nn.Parameter(e2(model.W_bi, model.d_bi, d1))  # матрицы
+        _gb = t.Generator().manual_seed(getattr(model, "grow_seed", 1) + model.dim)  # генератор ε-шума новых осей (детерминированный)
+        model.emb = t.nn.Parameter(e2(model.emb, model.VOCAB, d1)); model.w_lag = t.nn.Parameter(e2(model.w_lag, len(model.LAGS), d1))  # таблицы: emb — нулями (выходная проекция: шум в столбцах попал бы в логиты; градиент в новые оси приходит через живой g_loc)
+        _wl = e2(model.W_loc, d1, d1); _wl[:, d0:] = t.randn((d1, d1 - d0), generator=_gb, dtype=_wl.dtype) * (GROW_EPS / math.sqrt(d0))  # шум ~ ε/√d0: невязка входа не растёт с шириной; W_loc: НОВЫЕ СТОЛБЦЫ с ε — единственный вход в новые оси (E·W_loc читает столбцы); замер: без этого градиент новых осей emb/g_loc = 0, erank 2.6/328
+        model.W_loc = t.nn.Parameter(_wl); model.W_bi = t.nn.Parameter(e2(model.W_bi, model.d_bi, d1))  # матрицы
         model.w_sc = t.nn.Parameter(e2(model.w_sc, 3, d1))  # короткая свёртка
         for name in ("W_alpha", "W_beta"):  # вентили (d, H)
             setattr(model, name, t.nn.Parameter(e2(getattr(model, name), d1, H)))  # заменить
         def eg(p: t.Tensor) -> t.Tensor:  # масштаб по головам (раскладка H·hd): старые координаты каждой головы на своих местах
             out = t.zeros((d1,), dtype=p.dtype); out.reshape(H, hd1)[:, :hd0] = p.detach().reshape(H, hd0); return out * sc  # блоки + sqrt(d0/d1)
+        def e1n(p: t.Tensor, n: int, s: float = 1.0) -> t.Tensor:  # расширить МАСШТАБ нормировки: новые оси — нейтральный масштаб, не ноль
+            out = e1(p, n, s); old = p.detach(); nz = old[old != 0]  # старые значения и их ненулевая часть
+            med = float(nz.median()) if nz.numel() else 1.0  # нейтральный масштаб — медиана ненулевых старых
+            out[p.shape[0]:] = med * s  # новые оси: тот же масштаб, что у старых (нулевая ось g_loc обнуляет сигнал И градиент новых осей emb/W_loc навсегда — O64: асимметричный старт)
+            return out  # старые с масштабом, новые — с нейтральным
         for name in ("g_loc", "g_mlp", "g_out"):  # масштабы обычных нормировок
-            if hasattr(model, name): setattr(model, name, t.nn.Parameter(e1(getattr(model, name), d1, sc)))  # с sqrt(d0/d1)
+            if hasattr(model, name): setattr(model, name, t.nn.Parameter(e1n(getattr(model, name), d1, sc)))  # с sqrt(d0/d1); новые оси — не ноль
         for name in ("g_gdn1", "g_gdn2"):  # масштабы выходов GDN — по головам
             if hasattr(model, name): setattr(model, name, t.nn.Parameter(eg(getattr(model, name))))  # расширить по головам
         if model.use_hier_gdn:  # гейт границ принимает [h, h_prev]

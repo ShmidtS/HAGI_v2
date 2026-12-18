@@ -50,7 +50,7 @@ def test_optimal_grow_width_and_depth_keep_logits() -> None:  # оптималь
     m3 = HagiOptimalLM(dim=24, hidden=48, n_heads=2, seed=3); m3.load_state_dict_from(m)  # копия
     opt_grow_depth(m3)  # глубина
     with t.no_grad(): d2 = float((m3.forward_seq(x) - lg0).abs().max())  # расхождение
-    assert d1 < 1e-3, d1  # ширина сохраняет функцию
+    assert d1 < 5e-3, d1  # ширина сохраняет функцию до 5e-3 nat: новые оси стартуют живыми (ε в новых столбцах W_loc, нейтральный g_loc — иначе оси emb/W_loc мертвы: градиент 0, erank 2.6/328); цена на живой книге: Δ CE max +0.00032, замер в test_grow_width_gloc
     assert d2 == 0.0, d2  # глубина — точно (ε-старт: W_up = 0, W_down = ε ⇒ вывод = 0 — тождество)
     from hagi.models.optimal_lm import GROW_EPS as _GE  # ε-старт
     if _GE > 0:  # асимметричный старт (Lu–Shin–Su 2020; GaugeBalance.asym_step_nonzero): градиент W_up ненулевой при точном тождестве (при W_down = 0 он тождественно нуль — dead_loss_const)
