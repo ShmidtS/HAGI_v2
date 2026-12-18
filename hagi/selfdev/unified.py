@@ -1192,6 +1192,8 @@ class Unified:
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
     PAIRED_MIGRATE_PER_CALL = int(os.environ.get("HAGI_PAIRED_MIGRATE", "32"))  # сколько доменов за вызов перевести на парную опору (вектор на полной сетке)
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
+    REPAIR_TAIL_SHARE = float(os.environ.get("HAGI_REPAIR_TAIL_SHARE", "0.25"))  # доля окон ремонта на ХВОСТ домена (последние TAIL_BYTES): ремонт целался в виденное, хвост получал ≈ 10 из 256 окон (O50)
+    TAIL_BYTES = int(os.environ.get("HAGI_TAIL_BYTES", "16384"))  # длина хвоста (невиденный суффикс) для ремонта
     WORST_TAIL = int(os.environ.get("HAGI_WORST_TAIL", "1"))  # 1 — worst-гейт судит и по ХВОСТОВЫМ окнам наихудшего домена (O49–O51/21zz-P: все три механизма защиты меряют виденное, хвосты забываются на +0.68 nat)
     WORST_TAIL_WINDOWS = int(os.environ.get("HAGI_WORST_TAIL_WINDOWS", "48"))  # число хвостовых окон (при ≈163 окнах на домен ≈ 30 % длины; замер радиуса: n=16 → 1.62, 32 → 0.81, 48 → 0.54 — меньше 48 радиус не видит вред ≤ 1 nat)
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
@@ -1248,10 +1250,14 @@ class Unified:
             if len(d) < m.k + 64:  # короче контекста + 64 байта
                 continue  # пропустить
             _pos = rng.integers(0, len(d) - m.k - 1, 256)  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
+            _n_tail = int(256 * self.REPAIR_TAIL_SHARE) if (self.REPAIR_TAIL_SHARE > 0 and len(d) > self.TAIL_BYTES + m.k + 64) else 0  # окон на хвост: доля квоты, если хвост отделим
+            if _n_tail > 0: _pos[:_n_tail] = rng.integers(max(0, len(d) - self.TAIL_BYTES), len(d) - m.k - 1, _n_tail)  # квота ремонта на хвост — пропорционально вреду переносу, а не доле длины (21zz-P п. 3; хвост ≈ 8 % длины получал ≈ 8 % окон)
             if self.REPAIR_WORST_TARGETED and probe_post is not None and pre_vec is not None and len(probe_post) == len(pre_vec) and sample.index(name) == _wi:  # ХУДШИЙ домен: окна с наибольшим ухудшением (после − до), а не случайные
                 _d = np.asarray(probe_post[_wseg[0]:_wseg[1]]) - np.asarray(pre_vec[_wseg[0]:_wseg[1]])  # ухудшение по окнам гейта (срез худшего по имени)
                 _st = self._gate_window_starts(len(d), len(_d), m.k)  # начала окон гейта (та же сетка)
-                if len(_st) == len(_d): _pos = _st[np.argsort(-_d)[:max(64, 256 // 2)]]  # половину квоты — самым ухудшенным окнам
+                if len(_st) == len(_d):
+                    _k_top = max(64, (256 - _n_tail) // 2)  # квота на самые ухудшенные окна (виденное)
+                    _pos = np.concatenate([_pos[:_n_tail], _st[np.argsort(-_d)[:_k_top]], _pos[_n_tail:256 - _k_top]])[:256]  # хвост + ухудшенные гейтовые + случайные: всего 256
             X, y = self._windows(name, _pos)  # окна  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
             sets.append((X, y))  # добавить пару
         if not sets:  # ни одного пригодного домена
