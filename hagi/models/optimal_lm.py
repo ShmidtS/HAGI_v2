@@ -1042,7 +1042,6 @@ class HagiOptimalLM:
         rec = np.frombuffer(b, dtype=np.uint8, count=n * rl, offset=off).reshape(n, rl)  # (n, L+4): записи подряд
         d = CompactDict.from_records(L, np.ascontiguousarray(rec[:, :L]), rec[:, L].copy(), rec[:, L + 1:L + 3].copy().view(np.uint16).reshape(n), rec[:, L + 3] == 1)  # компактный словарь одним проходом (2 млн записей/2 с; прежде — поэлементно 300 с)
 
-        for _ in range(n): k = b[off:off + L]; pred, cnt = struct.unpack_from("<BH", b, off + L); dead = b[off + L + 3] == 1; d[k] = [pred, cnt, dead]; off += rl  # запись
         return d  # словарь
 
     def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
