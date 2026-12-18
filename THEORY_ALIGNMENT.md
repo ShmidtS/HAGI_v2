@@ -10,8 +10,9 @@
 | Выводимый шаг γ* = 1/L (HAGI_DERIVED_LR): L измеряется всегда, применяется только при флаге | `hagi/models/lm.py::ByteLM.train_guarded` (HAGI_DERIVED_LR = 0) | DERIVED_LR = 0; last_derived_lr пишется в отчёт |
 | Модель lm.py (ARCH = hnet): TRAIN_BATCH, TRAIN_LR; резервный путь обучения тела | `hagi/base/config.py::TRAIN_BATCH` (64), `hagi/base/config.py::TRAIN_LR` (0.001), `hagi/base/config.py::STATE_FORMAT` (hagi-state), `hagi/models/lm.py` (HAGI_HIDDEN = 48, HAGI_HEADS = 2) | живой путь — Unified.ARCH = optimal; train_guarded читает config.TRAIN_LR / TRAIN_BATCH |
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
+| Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (240)
+## в коде (242)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -255,6 +256,8 @@
 | DERIVED ранг скипа логитов (TO-CODE 39/40) | `hagi/models/optimal_lm.py::_derived_skip_rank`, `hagi/models/optimal_lm.py::HagiOptimalLM.__init__` (HAGI_SKIP_RANK) | auto: медиана DERIVED ранга по аудиту книги, нет аудита — 8 |
 | Spiking-порог модели | `hagi/models/optimal_lm.py::_spike_k_default` (HAGI_SPIKE_K)` | SPIKE_K = 3; «0» или пусто — выключено |
 | Bennett-мажоранта и пробное удлинение шага в certified_step | `hagi/models/optimal_lm.py::_BENNETT_MIX` (1), `hagi/models/optimal_lm.py::_BENNETT_DELTA` (0.1), `hagi/models/optimal_lm.py::_STEP_EXTEND_C` (0.25), `hagi/models/optimal_lm.py::_STEP_EXTEND_CLIP` (1.0)` | BENNETT_MIX = 1, BENNETT_DELTA = 0.1; удлинение — за HAGI_STEP_EXTEND = 0 |
+| Hagi/Unified/TrainBudget.lean: batchesPerEpoch, declaredSteps, buggySteps, buggySteps_le_tenth, buggySteps_lt — бюджет шагов epochs·⌈N/b⌉ (баг `epochs // 10` до d90720a) | `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` | total_steps = max(1, epochs · steps_ep); `epochs // 10` в hagi/, scripts/: 0 вхождений |
+| Hagi/Unified/UnifiedThreshold.lean: mdl_lambda, thr, gate, unified_gate_sound, unified_gate_bonf — допуск = EB-радиус (клип c·B) + λ_MDL·ΔB, λ_MDL = 8·ln 2/N | `hagi/selfdev/unified.py::Unified.MDL_PRICE`, `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_GATE_BONF`, `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` | формула в worst-гейте: (harm − r) − (WORST_TOL_ROLLBACK + 8·ln 2/N·ΔB) при MDL_PRICE = 1; MDL_PRICE = 0 — слагаемое выключено; Bonferroni: WORST_GATE_BONF = 16, DELTA_TOTAL = 0.05 |
 
 ## измерено — не принято (131)
 
@@ -392,7 +395,7 @@
 | 20ce–20cf, 21i–21o (Hagi/Contracts/TotalErrorMatrix, Hagi/Model/LawSpace, SmoothValConvex, SoftmaxRangeMajorant, TwoAdicInversion, Hagi/Optimization/IndivisibleSmooth.lean) | оставлено за флагами HAGI_QAT_CODED_* (0), ждут A/B | по пунктам 20ce–20cf, 21i–21o (строки выше): бюджет ошибки квантования — по операторной норме ε·√(mn) (HAGI_QAT_CODED_*; QAT за флагом); закон — отображение на всём домене (LawSpace, 21i: derive_data_tasks требует точности на всех наблюдениях — именно поэтому зашумлённые законы 21zq не находятся); SmoothValConvex (21j) и SoftmaxRangeMajorant (21o) — гарантированные шаги по сглаженной ценности и граница второй производной на отрезке шага: в коде — certified_step с EB-радиусом и Armijo-подбор (за флагом, 21zu), покоординатного спуска по ценности нет; TwoAdicInversion (21k) — 2-адическая инверсия для размера семейства законов: в коде не реализована (анализ законов — F₂-голосование 21zq); IndivisibleSmooth — ковариации планов (вес реплея HAGI_REPLAY_*): формального оптимума нет [в очереди ingest-A/B 18.12: стенд admission_21zz, 3 домена × 0/1, один снимок ed04e64aaf20] |
 | MixWeights (HAGI_MIX_W — вес нейрона в потере смеси при обучении; FREE — теория не выводит); MSA2Hierarchical (indexer/Main для HAGI-Opt) | оставлено за флагом: mixed_loss в train_optimal, дефолт HAGI_MIX_W=1.0 = чистая CE; до правки ветка при весе < 1 падала по размерностям (половинный батч) | смесь нейрон/символ в обучении теорией не выводится (FREE) и A/B не проверялась; MSA2Hierarchical — к optimal-модели не применимо |
 
-## не применимо (431)
+## не применимо (433)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -827,6 +830,10 @@
 | Model/BYOL bl=1-cosS | перезамер 18.12: 1 − cos ∈ [0.054, 1.970] ⊂ [0, 2] на 20000 пар — верно |
 | O64: gpm_quant_then_project_invariant — проекция после квантования сохраняет инвариантность на span(U); проекция до квантования ломает | квантование в обучении не применяется: quantize_model вызывается из unified.py (замер кривой размера) и selftrace.py; HybridMuonAdamW применяет _proj_out к p.grad и к delta, квантования в шаге нет |
 | O65: xor_synergy_mi, discover_spectral_lags — выбор лагов по избыточной синергии XOR, F_bias, матрица интерференции I_ij | в коде отсутствует: discover_spectral_lags, xor_synergy, F_bias, WaterFilling — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/TransitionCert.lean: of_ctv3, certs_telescope, ctv2_contract — единый сертификат перехода и телескоп по цепочке шагов | в коде отсутствует: TransitionCert, StepRecord, certs_telescope, HonestTransition — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/TernaryWitness.lean: quantOpt_energy_bound, тернарно-квантованный прыжок как StepCert (qTern, сетка {−1, 0, +1}·s) | в коде отсутствует: qTern, тернарный квантователь — 0 вхождений в hagi/, scripts/; квантование при выгрузке — quantize_model, битовое |
+
+
 
 
 
