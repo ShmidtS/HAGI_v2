@@ -12,7 +12,7 @@
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (242)
+## в коде (243)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -258,6 +258,7 @@
 | Bennett-мажоранта и пробное удлинение шага в certified_step | `hagi/models/optimal_lm.py::_BENNETT_MIX` (1), `hagi/models/optimal_lm.py::_BENNETT_DELTA` (0.1), `hagi/models/optimal_lm.py::_STEP_EXTEND_C` (0.25), `hagi/models/optimal_lm.py::_STEP_EXTEND_CLIP` (1.0)` | BENNETT_MIX = 1, BENNETT_DELTA = 0.1; удлинение — за HAGI_STEP_EXTEND = 0 |
 | Hagi/Unified/TrainBudget.lean: batchesPerEpoch, declaredSteps, buggySteps, buggySteps_le_tenth, buggySteps_lt — бюджет шагов epochs·⌈N/b⌉ (баг `epochs // 10` до d90720a) | `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` | total_steps = max(1, epochs · steps_ep); `epochs // 10` в hagi/, scripts/: 0 вхождений |
 | Hagi/Unified/UnifiedThreshold.lean: mdl_lambda, thr, gate, unified_gate_sound, unified_gate_bonf — допуск = EB-радиус (клип c·B) + λ_MDL·ΔB, λ_MDL = 8·ln 2/N | `hagi/selfdev/unified.py::Unified.MDL_PRICE`, `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_GATE_BONF`, `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` | формула в worst-гейте: (harm − r) − (WORST_TOL_ROLLBACK + 8·ln 2/N·ΔB) при MDL_PRICE = 1; MDL_PRICE = 0 — слагаемое выключено; Bonferroni: WORST_GATE_BONF = 16, DELTA_TOTAL = 0.05 |
+| Hagi/Unified/StepProtocol.lean (PROPOSE → ADMIT → Decision → LOG; COMMIT / HOLD / ROLLBACK, commit_invariant, hold_invariant, rollback_invariant), StepProtocolTheorems.lean (decide_admit_commit, decide_hold_state, decide_rollback_log, no_zero_drop_cert) | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/selfdev/unified.py::Unified._maybe_widen`, `hagi/selfdev/unified.py::Unified._ingest` | рост: GROW 118, HOLD_UNCERTAIN 315, HOLD_ANCHOR 175, SKIP 720 по книге; HOLD — состояние неизменно, GROW только при admissionMargin = gain − margin − λ_M·mem > 0; ingest: COMMIT / ROLLBACK / RETRY |
 
 ## измерено — не принято (131)
 
@@ -395,7 +396,7 @@
 | 20ce–20cf, 21i–21o (Hagi/Contracts/TotalErrorMatrix, Hagi/Model/LawSpace, SmoothValConvex, SoftmaxRangeMajorant, TwoAdicInversion, Hagi/Optimization/IndivisibleSmooth.lean) | оставлено за флагами HAGI_QAT_CODED_* (0), ждут A/B | по пунктам 20ce–20cf, 21i–21o (строки выше): бюджет ошибки квантования — по операторной норме ε·√(mn) (HAGI_QAT_CODED_*; QAT за флагом); закон — отображение на всём домене (LawSpace, 21i: derive_data_tasks требует точности на всех наблюдениях — именно поэтому зашумлённые законы 21zq не находятся); SmoothValConvex (21j) и SoftmaxRangeMajorant (21o) — гарантированные шаги по сглаженной ценности и граница второй производной на отрезке шага: в коде — certified_step с EB-радиусом и Armijo-подбор (за флагом, 21zu), покоординатного спуска по ценности нет; TwoAdicInversion (21k) — 2-адическая инверсия для размера семейства законов: в коде не реализована (анализ законов — F₂-голосование 21zq); IndivisibleSmooth — ковариации планов (вес реплея HAGI_REPLAY_*): формального оптимума нет [в очереди ingest-A/B 18.12: стенд admission_21zz, 3 домена × 0/1, один снимок ed04e64aaf20] |
 | MixWeights (HAGI_MIX_W — вес нейрона в потере смеси при обучении; FREE — теория не выводит); MSA2Hierarchical (indexer/Main для HAGI-Opt) | оставлено за флагом: mixed_loss в train_optimal, дефолт HAGI_MIX_W=1.0 = чистая CE; до правки ветка при весе < 1 падала по размерностям (половинный батч) | смесь нейрон/символ в обучении теорией не выводится (FREE) и A/B не проверялась; MSA2Hierarchical — к optimal-модели не применимо |
 
-## не применимо (433)
+## не применимо (436)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -832,6 +833,10 @@
 | O65: xor_synergy_mi, discover_spectral_lags — выбор лагов по избыточной синергии XOR, F_bias, матрица интерференции I_ij | в коде отсутствует: discover_spectral_lags, xor_synergy, F_bias, WaterFilling — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/TransitionCert.lean: of_ctv3, certs_telescope, ctv2_contract — единый сертификат перехода и телескоп по цепочке шагов | в коде отсутствует: TransitionCert, StepRecord, certs_telescope, HonestTransition — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/TernaryWitness.lean: quantOpt_energy_bound, тернарно-квантованный прыжок как StepCert (qTern, сетка {−1, 0, +1}·s) | в коде отсутствует: qTern, тернарный квантователь — 0 вхождений в hagi/, scripts/; квантование при выгрузке — quantize_model, битовое |
+| Hagi/Unified/StochasticLoop.lean (CertStochasticStep, stochastic_loop_certified), StochasticCELearning.lean (ceReg_smooth_ident, stochastic_safe_step_whp — сквозная теорема стохастического обучения) | в коде отсутствует: CertStochasticStep, stochastic_loop_certified, certified_loop_kernel, ceReg_smooth_ident — 0 вхождений в hagi/, scripts/; сертификат шага — certified_step (детерминированный, по батчу) |
+| Hagi/Unified/StitchingEProcess.lean (stitching_master_supermartingale, stitching_eprocess_anytime — сшивка e-процессов, anytime-контроль ложных срабатываний) | в коде отсутствует: stitching, e-process — 0 вхождений в hagi/, scripts/; anytime-бюджет — spend_anytime (детерминированный счётчик) |
+| Hagi/Unified/StepContract.lean (моноид сертификатов шага: decrease, riskCost, budgetSpend; trajectory_convergence; StateWithOptimizer) | в коде отсутствует: StepContract, trajectory_convergence, StateWithOptimizer — 0 вхождений в hagi/, scripts/; оптимизатор создаётся заново в каждом train_optimal |
+
 
 
 
