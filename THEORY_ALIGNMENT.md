@@ -12,7 +12,7 @@
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (293)
+## в коде (302)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -309,6 +309,15 @@
 | Hagi/Model/DistillCert.lean, ConsolidationMirror.lean — сертификат консолидации после дистилляции, KL-дистилляция | `hagi/base/embeddings.py::GemmaEmbedder`, `hagi/selfdev/unified.py::Unified.consolidate` | дистилляция — semantic loss по векторам GemmaEmbedder (semantic loss 0.984 в цикле); KL-дистилляции учитель → студент и сертификата качества в коде нет |
 | Hagi/Model/CycleCertificate.lean — сертификат полного цикла | `hagi/selfdev/unified.py::Unified.ingest` | цикл приёма — ingest; единого сертификата цикла как типа в коде нет |
 | Hagi/Model/BlockNorm.lean — поблочная нормализация сохраняет ансамбль | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/models/optimal_lm.py::muon_orth` | Muon-оптимизатор работает поблочно (mats, vecs); поблочной нормализации слоёв в модели нет |
+| Hagi/Probability/Catoni.lean — устойчивая оценка среднего (Catoni-style confidence sequences) для гейтов с тяжёлым хвостом | `hagi/selfdev/unified.py::Unified._catoni_diag`, `hagi/selfdev/unified.py::Unified.ANCHOR_RADIUS` (1), `hagi/selfdev/unified.py::Unified.ANCHOR_CLIPPED` (1) | в worst-гейте: _catoni_diag — радиус Катони по доменам с опорой (stdout цикла: «Катони радиус 1.0499 — пометил бы 3»); решение гейта — Clipped-EB, Катони — диагностика |
+| Hagi/Probability/FisherRowScore.lean — эмпирический Fisher-балл ошибки строки матрицы (HAWQ-V2) | `hagi/models/optimal_lm.py::quantize_model`, `hagi/selfdev/unified.py::Unified.choose_emb_rows2` | row_score в quantize_model — счёт строки при квантовании словаря; диагональный Fisher-балл, недиагональных членов нет |
+| Hagi/Probability/ValCost.lean — стоимость валидации: сколько окон проверять (cost n = c₁·n + c₂·r(n)) | `hagi/selfdev/unified.py::ADAPTER_VAL_WINDOWS` (4096), `hagi/models/optimal_lm.py::VAL_WINDOWS` (2048) | оценка адаптера — до 4096 окон, контроль обучения — до 2048 окон; числа фиксированы, оптимум стоимости не выводится |
+| Hagi/Probability/PmiPinskerLower.lean — построчная Pinsker-нижняя граница для низкорангового скипа PMI | `scripts/bigram_skip_audit.py`, `hagi/models/optimal_lm.py::_derived_skip_rank` | ранг скипа — DERIVED по аудиту книги (bigram_skip_audit, TO-CODE 38/39), иначе 8; Pinsker-границы в коде нет |
+| Hagi/Probability/SignTest.lean — знак-тест для A/B флагов: сколько пар «флаг лучше» достаточно | `C:/HAGI_backups/_exp_book_scripts/_live/ab_optim.py` (вне репозитория) | методика A/B: пары с одного снимка, эффект > 2σ; знак-тест в коде репозитория не реализован (решение — по t и доле пар) |
+| Hagi/Probability/DiscreteVille.lean, DiscreteVilleConditional.lean, VilleGridDelay.lean, FreedmanFamilyConfidence.lean — Ville/Doob, anytime-стоп, задержка обнаружения сдвига | `hagi/core/memory/audit.py::spend_anytime`, `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` (0.05) | anytime-бюджет — детерминированный счётчик spend_anytime; супермартингалов и e-процессов в коде нет; сетка замера — _gate_window_starts |
+| Hagi/Probability/MacroButterfly.lean — что теряет якорь уровня k при сжатии 0 → k | `hagi/selfdev/unified.py::Unified.MERGE_MAX_BYTES`, `hagi/selfdev/unified.py::Unified.MERGE_TARGET_BYTES` | сжатие — слияние мелких доменов до 65536 Б (MERGE 5, HOLD 201 по книге); формальной потери якоря при сжатии в коде нет |
+| Hagi/Probability/ExportEqualize.lean — контракт оптимального экспорта (Fisher-эквализация + равномерные биты) | `hagi/models/optimal_lm.py::quantize_model`, `hagi/models/optimal_lm.py::F16_SCALES` (1), `hagi/models/optimal_lm.py::STAGE2_ROWS` (4) | экспорт: построчные шкалы (fp16), вторая стадия для 4 строк матрицы; Fisher-эквализации каналов в коде нет |
+| Hagi/Probability/NoiseTemperature.lean, ThermoBridge.lean, KLSBridge.lean, StationaryFlatness.lean — шум градиента как резервуар при температуре 1/B | `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal`, `hagi/selfdev/evolve.py::current` | размер батча — batch 4 (evolve.current); температура шума как объекта в коде нет |
 
 ## измерено — не принято (131)
 
@@ -446,7 +455,7 @@
 | 20ce–20cf, 21i–21o (Hagi/Contracts/TotalErrorMatrix, Hagi/Model/LawSpace, SmoothValConvex, SoftmaxRangeMajorant, TwoAdicInversion, Hagi/Optimization/IndivisibleSmooth.lean) | оставлено за флагами HAGI_QAT_CODED_* (0), ждут A/B | по пунктам 20ce–20cf, 21i–21o (строки выше): бюджет ошибки квантования — по операторной норме ε·√(mn) (HAGI_QAT_CODED_*; QAT за флагом); закон — отображение на всём домене (LawSpace, 21i: derive_data_tasks требует точности на всех наблюдениях — именно поэтому зашумлённые законы 21zq не находятся); SmoothValConvex (21j) и SoftmaxRangeMajorant (21o) — гарантированные шаги по сглаженной ценности и граница второй производной на отрезке шага: в коде — certified_step с EB-радиусом и Armijo-подбор (за флагом, 21zu), покоординатного спуска по ценности нет; TwoAdicInversion (21k) — 2-адическая инверсия для размера семейства законов: в коде не реализована (анализ законов — F₂-голосование 21zq); IndivisibleSmooth — ковариации планов (вес реплея HAGI_REPLAY_*): формального оптимума нет [в очереди ingest-A/B 18.12: стенд admission_21zz, 3 домена × 0/1, один снимок ed04e64aaf20] |
 | MixWeights (HAGI_MIX_W — вес нейрона в потере смеси при обучении; FREE — теория не выводит); MSA2Hierarchical (indexer/Main для HAGI-Opt) | оставлено за флагом: mixed_loss в train_optimal, дефолт HAGI_MIX_W=1.0 = чистая CE; до правки ветка при весе < 1 падала по размерностям (половинный батч) | смесь нейрон/символ в обучении теорией не выводится (FREE) и A/B не проверялась; MSA2Hierarchical — к optimal-модели не применимо |
 
-## не применимо (477)
+## не применимо (482)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -927,6 +936,12 @@
 | Hagi/Model/EnergyReasoning/Pseudolikelihood/Mixing.lean, LocalField.lean — псевдоправдоподобие, локальное поле, перемешивание | в коде отсутствует: Pseudolikelihood, LocalField — 0 вхождений в hagi/, scripts/ |
 | Hagi/Model/ComputeOptimal.lean, VocabScaling.lean — compute-optimal масштабирование, оптимальный размер словаря | в коде отсутствует: compute-optimal, VocabScaling — 0 вхождений в hagi/, scripts/; словарь фиксирован VOCAB = 256 |
 | Hagi/Model/DiffAttention.lean, Grokfast.lean, HNet2.lean, KronReduction.lean, LogitPSV.lean, Mixup.lean, ModernHopfield.lean, OrbitInvariant.lean, SpeculativeCorrect.lean | в коде отсутствует: DiffAttention, Grokfast, KronReduction, LogitPSV, Mixup, Hopfield, speculative — 0 вхождений в hagi/, scripts/; архитектуры и методы вне живого пути |
+| Hagi/Probability/GibbsCore.lean, GibbsCooling.lean, MirrorHedgeGibbs.lean — сэмплирование Гиббса и его связь с MirrorHedge | в коде отсутствует: Gibbs-сэмплер — 0 вхождений в hagi/, scripts/; генерация — t.multinomial при temp > 0 |
+| Hagi/Probability/SphericalAngle.lean, RademacherFourth.lean, RademacherKhinchin.lean, MomentBounds.lean, EntropyConvexity.lean, ExpChord.lean, FiniteBayes.lean, FiniteLogScore.lean, FiniteMultiEM.lean, FiniteFamilyConfidence.lean, FiniteFamilyConfidenceEmpirical.lean, PMFBridge.lean, MarkovPathSupport.lean, Substrate.lean, GaugeUniqueness.lean | чистая теория вероятностей: моменты Радемахера, выпуклость энтропии, конечные PMF, мосты; носителя в коде не имеют |
+| Hagi/Probability/FreedmanHistory.lean, FreedmanMarkov.lean, FreedmanAdaptive.lean, LinkedFlip.lean, ConditionalSuccess.lean, AdaptiveSuccess.lean — концентрация Фридмана для цепей Маркова, адаптивные условия | в коде отсутствует: Freedman, HistoryPath — 0 вхождений в hagi/, scripts/; концентрация в коде — EB-радиус paired_margin_eb_clipped |
+| Hagi/Probability/RankedStopRouting.lean — терминальное попадание для направленных ядер ранжированной остановки | в коде отсутствует: RankedStop — 0 вхождений в hagi/, scripts/ |
+| Hagi/Probability/TotalCorrelationGap.lean — закон сохранения сложности блоковой дистилляции | в коде отсутствует: TotalCorrelation — 0 вхождений в hagi/, scripts/ |
+
 
 
 
