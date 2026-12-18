@@ -455,7 +455,7 @@ class HybridMuonAdamW:
                 if self.momentum * float((buf * g).sum()) < -(1.0 - MUON_KAPPA) * float((g * g).sum()):  # «почти антикогерентный» момент: порог −(1−κ)‖g‖² (momentum_gain_kappa: несброшенный момент даёт gain ⟨v,g⟩ ≥ κ‖g‖²; прежний κ=1 — лишь ≥ 0 без границы)
                     buf.copy_(g)  # сброс: полный сигнал нового градиента
                     self.momentum_resets += 1  # учесть сброс
-                    buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент
+                buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент — ВСЕГДА (с 9cd644c8 строка стояла внутри ветки сброса: без сброса буфер не обновлялся, а с нулевого буфера сброс не наступает → μ·buf ≡ 0, чистый SGD)
                 _v = g + self.momentum * buf  # Нестеров: g + μ·buf
                 if self.chi_window > 0:  # спектральная концентрация шума момента (TO-CODE 17z): χ = m·tr M²/(tr M)², M = bufᵀbuf — без SVD
                     _ca = self._chi_acc.get(idx)  # накопитель [Σ tr M, Σ tr M², n] по матрице
