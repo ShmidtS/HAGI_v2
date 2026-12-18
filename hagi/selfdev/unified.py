@@ -505,7 +505,9 @@ class Unified:
             epochs = 2  # короткий приём: гейт по старым доменам и хвостам решает как прежде
         old_vec_pre = _pre_vec  # тот же вектор (профиль: повторный проход по книге = ~7 с на приём)
         self._backfill_gate_anchors(old_vec_pre)  # опора доменам, принятым до включения защиты: их CE на тех же окнах гейта сейчас
-        pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для гейта по наихудшему домену
+        pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для worst-гейта
+        self._tail_pre = None  # сброс: «до» хвостов относится к состоянию весов до этого приёма
+        if self.TAIL_WORST and getattr(self.model, "ARCH", "") == "optimal": self._tail_names = self._tail_panel(); self._tail_pre = self._tail_vec(self._tail_names)  # панель хвостов и «до» (≈ 60 с); иначе гейт не судит  # раскладка «до» для гейта по наихудшему домену
         pre_layout_diag = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if old_vec_pre is not None else None  # раскладка «до» для диагностики (всегда)
         _ph["pre_ce"] = round(time.perf_counter() - _tp, 1)  # длительность замеров CE старых доменов до обучения, с
         neg_key = _neg_key(data, epochs, holdout_frac, repeat)  # ключ отрицательного сертификата: БАЙТЫ ДОМЕНА, эпохи, доля контроля, повторы (без семени: оно зависит от размера книги, а «те же исходные данные» = тот же домен); код — в code_rev
@@ -1194,8 +1196,10 @@ class Unified:
     ANCHOR_MIN_WINDOWS = 32  # минимальное число окон домена для проверки по опоре (меньше — слишком шумно)
     REPAIR_TAIL_SHARE = float(os.environ.get("HAGI_REPAIR_TAIL_SHARE", "0.25"))  # доля окон ремонта на ХВОСТ домена (последние TAIL_BYTES): ремонт целался в виденное, хвост получал ≈ 10 из 256 окон (O50)
     TAIL_BYTES = int(os.environ.get("HAGI_TAIL_BYTES", "16384"))  # длина хвоста (невиденный суффикс) для ремонта
-    WORST_TAIL = int(os.environ.get("HAGI_WORST_TAIL", "1"))  # 1 — worst-гейт судит и по ХВОСТОВЫМ окнам наихудшего домена (O49–O51/21zz-P: все три механизма защиты меряют виденное, хвосты забываются на +0.68 nat)
-    WORST_TAIL_WINDOWS = int(os.environ.get("HAGI_WORST_TAIL_WINDOWS", "48"))  # число хвостовых окон (при ≈163 окнах на домен ≈ 30 % длины; замер радиуса: n=16 → 1.62, 32 → 0.81, 48 → 0.54 — меньше 48 радиус не видит вред ≤ 1 nat)
+    TAIL_WORST = int(os.environ.get("HAGI_TAIL_WORST", "1"))  # 1 — наихудший ХВОСТОВОЙ гейт: _tail_ce (последние 8192 Б, окно измерения O49) до/после по живым доменам; вред за вычетом Clipped-EB радиуса > TAIL_WORST_TOL — откат (O49–O51, 21zz-P add.1: гейт и средний tail_mean слепы к хвостам: перезамер 18.12 median +0.43, 25/40)
+    TAIL_WORST_N = int(os.environ.get("HAGI_TAIL_WORST_N", "160"))  # доменов в панели хвостов: TAIL_WORST_RECENT последних trunk-приёмов + случайная страта остальных (0.38 с/домен → панель 160 ≈ 60 с)
+    TAIL_WORST_RECENT = int(os.environ.get("HAGI_TAIL_WORST_RECENT", "60"))  # сколько последних живых trunk-доменов мерить всегда (забываются активнее)
+    TAIL_WORST_TOL = float(os.environ.get("HAGI_TAIL_WORST_TOL", "0.5"))  # допуск вреда хвосту (nat): _tail_ce — среднее по ~250 окнам, шум выше, чем у гейтового домена
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     ADMIT_FALLBACK = os.environ.get("HAGI_ADMIT_FALLBACK", "0") == "1"  # допуск ствола по сравнению с fallback (O21; 0 — выключен, A/B против контроля)
@@ -1255,7 +1259,7 @@ class Unified:
             if self.REPAIR_WORST_TARGETED and probe_post is not None and pre_vec is not None and len(probe_post) == len(pre_vec) and sample.index(name) == _wi:  # ХУДШИЙ домен: окна с наибольшим ухудшением (после − до), а не случайные
                 _d = np.asarray(probe_post[_wseg[0]:_wseg[1]]) - np.asarray(pre_vec[_wseg[0]:_wseg[1]])  # ухудшение по окнам гейта (срез худшего по имени)
                 _st = self._gate_window_starts(len(d), len(_d), m.k)  # начала окон гейта (та же сетка)
-                if len(_st) == len(_d):
+                if len(_st) == len(_d):  # сетка окон совпала с вектором ухудшений — целевой отбор
                     _k_top = max(64, (256 - _n_tail) // 2)  # квота на самые ухудшенные окна (виденное)
                     _pos = np.concatenate([_pos[:_n_tail], _st[np.argsort(-_d)[:_k_top]], _pos[_n_tail:256 - _k_top]])[:256]  # хвост + ухудшенные гейтовые + случайные: всего 256
             X, y = self._windows(name, _pos)  # окна  # 256 окон со случайными началами p ∈ [0, len(d) − k − 1)
@@ -2163,7 +2167,8 @@ class Unified:
             _cst = {}  # сдвиг CE от опоры по доменам
             for name, e in self.domains.items():  # по всем доменам книги
                 if name != fresh_name and e.get("gate_ce") is not None and e.get("gate_anchor") is not None and not e.get("rolled_back"):  # сдвиг известен: есть замер и опора, домен в модели
-                    _c = float(e["gate_ce"]) - float(e["gate_anchor"])  # сдвиг от опоры
+                    _c = float(e["gate_ce"]) - float(e["gate_anchor"])  # сдвиг виденного от опоры
+                    if e.get("tail_harm") is not None: _c = max(_c, float(e["tail_harm"]))  # хвостовой вред последнего замера (TAIL_WORST): повтор — туда, где реально забывается (O49/O58 в)
                     if _c > 0.0: _cst[name] = _c  # защищать только сдвинувшиеся
             _sc = sum(_cst.values())  # суммарный сдвиг — для нормировки
             if _cst and _sc > 0.0:  # есть сдвинувшиеся домены
@@ -2325,6 +2330,14 @@ class Unified:
         dev = getattr(self.model, "device", "cpu")  # устройство
         with _t.no_grad():  # без графа
             return round(float(_t.nn.functional.cross_entropy(self.model.logits(_t.as_tensor(X, dtype=_t.long, device=dev)), _t.as_tensor(y, dtype=_t.long, device=dev))), 4)  # средняя CE
+    def _tail_ce_windows(self, data: bytes, n: int = 8192) -> np.ndarray | None:  # CE по окнам хвоста (те же окна, что _tail_ce): вектор для радиуса EB
+        if getattr(self.model, "ARCH", "") != "optimal": return None  # метрика определена для причинной модели optimal
+        import numpy as _np, torch as _t  # массивы и тензоры
+        k = self.k; b = data[-n:]  # контекст и хвост
+        if len(b) < k + 64: return None  # мало
+        a = _np.frombuffer(b, dtype=_np.uint8).astype(_np.int64); pos = _np.arange(0, len(a) - k, max(1, k // 2))  # начала окон
+        X = _t.as_tensor(_np.stack([a[p: p + k] for p in pos]), dtype=_t.long, device=getattr(self.model, "device", "cpu")); y = _t.as_tensor(a[pos + k], dtype=_t.long, device=X.device)  # окна и ответы
+        with _t.no_grad(): return _t.nn.functional.cross_entropy(self.model.logits(X), y, reduction="none").float().cpu().numpy()  # CE каждого окна
     def _restore_blocks(self, nblocks: int, frozen: set) -> None:  # вернуть число блоков роста и набор замороженных к значениям до приёма
         """Снять блоки, добавленные за приём (рост или ремонт), и восстановить набор замороженных.
 
@@ -2626,6 +2639,34 @@ class Unified:
         best = min(curve, key=lambda r: r[1] + lam * r[2])  # минимум CE + lam·байты
         return {"k": best[0], "bytes": best[2], "ce": best[1], "curve": curve}  # итог
 
+    def _tail_panel(self) -> list[str]:  # панель доменов хвостового гейта: последние TAIL_WORST_RECENT живых trunk + случайная страта до TAIL_WORST_N
+        import random as _rnd  # воспроизводимый выбор страты
+        live = [nm for nm, e in self.domains.items() if isinstance(e, dict) and not e.get("rolled_back") and not e.get("no_trunk") and (e.get("bytes") or 0) >= self.k + 8192 + 64]  # живые, с хвостом
+        live.sort(key=lambda nm: int(str(nm).rsplit("_", 1)[-1]) if str(nm).rsplit("_", 1)[-1].isdigit() else 0)  # по номеру приёма (позже — позже)
+        if len(live) <= self.TAIL_WORST_N: return live  # всех
+        recent = live[-self.TAIL_WORST_RECENT:]; rest = [nm for nm in live if nm not in set(recent)]  # недавние всегда + остальные
+        return recent + _rnd.Random(12345).sample(rest, min(len(rest), self.TAIL_WORST_N - len(recent)))  # фиксированный seed: панеля стабильна между «до» и «после»
+
+    def _tail_vec(self, names: list[str]) -> list:  # векторы CE окон хвоста по доменам панели (None — байт нет/коротко)
+        out = []  # по панели
+        for nm in names:  # домен
+            try: d = self._domain_bytes(nm, self.domains.get(nm) or {}); out.append(self._tail_ce_windows(d) if d else None)  # окна хвоста
+            except Exception: out.append(None)  # нет данных — пропуск (не судить)
+        return out  # список длины len(names)
+
+    def _tail_worst_exceeds(self) -> dict:  # наихудший хвостовой гейт: вред по окнам хвоста «до» − «после» (одинаковые позиции), Clipped-EB по доменам панели
+        pre = getattr(self, "_tail_pre", None); names = getattr(self, "_tail_names", None)  # «до» (измерено до обучения тем же составом панели)
+        if not pre or not names or not self.TAIL_WORST: return {"harm": 0.0, "radius": 0.0, "beyond": False, "name": None, "n": 0}  # нет «до» — не судить
+        from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # клип-радиус
+        post = self._tail_vec(names); best = {"harm": 0.0, "radius": 0.0, "beyond": False, "name": None, "n": 0, "median": None}; dm = []; _bp = -1e9  # наихудший ДОКАЗАННЫЙ вред (harm − radius), а не сырой
+        for nm, a, b in zip(names, pre, post):  # домен панели
+            if a is None or b is None or len(a) != len(b) or len(a) < 16: continue  # некомпаративно
+            d = np.asarray(b) - np.asarray(a); r, _ = _pmc(d, c=1.0, n_states=8, delta=0.05); harm = float(np.clip(d, -3.0, 3.0).mean()); proven = harm - float(r); dm.append(harm)  # ВРЕД = после − до (> 0 — хвост забыт; та же конвенция, что у worst-гейта), радиус по окнам
+            (self.domains.get(nm) or {}).update({"tail_harm": round(harm, 4), "tail_harm_proven": round(float(proven), 4)}) if isinstance(self.domains.get(nm), dict) else None  # вред хвосту — в запись домена (квоты повтора следующего приёма, O58 в)
+            if proven > _bp: _bp = proven; best = {"harm": harm, "radius": float(r), "beyond": bool(proven > self.TAIL_WORST_TOL), "name": nm, "n": len(d)}  # наихудший по доказанному вреду
+        best["median"] = float(np.median(dm)) if dm else None; best["n_dom"] = len(dm)  # медиана по доменам и число судимых
+        return best  # словарь решения
+
     def _worst_exceeds(self, pre_layout, source: str, v_post=None) -> bool:
         """True, если гейт по наихудшему домену включён и какой-то старый домен вырос
         больше WORST_TOL_ROLLBACK. Гейт выключен либо замера нет — False (решает среднее)."""
@@ -2713,15 +2754,10 @@ class Unified:
         from hagi.base.trunk_ops import bernoulli_excess_radius as _ber_r  # радиус доли: минимум Хефдинга и радиуса Бернулли
         _cat_proven = _cat_frac - _ber_r(_cat_frac, len(_d), len(n_pre)) if len(_d) else 0.0  # доказанная доля катастрофических окон (BernoulliKLRadius.kl_radius и Хефдинг, поправка на число доменов): одно окно из пятидесяти — не катастрофа
         beyond = bool(beyond or _cat_proven > self.WORST_CAT_FRAC or _tail > self.WORST_TOL_ROLLBACK)  # эвристика (FREE): катастрофа на достаточной доле окон ИЛИ хвост сверх D больше tol — откат и без сертификата  # _cl_scored − _cm = −(radius + tail)  # прирост за вычетом сертифицированного шума (Clipped-EB)
-        _tail_harm, _tail_r, _tail_beyond = 0.0, 0.0, False  # вред на хвостовых окнах наихудшего домена (O51: одна метрика — перенос, а не виденное)
-        if self.WORST_TAIL and len(_d) >= self.WORST_TAIL_WINDOWS + 16:  # хвостовых окон хватает для радиуса
-            _dt = _d[-self.WORST_TAIL_WINDOWS:]  # последние окна сетки = хвост домена (невиденный суффикс); d = до − после
-            _rt, _ = paired_margin_eb_clipped(-_dt, c=1.0, n_states=_n_st, delta=0.05)  # радиус по вреду хвоста
-            _tail_harm = float(np.clip(-_dt, -1.0, 1.0).mean())  # средний клипнутый вред хвостового окна
-            _tail_beyond = bool((_tail_harm - _rt) - self.WORST_TOL_ROLLBACK > 0.0)  # доказанный вред переносу — тот же допуск
-            beyond = bool(beyond or _tail_beyond)  # откат, если вред доказан на хвосте (защита полна, только если измеряемые окна покрывают защищаемые — protection_complete_of_subset)
+        _tw = self._tail_worst_exceeds() if self.TAIL_WORST else {"harm": 0.0, "radius": 0.0, "beyond": False, "name": None, "n": 0}  # наихудший хвост книги (окно O49), не гейт-сетка (21zz-P add.1 а)
+        beyond = bool(beyond or _tw["beyond"])  # откат, если вред хвосту доказан хоть у одного домена панели
         self._worst_decision = {"gate": ("worst_growth" if beyond else "ok"), "delta_min": round(3.0 * float(np.std(_d_s)) * math.sqrt(2.0 * math.log(max(2.0, float(len(n_pre))) / 0.01) / max(1, int(len(_d_s)))), 4),  # нижний предел обнаружения вреда: меньший сдвиг наихудшего домена не отличить от шума (n окон, D доменов, объединение 0.01; c = 3·СКО разностей)
-                                         "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "tail_harm_clip": round(_tail_harm, 4), "tail_radius": round(float(_tail_r), 4), "tail_beyond": _tail_beyond, "cat_frac": round(_cat_frac, 4), "cat_frac_proven": round(float(_cat_proven), 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
+                                         "harm_clip": round(_harm, 4), "radius_clip": round(float(_r1), 4), "tail_worst_harm": round(_tw["harm"], 4), "tail_worst_radius": round(float(_tw["radius"]), 4), "tail_worst_beyond": _tw["beyond"], "tail_worst_name": _tw["name"], "tail_worst_n": _tw["n"], "cat_frac": round(_cat_frac, 4), "cat_frac_proven": round(float(_cat_proven), 4), "tail_harm": round(_tail, 4), "growth": float(grow), "growth_name": str(_nm), "radius": float(radius), "sig2": _sig2, "b": _b, "stratified": f"{_n_strat}/{len(_d)}", "clipped_gain_lcb": _cl_scored, "clipped_would_rollback": beyond, "clipped_gain_lcb_c2.5": _cl[2.5], "clipped_would_rollback_c2.5": bool(-_cl[2.5] - self.WORST_TOL_ROLLBACK > 0.0), "anchor_scored": (None if drift is None else float(drift)), "anchor_name": nm_a}  # записать решение: по приросту либо норма (с радиусом, его множителями и дрейфом опоры)
         if beyond and self.WORST_LONE and v_post is not None and len(v_post) == len(v_pre):  # вред доказан у наихудшего домена: один «поломанный» домен не должен блокировать книгу
             from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc2  # клип-радиус по домену
             _nD = sum(1 for q in range(len(n_pre)) if int(b_pre[q + 1]) - int(b_pre[q]) >= 32)  # сравниваемые домены (не меньше 32 окон)
