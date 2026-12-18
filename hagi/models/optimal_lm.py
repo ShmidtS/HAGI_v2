@@ -238,9 +238,7 @@ MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас �
 MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
 DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
 DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
-VEC_OPT = os.environ.get("HAGI_VEC_OPT", "adamw")  # способ шага векторов и таблиц: adamw (основной) | lion (шаг по знаку интерполированного момента, Lion.sgn/signStep; A/B)
 CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
-LION_LR = float(os.environ.get("HAGI_LION_LR", "3e-3"))  # шаг Lion для векторов и таблиц
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
@@ -555,7 +553,6 @@ class HybridMuonAdamW:
                 mh = self.v_m[idx] / (1.0 - b1 ** ts)  # коррекция смещения
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
-                if VEC_OPT == "lion": upd_v = LION_LR * self._scale * t.sign(b1 * mh + (1.0 - b1) * g)  # Lion: шаг по знаку b1·m̂ + (1−b1)·g (A/B)
                 if CAUTIOUS: upd_v = t.where(upd_v * g < 0.0, t.zeros_like(upd_v), upd_v)  # осторожный шаг: компоненты против градиента зануляются (A/B)
                 self._accum_step(len(self.mats) + idx, p, p.float() - upd_v)  # записать через аккумулятор
                 if (idx & 7) == 0 and Ul is None and Ur is None:  # диагностика (не клип), каждая 8-я таблица: граница шага Adam по t; только без проекции GPM: после _proj_out поэлементный max|·| может вырасти (proj_step_norm_le — о квадрате нормы, не о координатах)
