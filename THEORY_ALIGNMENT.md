@@ -104,18 +104,18 @@
 | CE safe-step (CEDescent, CEChain, BatchCEDescent ) | `hagi/models/optimal_lm.py::certified_step` | шаг из мажоранты, откат без убывания: CE safe-step (CEDescent, CEChain, BatchCEDescent |
 | Adaptive step (AdaptiveMajorizer) | `hagi/models/optimal_lm.py::certified_step` | шаг из мажоранты, откат без убывания: AdaptiveMajorizer: аргмин мажоранты подбирается адаптивно (бисекция по производной и перепроверка в 3 точках); _adaptive_step в мёртв |
 | GPM/snap/grow-адмиссия (Continual, GrowSnap ) | `hagi/selfdev/unified.py` | GPM/snap/grow-адмиссия (Continual, GrowSnap): snap_rational и snap_obj_bound мертвы, механизм на живом пути — (admissionMargin, вето опоры, снимки для отката) и update_gpm_bases |
-| classify_hold (байт-шум = RANDOM, периодические законы) | `hagi/invent/diagnosis.py`, `hagi/__init__.py` | (вызов и:67 из unified_ingest) — классификация домена как байтовый шума (RANDOM) или периодического закона. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| basis_out_period (перебор 32 896 пар) | `hagi/invent/invention.py`, `hagi/__init__.py` | и (вызов из unified_ingest) — перебор базиса с периодическими законами. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| invent_multi (поиск периода, P=3..8) | `hagi/invent/invention_multi.py`, `hagi/__init__.py` | (из ingest_symbolic) — поиск периода P = 3..8. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| compile_factored_gf2 (adder, mul) | `hagi/data/skill_engine.py`, `hagi/__init__.py` | ( compile_optimal — метод ProofCarryingANFLearner,:640) — компиляция GF(2)-схем (adder, mul). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| classify_hold (байт-шум = RANDOM, периодические законы) | `hagi/invent/diagnosis.py` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): — классификация домена как байтовый шума (RANDOM) или периодического закона |
+| basis_out_period (перебор 32 896 пар) | `hagi/invent/invention.py` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): и — перебор базиса с периодическими законами |
+| invent_multi (поиск периода, P=3..8) | `hagi/invent/invention_multi.py` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): — поиск периода P = 3..8 |
+| compile_factored_gf2 (adder, mul) | `hagi/data/skill_engine.py` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): ( compile_optimal — метод ProofCarryingANFLearner,:640) — компиляция GF(2)-схем (adder, mul) |
 | ExactBypass (CE=0 на PROVEN-покрытии) | `hagi/selfdev/unified.py` | ExactBypass: маршрут PROVEN_EXACT в (:2897-2906) заполняется символьной половиной (ingest_symbolic, unified_ingest —, которая идёт в реальном цикле (HAGI_SYMBOLIC=1)) |
-| Позиции пар в потоке (стратификация invent_multi) | `hagi/invent/invention_multi.py`, `hagi/__init__.py` | Позиции пар в потоке: стратификация внутри (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
+| Позиции пар в потоке (стратификация invent_multi) | `hagi/invent/invention_multi.py` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): Позиции пар в потоке: стратификация внутри ( |
 | FunctionPreservingGrowth (identity-блок, Wo = 0) | `hagi/models/optimal_lm.py`, `hagi/selfdev/unified.py::Unified._maybe_grow` | тождественный блок роста (W_down = 0) на живом пути; прежний якорь RopeAttentionByteLM.grow мёртв, заменён на живой |
 | AdamDirection.lean (шаг Адама не безусловный спуск) | `hagi/models/optimal_lm.py` | AdamDirection (шаг Адама не безусловный спуск): живой оптимизатор ограничивает шаг теоремой — клип lr ← c_eff/L̂ и cert_check muon.lr_in_theorem в, выбор лучшего снимка по holdout в train_optimal |
 | NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved) | `hagi/selfdev/unified.py` | расширение ширины (_maybe_widen) с масштабированием rms_eps d0/d1; HNetByteLM.grow_width и Unified.grow_width мёртв — якорь заменён на живой |
 | TO-CODE 17q SVD_r(PMI) по построчному критерию | `hagi/models/optimal_lm.py`, `scripts/bigram_skip_audit.py::pmi_rowwise` | TO-CODE 17q SVD_r(PMI): (:594) берёт ранг скипа из checkpoints/bigram_skip_audit.json; скрипт запускается по пути из. Якорь заменён на живой |
 | TO-CODE 19g tail_energy при усечении базиса | `hagi/models/optimal_lm.py::update_gpm_bases` | диагностика внедрена (доля энергии, отброшенной потолком ранга, пишется в книгу; решений не меняет): tail_energy при усечении базиса (19g): update_gpm_bases живая, но tail_energy не считает — читает gpu.LAST_TAIL_ENERGY, которую ставит только consolidate_subspace. ЧТО: в для каждой матрицы считать tail_energy = Σ S[k_new:]²/Σ S² и rank_eff до обрезки max_rank_frac, писать в запись приёма. … |
-| Data/AnfTransform | `hagi/data/skill_engine.py`, `hagi/core/synthesis/venv_anf.py::anf_transform`, `hagi/__init__.py` | Data/AnfTransform: (l.99, вызывается из ProofCarryingANFLearner.fit) и (l.84). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| Data/AnfTransform | `hagi/data/skill_engine.py`, `hagi/core/synthesis/venv_anf.py::anf_transform` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): и |
 | Unified/CostComposition hybrid_cost_lt / hybrid_ratio_le | `hagi/selfdev/pipeline.py` | Unified/CostComposition hybrid_cost_lt: гибрид EXACT/NEURAL — (вызов запускает символьную фазу (ingest_symbolic) и нейронный приём; в реальном цикле HAGI_SYMBOLIC=1, гибрид включён) |
 | BatchCEGrowth/GrowthSelection Pareto scalarization | `hagi/selfdev/unified.py` | частично: Pareto-скаляризация BatchCEGrowth/GrowthSelection: скаляризованный гейт Ψ₅ (lam_r = 0.5); в и ядра отдельной парето-скаляризации нет (rg pareto: 0) |
 | BatchCEGrowth strict-gap adopt | `hagi/selfdev/unified.py` | strict-gap adopt (rel_gain ≥ MIN_TARGET_GAIN): гейт адаптера с зазором ADAPTER_MIN_GAIN = 0.005 и FIBER_MIN_GAIN = 0.01 (153); имени MIN_TARGET_GAIN в коде нет |
@@ -127,7 +127,7 @@
 | Диагноз→Поиск _ranked_quotients(hints) | `hagi/invent/invention.py` | Диагноз→Поиск: (l.320-337, вызовы l.355 и l.550 из synthesize_blueprint и invent_blueprint; invent_blueprint вызывается из. Символьный поиск законов идёт в реальном цикле (HAGI_SYMBOLIC=1)) |
 | data-born маска derive_mask_quotient | `hagi/invent/invention.py` | data-born маска: (l.624-663, вызов l.672 из cegis_invent; cegis_invent вызывается из и:86). Идёт в реальном цикле (HAGI_SYMBOLIC=1) |
 | verify_blueprint PROVEN_EXACT | `hagi/invent/invention.py` | verify_blueprint: PROVEN_EXACT выдаётся только при полном покрытии, иначе PARTIAL_COVERAGE — (l.490-520), вызовы из invent_blueprint и cegis_invent (. Идёт в реальном цикле (HAGI_SYMBOLIC=1)) |
-| diagnosis noise gate | `hagi/invent/diagnosis.py`, `hagi/__init__.py` | diagnosis noise gate: шумовой гейт residual ≥ 0.9, no_structure, switch_rate ≥ 0.7 — внутри (l.227-269), вызов и:67. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| diagnosis noise gate | `hagi/invent/diagnosis.py` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): diagnosis noise gate: шумовой гейт residual ≥ 0.9, no_structure, switch_rate ≥ 0.7 — внутри , вызов и:67 |
 | cegis cert_queries | `hagi/invent/invention.py` | cegis cert_queries: счётчик запросов CEGIS и бюджет — (l.703-774, CegisResult; вызов и:86). Идёт в реальном цикле (HAGI_SYMBOLIC=1) |
 | GPMRelaxed rank-truncated GPM | `hagi/models/optimal_lm.py` | GPMRelaxed rank-truncated GPM: с energy_thresh = 0.90 и max_rank_frac = 0.65, вызовы и:759 при HAGI_GPM = 1 |
 | GrowTrunkBlock | `hagi/models/optimal_lm.py`, `hagi/selfdev/unified.py::Unified._maybe_grow` | тождественный блок роста (W_down = 0); trunk_ops.ResidualBlock (γ = 0) мёртв, якорь заменён на живой |
@@ -137,7 +137,7 @@
 | AdapterBank (isolation, warm_transfer_sound, train_isolation, composition) | `hagi/base/trunk_ops.py`, `hagi/selfdev/unified.py::Unified.__init__` | AdapterBank: (l.341-390), adapter_warm_start (l.216), transfer; банк создаётся в (и используется в Unified.ingest (:954)) |
 | Условный адаптер (ранги 1/2/4, HOLD = B=0) | `hagi/selfdev/unified.py` | Условный адаптер (ранги 1/2/4): ADAPTER_RANKS = "1,2,4" ( приём:968), приём через парный EB-запас; ранг 4 хуже (принято 2 из 49) |
 | PARTIAL_LAW против baseline моды | `hagi/data/law_critique.py` | PARTIAL_LAW: статус PARTIAL_LAW в критике законов — (l.270-436, вызов из unified_ingest). Идёт в реальном цикле (HAGI_SYMBOLIC=1). Частично: порог 0.10 против моды baseline в коде не закодирован (rg: нет константы 0.10) |
-| TO-CODE 17r consolidate_subspace | `hagi/base/gpu.py`, `hagi/__init__.py` | TO-CODE 17r consolidate_subspace: и consolidate_subspace_gpu (:179; GpuGpmMixin) вызываются из ContinualGPMMemory живого ядра. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. GPM ствола — update_gpm_bases |
+| TO-CODE 17r consolidate_subspace | `hagi/base/gpu.py` | consolidate_subspace — метод ContinualGPMMemory старого ядра (hagi/core/neural/neural.py, вызов :674 внутри certify); в HAGI_optimal GPM-защита иная (gpm_left/gpm_right + _gpm_protect_candidates), consolidate_subspace не вызывается — вне живого пути |
 | TO-CODE 18b linear decay | `hagi/models/optimal_lm.py` | TO-CODE 18b linear decay: LR_DECAY = linear, расписание в (:1352, min_scale 0; set_lr_scale:402); cosine только флагом |
 | 20au/20aw доля окон с вредом > 2 нат | `hagi/selfdev/unified.py` | 20au/20aw: WORST_GATE_BONF = 16, WORST_TOL_ROLLBACK = 0.25, катастрофа по WORST_CAT_D = 10 нат (1052, 175); worst-гейт — (:2396) |
 | 20ax/20ay/20bb единичный домен не блокирует приём (worst-гейт, якорный гейт) | `hagi/selfdev/unified.py` | ПЕРЕЗАМЕР 18.12 по книге (1796 доменов): решение worst-гейта — Clipped-EB (клип c = 1, радиус, Бонферрони 16): откат только при доказанном вреде; у 116 trunk-принятых worst_growth > 1 nat в 57 (> 2 — в 23), но вред доказан редко: ns_1776 (текущий код) — прирост ns_0874 +1.96 при harm_clip 0.18 < radius 0.42 → gate ok (хвост мал: cat_frac_proven 0.015); «mean_gate_blind» (12 из 14 последних живых) — диагностический флаг «средний гейт пропустил прирост > 0.25», не сбой. Пропуск с доказанным вредом: ns_1662 (rev cccf22b, 11.12) — ns_0853 +9.54, clipped_would_rollback True, принято из-за lone_harm (20ax: единственный домен не блокирует) — старый rev. 20ax/20ay/20bb: WORST_LONE = 1, WORST_MIN_HARM_DOMAINS = 2, BONF = 16 (1095, 1063); гейт включён |
@@ -159,7 +159,7 @@
 | Grow certifiedGain monotone, ε-stop | `hagi/selfdev/unified.py` | Grow certifiedGain, ε-стоп роста: блок не добавляется, когда выигрыш минус радиус минус цена памяти ≤ 0 — ( по книге GROW 109, HOLD_UNCERTAIN 290, HOLD_ANCHOR 168). Сертифицированной (а не измеренной) границы выигрыша нет |
 | GrowTrunkBlock repeat grow_blocks_repeat_sound | `hagi/selfdev/unified.py` | GrowTrunkBlock, повторный рост блоков: свежий блок — тождество (Wo = 0), прогревается при замороженном стволе и затем замораживается (frozen_blocks) — ( вызов из Unified.ingest, l.458) |
 | 20ar/20ad раунд ремонта отклоняется по доказанному вреду (клип-радиус с поправкой на число доменов) | `hagi/selfdev/unified.py` | Раунд ремонта отклоняется по доказанному вреду: нижняя граница вреда домена = клип-прирост − хвост − paired_margin_eb_clipped(c = 1.0, n_states = число доменов, delta = 0.05), вред > WORST_TOL_ROLLBACK → ROLLBACK — (:2396; вызов из Unified.ingest, l.575). По книге 2676 раундов: 1403 ROLLBACK, 1273 RETRAIN |
-| MirrorHedge ↔ HedgeRouter | `hagi/models/optimal_lm.py`, `hagi/core/memory/audit.py::HedgeRouter.`, `hagi/__init__.py` | MirrorHedge: ( создаётся в train_optimal:1210,:1340, mix-веса:669,:713); HedgeRouter ядра — Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| MirrorHedge ↔ HedgeRouter | `hagi/models/optimal_lm.py`, `hagi/core/memory/audit.py::HedgeRouter.` | ЗА ФЛАГОМ HAGI_SYMBOLIC=0 (символьная половина цикла scripts/neuro_symbolic_cycle.py включает pipeline/invent/ANF только при HAGI_SYMBOLIC=1; в живом цикле не задан — не исполняется): ( создаётся в train_optimal:1210,:1340, mix-веса:669,:713); HedgeRouter ядра — |
 | Checkpoints √n-оптимум (Checkpoint.lean ckpt_sqrt_opt) | `hagi/selfdev/unified.py::Unified.ingest` | диагностика внедрена (запись в книгу, решений не меняет): √n-оптимум частоты контрольных точек: Unified.save пишется в конце каждого приёма безусловно (:353,:365), веса 58 МБ + книга 13 МБ; доли времени на сохранение никто не мерил. ЧТО: писать длительность save (с) и длительность приёма в entry; если доля save > 10 % — режим HAGI_CKPT_EVERY = int(sqrt(N приёмов)). ГДЕ: и Unified.ingest. … |
 | Admission.lean admitRule (ΔQ̂ − r_conf − λ_M·mem − λ_R·risk) | `hagi/selfdev/unified.py` | частично: Admission.admitRule: гейт работает на каждом приёме (GROW_BLOCKS = 0 — без потолка, а не «не выполняется»): блок принят, когда выигрыш − радиус − λ_M·mem > 0 с правом вето опоры —; по книге GROW 109, HOLD_UNCERTAIN 290, HOLD_ANCHOR 168. Члена λ_R·risk в гейте нет (risk пишется в psi5) |
 | hybrid GPM + adaptive threshold | `hagi/models/optimal_lm.py::HybridMuonAdamW` | базисы защиты GPM на живом пути (`USE_GPM` по умолчанию 1, проекция в HybridMuonAdamW, `update_gpm_bases`); адаптивного порога нет ни в коде, ни в теории (Continual.fullGPM: «никаких порогов») |
@@ -374,192 +374,192 @@
 | --- | --- |
 | ALGORITHMS.md §6 квантование/HNet | нет тензоров для квантования |
 | ALGORITHMS.md §6 ternary | повторный замер: anchor '_legacy' / 'test_byte_lm': rg finds only 'self_test_legacy' flag; no test_byte_lm test file in tests/ (49 files); ternary in +; anchor names stale |
-| AdamW.adamw_shrink | torch масштабирует decay на lr; на certified-step не влияет |
-| FlopsEconomy.amortized_growth_cheaper | случай за границей N·r < d; AST-композиции законны, прореживание обязательно |
-| DataToQuality.sampleComplexity | гейт детерминированный no-regression, не статистическая гарантия; honest note в коде |
+| AdamW.adamw_shrink | в коде отсутствует: adamw_shrink — 0 вхождений в hagi/, scripts/ (18.12); torch масштабирует decay на lr; на certified-step не влияет |
+| FlopsEconomy.amortized_growth_cheaper | в коде отсутствует: amortized_growth_cheaper — 0 вхождений в hagi/, scripts/ (18.12); случай за границей N·r < d; AST-композиции законны, прореживание обязательно |
+| DataToQuality.sampleComplexity | в коде отсутствует: sampleComplexity — 0 вхождений в hagi/, scripts/ (18.12); гейт приёма детерминированный no-regression (парный радиус), не статистическая гарантия сложности выборки |
 | ManifoldHyperConn | mHC-микшинг не инстанцировано |
 | FiniteEM | EM-модуль в реализации отсутствует |
 | Cert/Empirical отдельный тип | семантика соблюдена в гейтах |
-| InfoPreservation mirror-regret reuse | statement в MirrorHedge |
+| InfoPreservation mirror-regret reuse | утверждение только в Lean (MirrorHedge): повторное использование регрета зеркала; в коде MirrorHedgeStreamPredictor — предиктор, регрет не вычисляется |
 | GraphDistanceRouting | модуль маршрутизации по графу не инстанцирован |
 | Research/PPT power-target | research-модуль в реализации не инстанцирован |
-| BandTightening | сверка не описана |
+| BandTightening | объекта в коде нет |
 | upstream/svd Mathlib-кандидат | внешний Mathlib-кандидат, к коду не относится |
 | MiniHagi/2, bench updates | сверка с кодом не описана |
 | Model/Theory cost-семейства (GQA/MLA/MoD/Flash, HNet, FastArch3, GDN/RAM) | в Python не реализованы, это direction, не долг |
 | Research/Legacy (39 файлов primes) | карантин вне root-замыкания, не портируется намеренно |
 | WindowTradeoff режим c (w*=√(a/c)) | нет квадратичной цены чтения |
-| Автосамокритика (teacher_forced_replay_accuracy) | Lean-моста нет; метрика не является OOD-доказательством |
-| Replay 30% stratified | повторный замер расходится:: arch_bench on 4 real domains (≈1000 steps) CE 0 -> 1.741, 0.30 -> 1.334, 1.0 -> 0.871, 2-3 -> 0.739; the '0.25-0.35 plateau' came from replay-tail with control on the OLD domain (comment:196); REPLAY_FRAC default now 1.0 |
-| Replay 60% (reproduction) | повторный замер расходится: same evidence: 60% replay is NOT contradicted — curve is monotone 0.30 (1.334) -> 1.0 (0.871); default REPLAY_FRAC=1.0 ( old plateau 0.25-0.35 refuted) |
-| HNetBlockLM_Ultra + Muon + curriculum + изоляция seen_bytes | исходника в репозитории нет, режим иной |
+| Автосамокритика (teacher_forced_replay_accuracy) | символ в коде есть, вне живого пути ingest: teacher_forced_replay_accuracy → law_critique.py (18.12); Lean-моста нет; метрика не является OOD-доказательством |
+| Replay 30% stratified | перезамер arch_bench на 4 реальных доменах (≈1000 шагов): CE 0 → 1.741, 0.30 → 1.334, 1.0 → 0.871, 2–3 → 0.739 — «плато 0.25–0.35» старого отчёта опровергнуто (было получено с контролем на старом домене) |
+| Replay 60% (reproduction) | перезамер: кривая монотонна 0.30 (1.334) → 1.0 (0.871) → 2–3 (0.739); дефолт REPLAY_FRAC = 1.0 подтверждён |
+| HNetBlockLM_Ultra + Muon + curriculum + изоляция seen_bytes | в коде отсутствует: seen_bytes — 0 вхождений в hagi/, scripts/ (18.12); исходника в репозитории нет, режим иной |
 | Блочно-диагональный PE, KV-кэш, μP | нет блочной структуры, генерация k=96 один слой, у μP нет точек сравнения |
-| «Надя»: coherence_dust_filter | на реальном файле не убирает ничего (59807/59807 окон структурные) |
+| «Надя»: coherence_dust_filter | в коде отсутствует: coherence_dust_filter — 0 вхождений в hagi/, scripts/ (18.12); на реальном файле не убирает ничего (59807/59807 окон структурные) |
 | NadyaOptimal.lean §BitAlloc, §Schedules, §LCB | носители чужих компонентов, переносить нечего |
 | HAGI_EXACT_GENERATION_V3: их модель d=14 и BitAlloc | другая архитектура |
 | TO-CODE 17u, 17v, 17w(2), 17m, 17e–17i, 18c/18f/18j | названных мест в коде нет |
 | TO-CODE 17l Bennett-mix сетка | знак и производная Bennett-mix уже корректны |
 | TO-CODE 19d экономия тритов | тритов/токенов в модели нет |
 | TO-CODE 20n, 20l дуально-инерционная петля, DEQ | итерируемых блоков такого вида нет |
-| HAGI_RisingCore_v0_6: поиск правил для бинарных строк, skill_discovery, C-заголовки | повторный замер: anchor rho_lost absent: _protect_rank (returns k_total/k_frac/replay_period only; no 'matrix-free spectral monitor' — part holds; anchor name stale) |
+| HAGI_RisingCore_v0_6: поиск правил для бинарных строк, skill_discovery, C-заголовки | в коде отсутствует: skill_discovery — 0 вхождений в hagi/, scripts/ (18.12); повторный замер: anchor rho_lost absent: _protect_rank (returns k_total/k_frac/replay_period only; no 'matrix-free spectral monitor' — part holds; anchor name stale) |
 | 20ce бюджет квантования по Фробениусу | сертификата экспорта с max_abs_err·√numel нет |
-| CertifiedLoop/CommitGate — Commit/Hold гейт поколения | Подсистема `hagi loop` — модуль DEAD даже при HAGI_SYMBOLIC=1. Живой аналог — COMMIT/ROLLBACK/RETRY в Unified.ingest и HOLD_UNCERTAIN в _maybe_grow; третьего состояния HOLD для byte-LM нет |
-| AuditLedger.lean — AuditStream/AuditLedger | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Раздел «в коде»: AuditStream и AuditLedger живы ( allocate_stream, spend_anytime, record_floor, record_reject, verify_disjoint_and_clean). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Вывод первого прохода «только » снят |
-| Спецификация v10 §5/§9 — само-модель (generator ≠ evaluator) | и — модули DEAD даже при HAGI_SYMBOLIC=1; impossibility_certificate не вызывается. Объекта «само-модель generator ≠ evaluator» на живом пути нет |
-| README primes — рост поколений без разрушения специалистов | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Раздел «в коде»: библиотека специалистов живого символьного процессора растёт поколениями без удаления экспертов —, (grow_deep, grow_from_suite). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Якорь мёртв |
+| CertifiedLoop/CommitGate — Commit/Hold гейт поколения | Commit/Hold гейт — модуль hagi/selfdev/loop.py, в HEAD файла нет (удалён как мёртвый); живой аналог — COMMIT/ROLLBACK/RETRY в Unified.ingest и HOLD_UNCERTAIN в _maybe_grow; третьего состояния HOLD вне роста нет |
+| AuditLedger.lean — AuditStream/AuditLedger | AuditStream и AuditLedger живы ( allocate_stream, spend_anytime, record_floor, record_reject, verify_disjoint_and_clean) |
+| Спецификация v10 §5/§9 — само-модель (generator ≠ evaluator) | самомодель (generator ≠ evaluator): модули hagi loop и selfmodel в HEAD отсутствуют, impossibility_certificate не вызывается; объекта «generator ≠ evaluator» на живом пути нет |
+| README primes — рост поколений без разрушения специалистов | библиотека специалистов живого символьного процессора растёт поколениями без удаления экспертов —, (grow_deep, grow_from_suite) |
 | A8 Doeblin/heat-bath пол (-N1) | RopeAttentionByteLM (HAGI_ARCH=rope) — мёртвая архитектура; Doeblin/heat-bath пол −N1 к byte-LM отношения не имеет |
-| trajectory_telescope_gen | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. trajectory_telescope_gen — телескоп сертифицированной траектории; в Unified нет отдельной траектории CertifiedStepLM |
-| MasterChallengeV4Kernel | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. MasterChallengeV4Kernel — имя из Lean без кодового аналога (ядро процессора); в byte-LM объекта нет |
-| Saturation never_overshoot / pl_gap_geometric | — учебный план/метры (CapabilityMeter) старого процессора, вызовов нет; насыщение метров не то, что CE ствола |
-| Dynamics/Laws learning_time_lower_bound | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. learning_time_lower_bound — нижняя граница времени обучения экспертов; в Unified нет объекта для измерения |
-| Cert/Adapters floorsKept_zeroFloor / protectedRisk_le | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Раздел «в коде»: floorsKept_zeroFloor / protectedRisk_le — пороги CertStepGen живого символьного ядра (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| SpectralBudget zero_energy_domain_free | ternary_quant/ternary_ в — трёхзначное квантование ByteLM (мёртвая модель); живая модель не квантуется в приёме |
-| TrainingTransition taskStep_identity | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. taskStep_identity — тождество шага задачи; для byte-LM отдельного аналога нет |
+| trajectory_telescope_gen | в коде отсутствует: trajectory_telescope_gen — 0 вхождений в hagi/, scripts/ (18.12); trajectory_telescope_gen — телескоп сертифицированной траектории; в Unified нет отдельной траектории CertifiedStepLM |
+| MasterChallengeV4Kernel | MasterChallengeV4Kernel — имя из Lean без кодового аналога (ядро процессора); в byte-LM объекта нет |
+| Saturation never_overshoot / pl_gap_geometric | в коде отсутствует: never_overshoot, pl_gap_geometric — 0 вхождений в hagi/, scripts/ (18.12); учебный план/метры (CapabilityMeter) старого процессора, вызовов нет; насыщение метров не то, что CE ствола |
+| Dynamics/Laws learning_time_lower_bound | learning_time_lower_bound — нижняя граница времени обучения экспертов; в Unified нет объекта для измерения |
+| Cert/Adapters floorsKept_zeroFloor / protectedRisk_le | floorsKept_zeroFloor / protectedRisk_le — пороги CertStepGen живого символьного ядра |
+| SpectralBudget zero_energy_domain_free | в коде отсутствует: zero_energy_domain_free — 0 вхождений в hagi/, scripts/ (18.12); ternary_quant/ternary_ в — трёхзначное квантование ByteLM (мёртвая модель); живая модель не квантуется в приёме |
+| TrainingTransition taskStep_identity | taskStep_identity — тождество шага задачи; для byte-LM отдельного аналога нет |
 | Unified/NegativeTests | Unified/NegativeTests — реестр отрицательных тестов процессора; на живом пути есть свой реестр отрицательных сертификатов (_neg_key/_neg_load) |
-| Step/WarmupSchedule warmup_telescope_bound | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. warmup_telescope_bound — граница траектории разогрева; живой разогрев 0.2 + 0.8·step/warmup (без отдельной теоремы) |
-| Unified/Honest (honest_telescope / measured_honest / telescope_measured) | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. Unified/Honest (honest_telescope) — честность телескопа CertifiedStepLM; на живом пути телескопа CertifiedStepLM нет |
-| Ctv2Telescope (tc_step_of_stepcert / ec_chain_to_tc) | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. Ctv2Telescope (tc_step_of_stepcert, ec_chain_to_tc) — композиция сертификатов шага CertifiedStepLM; отдельного аналога для byte-LM нет |
-| Contracts/BatchCETrajectory* / BatchCEBudget* | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. BatchCETrajectory/BatchCEBudget — мин-нормальное направление и расписание фиксированного батча; в live-модели этих объектов нет |
+| Step/WarmupSchedule warmup_telescope_bound | в коде отсутствует: warmup_telescope_bound — 0 вхождений в hagi/, scripts/ (18.12); warmup_telescope_bound — граница траектории разогрева; живой разогрев 0.2 + 0.8·step/warmup (без отдельной теоремы) |
+| Unified/Honest (honest_telescope / measured_honest / telescope_measured) | в коде отсутствует: honest_telescope, measured_honest, telescope_measured — 0 вхождений в hagi/, scripts/ (18.12); Unified/Honest (honest_telescope) — честность телескопа CertifiedStepLM; на живом пути телескопа CertifiedStepLM нет |
+| Ctv2Telescope (tc_step_of_stepcert / ec_chain_to_tc) | в коде отсутствует: tc_step_of_stepcert, ec_chain_to_tc — 0 вхождений в hagi/, scripts/ (18.12); Ctv2Telescope (tc_step_of_stepcert, ec_chain_to_tc) — композиция сертификатов шага CertifiedStepLM; отдельного аналога для byte-LM нет |
+| Contracts/BatchCETrajectory* / BatchCEBudget* | BatchCETrajectory/BatchCEBudget — мин-нормальное направление и расписание фиксированного батча; в live-модели этих объектов нет |
 | Unified/Robust GuardedRobustLogit | Unified/Robust GuardedRobustLogit — якорь (метры старого процессора, вызовов нет); устойчивый логит — про символьный argmax |
-| Growth/Ceilings ↔ CertifiedLoop adopted-патчи | Подсистема `hagi loop`, в Unified.ingest не входит. adopted_settings/пределы роста — патчи настроек экспертов; живой предел роста ствола решает гейт (admissionMargin, GROW_BLOCKS) |
-| ProxyGap ↔ no-op патчи | Подсистема `hagi loop`, в Unified.ingest не входит. ProxyGap и no-op патчи propose_patch — про редактирование настроек процесса, не про обучение ствола |
-| Unified/RateTheory quad_pl_rate | Класс CertifiedStepLM (HAGI_ARCH по умолчанию optimal) — мёртвая архитектура. quad_pl_rate — скорость сходимости квадратичной задачи CertifiedStepLM; на живом пути — eta из мажоранты certified_step |
-| CortexFiber fiberCross | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): CortexFiber fiberCross: project_orthogonal жив — (numpy-GPM ядра; символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1); для ствола та же проекция — HybridMuonAdamW._proj_out () |
-| Cert/Core CertStep telescope | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Cert/Core CertStep telescope — телескоп сертификата шага реализован живым CertStepGen; в приёме ствола — остаток δ-бюджета alpha_rem (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| Cert/Core HoldStep.id | Подсистема `hagi loop`, в Unified.ingest не входит. HoldStep.id — тождественность шага удержания; в Unified состояния HOLD нет (принять или откатить) |
-| Cert/EvalBinding L_before/L_after | Подсистема `hagi loop`, в Unified.ingest не входит. validation_fn самопроверки selfmodel — оценка экспертов; в Unified роль внешней проверки выполняют holdout и панель старых доменов |
-| Cert/Adapters zeroFloor, descentCertStep, holdTransition | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): zeroFloor, descentCertStep, holdTransition — контракты шага эксперта живого ядра: floors у, спад и HOLD у Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| Dynamics/Laws SpeedLimit learning_time_lower_bound | Подсистема `hagi loop`, в Unified.ingest не входит. learning_time_lower_bound (SpeedLimit) — граница времени обучения экспертов; в byte-LM объекта нет |
-| PPOClip | Подсистема `hagi loop`, в Unified.ingest не входит. PPOClip для policy (— RL-клип бюджета символьного процессора; HagiOptimalLM — не RL-агент) |
-| Checkpoint AM-GM floor | — сохранение ByteLM (только lm.main и ). Живое сохранение — Unified.save на каждый приём; расписание контрольных точек по AM-GM — про петлю поколений |
-| ContinualForgetting two-channel контракт | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): ContinualForgetting two-channel контракт: расход anytime-значимости по потокам — и record_floor. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| Growth/Ceilings ↔ CertifiedLoop adopted-патчи | adopted_settings/пределы роста — патчи настроек экспертов; живой предел роста ствола решает гейт (admissionMargin, GROW_BLOCKS) |
+| ProxyGap ↔ no-op патчи | ProxyGap и no-op патчи propose_patch — про редактирование настроек процесса, не про обучение ствола |
+| Unified/RateTheory quad_pl_rate | в коде отсутствует: quad_pl_rate — 0 вхождений в hagi/, scripts/ (18.12); quad_pl_rate — скорость сходимости квадратичной задачи CertifiedStepLM; на живом пути — eta из мажоранты certified_step |
+| CortexFiber fiberCross | в коде отсутствует: fiberCross — 0 вхождений в hagi/, scripts/ (18.12); project_orthogonal (numpy-GPM ядра) — иной объект, к fiberCross не относится |
+| Cert/Core CertStep telescope | Cert/Core CertStep telescope — телескоп сертификата шага реализован живым CertStepGen; в приёме ствола — остаток δ-бюджета alpha_rem |
+| Cert/Core HoldStep.id | HoldStep.id — тождественность шага удержания; в Unified состояния HOLD нет (принять или откатить) |
+| Cert/EvalBinding L_before/L_after | validation_fn самопроверки selfmodel — оценка экспертов; в Unified роль внешней проверки выполняют holdout и панель старых доменов |
+| Cert/Adapters zeroFloor, descentCertStep, holdTransition | в коде отсутствует: zeroFloor, descentCertStep, holdTransition — 0 вхождений в hagi/, scripts/ (18.12); в Unified состояния HOLD нет (принять или откатить) |
+| Dynamics/Laws SpeedLimit learning_time_lower_bound | learning_time_lower_bound (SpeedLimit) — граница времени обучения экспертов; в byte-LM объекта нет |
+| PPOClip | PPOClip для policy (— RL-клип бюджета символьного процессора; HagiOptimalLM — не RL-агент) |
+| Checkpoint AM-GM floor | сохранение ByteLM (только lm.main и ). Живое сохранение — Unified.save на каждый приём; расписание контрольных точек по AM-GM — про петлю поколений |
+| ContinualForgetting two-channel контракт | ContinualForgetting two-channel контракт: расход anytime-значимости по потокам — и record_floor |
 | TernaryPert | Unified.to_symbolic читает self.model.W1, которого у HagiOptimalLM нет; единственный вызов — мёртвый evolve_step. Трёхзначная проекция byte-LM не нужна |
-| ToyTrajectory/TrainingTransition | Подсистема `hagi loop`, в Unified.ingest не входит. ToyTrajectory/TrainingTransition — учебная траектория экспертов |
-| Rational softmax sandwich (Theory/Softmax, BandTightening, CertSandwichBench) | — рациональный сэндвич softmax для символьного argmax, вызовов нет; на живом пути гейты по парному радиусу EB, а не по argmax |
+| ToyTrajectory/TrainingTransition | ToyTrajectory/TrainingTransition — учебная траектория экспертов |
+| Rational softmax sandwich (Theory/Softmax, BandTightening, CertSandwichBench) | рациональный сэндвич softmax для символьного argmax, вызовов нет; на живом пути гейты по парному радиусу EB, а не по argmax |
 | EF21 (EF21Quantizer, honest-reject) | _ef21_step → train_ef21 в без внешних вызовов; ef21_qat в тоже без вызовов. Сжатие градиента EF21 нужно распределённому обучению, на одной машине объекта нет |
-| SupervisorSafety (no_restore_without_checkpoint) | Модуля SupervisorSafety нет; живой путь уже восстанавливает только проверенное состояние: Unified.load сверяет sha с книгой (откат — из снимков (_snapshot_model/_snapshot_wide). Нового механизма нет) |
-| Ternary quant (Energy/STEStep, Ternary.lean trits_fit_byte) | ternary_quant (— трёхзначное квантование ByteLM/CertifiedStepLM, мёртвые модели; живой приём весов не квантует) |
-| verify_all suite coverage (P0.2) | verify_all — набор тестов экспертов, вызывается только; в Unified.ingest не входит |
+| SupervisorSafety (no_restore_without_checkpoint) | в коде отсутствует: no_restore_without_checkpoint — 0 вхождений в hagi/, scripts/ (18.12); Модуля SupervisorSafety нет; живой путь уже восстанавливает только проверенное состояние: Unified.load сверяет sha с книгой (откат — из снимков (_snapshot_model/_snapshot_wide). Нового механизма нет) |
+| Ternary quant (Energy/STEStep, Ternary.lean trits_fit_byte) | в коде отсутствует: trits_fit_byte — 0 вхождений в hagi/, scripts/ (18.12); ternary_quant (— трёхзначное квантование ByteLM/CertifiedStepLM, мёртвые модели; живой приём весов не квантует) |
+| verify_all suite coverage (P0.2) | символ в коде есть, вне живого пути ingest: verify_all → unified_processor.py, stored_growth.py, processor.py (18.12); verify_all — набор тестов экспертов, вызывается только; в Unified.ingest не входит |
 | CoverageReading | RopeAttentionByteLM._read_all_windows — только rope-архитектура (измерена и не принята: CE 0.37 против 0.031); у живой модели чтения всех окон нет |
 | WindowTradeoff режим a (fixed cost) | WindowTradeoff — тот же _read_all_windows, rope-only; на живом пути объекта нет |
-| BatchCEDescentMgdaCode (MGDA на нормированных градиентах) | Подсистема `hagi loop`, в Unified.ingest не входит. mgda_weights — многозадачная над экспертами; в живом обучении одна цель CE |
+| BatchCEDescentMgdaCode (MGDA на нормированных градиентах) | mgda_weights — многозадачная над экспертами; в живом обучении одна цель CE |
 | BatchGlobalTelescope (per-batch drops не телескопируют) | RopeAttentionByteLM.train_guarded — rope-only; в train_optimal суммы приращений по батчам с гарантией телескопа нет и объекта нет |
-| CoverageReading в legacy generate_auto | CertifiedStepLM.generate_auto без вызовов, класс мёртвый; CoverageReading — rope-only |
+| CoverageReading в legacy generate_auto | символ в коде есть, вне живого пути ingest: generate_auto → lm.py, hnet_lm.py (18.12); CertifiedStepLM.generate_auto без вызовов, класс мёртвый; CoverageReading — rope-only |
 | Перевёрнутые окна (consumенты NEWEST-first) | Собранные якоря почти все мёртвой архитектуры (gather_all, _read_all_windows — rope). Живой Unified._windows (и train_optimal идут от старых к новым — согласовано, чинить нечего) |
 | «Надя»: HagiOptimalByteLM d=24 CE 0.13–0.30 | HNetByteLM требует HAGI_ARCH=hnet, по умолчанию optimal. Замер абляции «Надя»: выигрыш даёт ансамбль, без bigram-skip +0.038, без pooling +0.033 |
-| «Надя»: обратный порядок байтов в train_certified/predict_next_byte | Поправка порядка байтов в train_certified/predict_next_byte — HNetByteLM (hnet-only); живая модель и так идёт от старых к новым (строка 74) |
+| «Надя»: обратный порядок байтов в train_certified/predict_next_byte | символ в коде есть, вне живого пути ingest: train_certified → self_tune_weights.py, live_chat.py, unified.py, predict_next_byte → unified.py (18.12); Поправка порядка байтов в train_certified/predict_next_byte — HNetByteLM (hnet-only); живая модель и так идёт от старых к новым (строка 74) |
 | Выбор архитектуры HNet | HAGI_ARCH=hnet не является живым (по умолчанию optimal); выбора архитектуры на живом пути нет |
 | TO-CODE 19k/19m/19o/19q/19r «реплей или расширение» | без вызовов; рецепт 19r «принят» для модели 19 эволюции, а эволюция не принимает ни одного поколения после 12-10 (20 из 107). На живом пути расширение решает rho_free/WIDEN_MIN_RHO; величины c_w, c_r, C не измерены |
-| transfer_step_bound / transfer_descent | derived_lipschitz в без вызовов; живой шаг уже ограничен секанс-оценкой L̂ (клип lr ← c_eff/L̂, аудит bedff89). Тёплый старт адаптера выключен (строка 159) — переноса для ограничения нет |
-| ALGORITHMS.md §14b audit ledger | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): ALGORITHMS §14b audit ledger: (allocate_stream, spend_anytime, record_floor, record_reject, verify_disjoint_and_clean) и Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1; вывод «использует только GrowingHagiProcessor, вне пути» снят |
-| ALGORITHMS.md §9 router_regret_bound | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): router_regret_bound: (: eta=0.5, w = exp(−eta·l), снимок и восстановление). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Venn-голова §17 (boolvenn-exact): (l.16) и (l.32): 4 ReLU-атома на ±1, w = биты маски, 16 масок. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| CurriculumCert — curriculumTotal | (PhaseRecord, curriculum_total) импортирует только — подсистема `hagi loop`; учебный план фаз для byte-LM не существует |
-| CurriculumCert — curriculumTotal_comm | — тот же lane; коммутативность учебного плана к Unified.ingest не относится |
-| CertifiedLoop gate_never_increases | CertifiedLoop.gate_never_increases — гейт поколения экспертов (CertStepGen, cert_log), MIN_RELIEF в живом коде 0 попаданий |
-| Model/Logic/VennHead vennHead_exact | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): vennHead_exact: и venn_atoms — в точности vAtom = relu(±A±B−1) на {±1}. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| Data/BoolVenn | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Data/BoolVenn: семейство задач в живом ядре — (и; ANF семейства — (venn_atoms, pack_venn_16_flat). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
+| transfer_step_bound / transfer_descent | в коде отсутствует: transfer_step_bound, transfer_descent — 0 вхождений в hagi/, scripts/ (18.12); derived_lipschitz в без вызовов; живой шаг уже ограничен секанс-оценкой L̂ (клип lr ← c_eff/L̂, аудит bedff89). Тёплый старт адаптера выключен (строка 159) — переноса для ограничения нет |
+| ALGORITHMS.md §14b audit ledger | AuditLedger символьного ядра (hagi/core/memory/audit.py: allocate_stream, spend_anytime, record_floor) — в ingest исполняется только spend_anytime гейтовой диагностикой; записи аудита в книгу не ведётся |
+| ALGORITHMS.md §9 router_regret_bound | в коде отсутствует: router_regret_bound — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): router_regret_bound: (: eta=0.5, w = exp(−eta·l), снимок и восстановление) |
+| ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | Venn-голова §17 (boolvenn-exact): и: 4 ReLU-атома на ±1, w = биты маски, 16 масок |
+| CurriculumCert — curriculumTotal | в коде отсутствует: curriculumTotal — 0 вхождений в hagi/, scripts/ (18.12); (PhaseRecord, curriculum_total) импортирует только — подсистема `hagi loop`; учебный план фаз для byte-LM не существует |
+| CurriculumCert — curriculumTotal_comm | тот же lane; коммутативность учебного плана к Unified.ingest не относится |
+| CertifiedLoop gate_never_increases | в коде отсутствует: gate_never_increases — 0 вхождений в hagi/, scripts/ (18.12); CertifiedLoop.gate_never_increases — гейт поколения экспертов (CertStepGen, cert_log), MIN_RELIEF в живом коде 0 попаданий |
+| Model/Logic/VennHead vennHead_exact | vennHead_exact: и venn_atoms — в точности vAtom = relu(±A±B−1) на {±1} |
+| Data/BoolVenn | Data/BoolVenn: семейство задач в живом ядре — (и; ANF семейства — (venn_atoms, pack_venn_16_flat) |
 | AnfDispatch | AnfDispatch в коде нет; dispatch-with-refusal = certified_argmax (живых импортёров нет). Живые гейты двоичные |
-| Growth/SelfDevelopment self_development_find | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Growth/SelfDevelopment self_development_find: поиск кандидатов-экспертов живого ядра — (l.164-321) и verify_growth_lineage (l.324). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1; имени candidate_completeness_find в коде нет |
-| Cert/CertifiedArgmax certified_argmax_strict | — строгий зазор для символьного argmax, вызовов нет; живые гейты решают по парному радиусу EB, а не по argmax |
-| Cert/CertifiedArgmax certified_argmax_ambiguity | Тот же certified_argmax (: near-tie → HOLD; на живом пути вызовов нет) |
-| Growth/GainDecomposition | Growth/GainDecomposition (merge = mean экспертов): слияния экспертов усреднением в коде нет — в его нет (rg merge: 0), живой _merge_small_domains конкатенирует байты; живой merge — конкатенация, теорема к нему не относится |
-| Cert/Core CertStepDelta.deltaBound + delta_telescope | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): CertStepDelta.deltaBound и delta_telescope: (delta_rem, delta_spend, budget_rem, risk_rem, floors_kept) и (l.165). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| StateBinding candidate_completeness_find | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): StateBinding self_development_find со строго положительным выигрышем: (l.396-605) и живого ядра; для ствола — ADAPTER_MIN_GAIN = 0.005 и FIBER_MIN_GAIN = 0.01 (153). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| Growth/SelfDevelopment self_development_find | в коде отсутствует: self_development_find — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): Growth/SelfDevelopment self_development_find: поиск кандидатов-экспертов живого ядра — и verify_growth_lineage |
+| Cert/CertifiedArgmax certified_argmax_strict | в коде отсутствует: certified_argmax_strict — 0 вхождений в hagi/, scripts/ (18.12); строгий зазор для символьного argmax, вызовов нет; живые гейты решают по парному радиусу EB, а не по argmax |
+| Cert/CertifiedArgmax certified_argmax_ambiguity | в коде отсутствует: certified_argmax_ambiguity — 0 вхождений в hagi/, scripts/ (18.12); Тот же certified_argmax (: near-tie → HOLD; на живом пути вызовов нет) |
+| Growth/GainDecomposition | Growth/GainDecomposition (merge = mean экспертов): слияния экспертов усреднением в коде нет — в его нет, живой _merge_small_domains конкатенирует байты; живой merge — конкатенация, теорема к нему не относится |
+| Cert/Core CertStepDelta.deltaBound + delta_telescope | в коде отсутствует: deltaBound, delta_telescope — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): CertStepDelta.deltaBound и delta_telescope: (delta_rem, delta_spend, budget_rem, risk_rem, floors_kept) и |
+| StateBinding candidate_completeness_find | в коде отсутствует: candidate_completeness_find — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): StateBinding self_development_find со строго положительным выигрышем: и живого ядра; для ствола — ADAPTER_MIN_GAIN = 0.005 и FIBER_MIN_GAIN = 0.01 (153) |
 | Learning/SleepingRouter | SleepingRouter (спящие эксперты не получают веса): HedgeRouter ядра жив, но режима сна эксперта в нём нет, у ствола маршрутизатора над экспертами нет. Объекта на живом пути нет |
-| MDLObjective (mdlObjective_nonincreasing / tradeoff / neg_lambda_forbidden) | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): MDLObjective (три валюты): цель MDL — (l.202-580) и живого ядра. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1; для ствола остаётся цена объёма ARCH_LAMBDA и ADMIT_MEM_COST |
-| CertifiedLoopKernel (kernel_core / certified_loop_kernel / kernel_anchor_quad) | CertifiedLoopKernel в коде нет; ближайшее — cert_log и AuditLedger старого GrowingHagiProcessor |
-| Autonomy/SupervisorViability ternary_beats_binary | ternary_beats_binary — третья ветка HOLD у certified_argmax (старый код; живые гейты двоичные (принять/откатить), объекта нет) |
-| gate_pipeline_budget ↔ серия reject'ов | Подсистема `hagi loop`, в Unified.ingest не входит. MAX_GATE_RUNS=6 в — бюджет серии reject'ов саморедактирования; selfmodel не импортируется unified/pipeline/cycle |
-| AuditLedger streamsDisjoint | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__: AuditLedger streamsDisjoint: (l.109, [lo,hi)) и verify_disjoint_and_clean (l.187). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| AuditLedger floors | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): AuditLedger floors: (l.174) и record_reject (l.181), (l.75). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| AuditLedger finalTest | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): AuditLedger finalTest: (l.81). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| MDLObjective (mdlObjective_nonincreasing / tradeoff / neg_lambda_forbidden) | в коде отсутствует: neg_lambda_forbidden — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): MDLObjective (три валюты): цель MDL — и живого ядра |
+| CertifiedLoopKernel (kernel_core / certified_loop_kernel / kernel_anchor_quad) | в коде отсутствует: kernel_core, certified_loop_kernel, kernel_anchor_quad — 0 вхождений в hagi/, scripts/ (18.12); CertifiedLoopKernel в коде нет; ближайшее — cert_log и AuditLedger старого GrowingHagiProcessor |
+| Autonomy/SupervisorViability ternary_beats_binary | в коде отсутствует: ternary_beats_binary — 0 вхождений в hagi/, scripts/ (18.12); ternary_beats_binary — третья ветка HOLD у certified_argmax (старый код; живые гейты двоичные (принять/откатить), объекта нет) |
+| gate_pipeline_budget ↔ серия reject'ов | в коде отсутствует: gate_pipeline_budget — 0 вхождений в hagi/, scripts/ (18.12); MAX_GATE_RUNS=6 в — бюджет серии reject'ов саморедактирования; selfmodel не импортируется unified/pipeline/cycle |
+| AuditLedger streamsDisjoint | в коде отсутствует: streamsDisjoint — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__: AuditLedger streamsDisjoint: (l.109, [lo,hi)) и verify_disjoint_and_clean |
+| AuditLedger floors | AuditLedger floors: и record_reject |
+| AuditLedger finalTest | в коде отсутствует: finalTest — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): AuditLedger finalTest: |
 | BatchCEGrowth no-regression margin | 5%-запас no-regression на живом пути отсутствует намеренно: допуск задаёт WORST_TOL_ROLLBACK=0.25 nat плюс радиус EB (730) |
-| Cert/StepGen riskRem | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Cert/StepGen riskRem: остаток риска — (risk_rem, risk_spend) и; для ствола — psi5.risk (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| EF21Quantizer ternary/TopK | — экспорт трёхзначной полезной нагрузки (только Unified.save); в гейтах приёма не участвует, контракт сжатия к обучению не относится |
-| GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct: слияния экспертов усреднением в коде нет (в его нет), живой _merge_small_domains конкатенирует байты; объект теоремы отсутствует |
-| GainDecomposition pairwise_variance_identity | GainDecomposition pairwise_variance_identity: парного разложения дисперсии для слияния экспертов в коде нет — слияния усреднением нет, живой merge — конкатенация байтов |
-| Theory/MasterTheorem master_union_bound | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): master_union_bound: anytime-бюджет — (l.165, remaining = delta_total − Σ spent, l.107). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
-| Model/Routing ratchet_advantage_step | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Model/Routing ratchet_advantage_step: экспоненциальные веса с ограниченным regret — ( самого имени ratchet_advantage_step в коде нет. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| Model/HypothesisCompetition DHC step | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Model/HypothesisCompetition DHC: маршрутизатор гипотез — (l.76-124) и Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1; имени DHC step в коде нет |
-| Semantics/MemorySemantics RamWriteCert, GDN bridge | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Semantics/MemorySemantics RamWriteCert, GDN bridge: (l.49-73: mem[addr] ← (1−decay)·mem·(1−β) + β·val, прочие слоты не тронуты). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1 |
+| Cert/StepGen riskRem | в коде отсутствует: riskRem — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): Cert/StepGen riskRem: остаток риска — (risk_rem, risk_spend) и; для ствола — psi5.risk |
+| EF21Quantizer ternary/TopK | экспорт трёхзначной полезной нагрузки (только Unified.save); в гейтах приёма не участвует, контракт сжатия к обучению не относится |
+| GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | в коде отсутствует: merge_is_mean, deviations_cancel, decompose_reconstruct — 0 вхождений в hagi/, scripts/ (18.12); GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct: слияния экспертов усреднением в коде нет (в его нет), живой _merge_small_domains конкатенирует байты; объект теоремы отсутствует |
+| GainDecomposition pairwise_variance_identity | в коде отсутствует: pairwise_variance_identity — 0 вхождений в hagi/, scripts/ (18.12); GainDecomposition pairwise_variance_identity: парного разложения дисперсии для слияния экспертов в коде нет — слияния усреднением нет, живой merge — конкатенация байтов |
+| Theory/MasterTheorem master_union_bound | в коде отсутствует: master_union_bound — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): master_union_bound: anytime-бюджет — (l.165, remaining = delta_total − Σ spent, l.107) |
+| Model/Routing ratchet_advantage_step | в коде отсутствует: ratchet_advantage_step — 0 вхождений в hagi/, scripts/ (18.12); (импортируется лишь через hagi/__init__): Model/Routing ratchet_advantage_step: экспоненциальные веса с ограниченным regret — ( самого имени ratchet_advantage_step в коде нет |
+| Model/HypothesisCompetition DHC step | в коде отсутствует: HypothesisCompetition, DHC — 0 вхождений в hagi/, scripts/ (18.12); маршрутизатора гипотез нет |
+| Semantics/MemorySemantics RamWriteCert, GDN bridge | Semantics/MemorySemantics RamWriteCert, GDN bridge: (l.49-73: mem[addr] ← (1−decay)·mem·(1−β) + β·val, прочие слоты не тронуты) |
 | Benchmarks/TernaryWitness | TernaryWitness — Unified.to_symbolic (единственный вызов в мёртвом evolve_step, читает несуществующий W1) |
-| Cert/Telescope additive_ledger_telescope | additive_ledger_telescope: имени и телескопа аддитивной книги в коде нет (rg: 0); ближайшее — CertStepGen и AuditLedger ядра, но телескопирования суммы они не проверяют |
-| Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | Смесь: CortexFiber/фабрика/ANF/AuditLedger.hoeffding_radius; concRadius 0 попаданий. Регрессионный набор — tests/, это не механизм живого пути |
-| Cert/Core CertStep COMMIT | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): Cert/Core CertStep COMMIT: (и (spend_anytime, record_floor). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| OOS-бенчмарк | — отдельный измерительный скрипт (замер 3.45/3.87/5.05 → 2.91/3.74/3.76 нат), в цикл не входит; механизма для переноса нет |
+| Cert/Telescope additive_ledger_telescope | в коде отсутствует: additive_ledger_telescope — 0 вхождений в hagi/, scripts/ (18.12); additive_ledger_telescope: имени и телескопа аддитивной книги в коде нет (rg: 0); ближайшее — CertStepGen и AuditLedger ядра, но телескопирования суммы они не проверяют |
+| Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | в коде отсутствует: concRadius — 0 вхождений в hagi/, scripts/ (18.12); Смесь: CortexFiber/фабрика/ANF/AuditLedger.hoeffding_radius; concRadius 0 попаданий. Регрессионный набор — tests/, это не механизм живого пути |
+| Cert/Core CertStep COMMIT | Cert/Core CertStep COMMIT: (и (spend_anytime, record_floor) |
+| OOS-бенчмарк | отдельный измерительный скрипт (замер 3.45/3.87/5.05 → 2.91/3.74/3.76 нат), в цикл не входит; механизма для переноса нет |
 | EF21 in-step quantized training | train_ef21/_ef21_step в без внешних вызовов, класс мёртвый; ef21_qat (тоже без вызовов. Квантование на шаге для одиночного GPU не нужно) |
 | / budget allocation + Fisher tolerances | /fisher_tolerances — вне модуля вызовов нет; распределение бюджета по экспертам/допуски Фишера для byte-LM не нужны |
-| NonlinearMerge | — вызов только из тестов; слияние базисов/моделей с сертифицированной границей на живом пути не выполняется |
+| NonlinearMerge | вызов только из тестов; слияние базисов/моделей с сертифицированной границей на живом пути не выполняется |
 | STEStep per-row ternary (b1.58) | STEStep per-row ternary (ByteLM/CertifiedStepLM.ternary_) — мёртвые модели; живой приём весов не квантует |
-| reifier save/restore_reified_ops_state | reifier save/restore_reified_ops_state — DEAD даже при HAGI_SYMBOLIC=1: вызывались только из мёртвого (--resume). Живой reifier — () |
-| AnytimeMartingale | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): AnytimeMartingale: anytime-расход значимости и радиус — и (l.160-197); в приёме ствола — δ-бюджет alpha_rem (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| GrowthState potential_joint | Подсистема `hagi loop`, в Unified.ingest не входит. MIN_RELIEF=0.02 в; potential_joint в коде 0 попаданий |
-| loop.py двойное применение diff | Подсистема `hagi loop`, в Unified.ingest не входит. Двойное применение diff и fresh-slot skip — механика |
-| lm.train_minibatch утечка holdout | train_minibatch в (ByteLM) — утечка holdout исправлена в мёртвой модели; живой holdout — сплошной хвост (train_optimal) |
+| reifier save/restore_reified_ops_state | в коде отсутствует: restore_reified_ops_state — 0 вхождений в hagi/, scripts/ (18.12); реификатор состояния (--resume) удалён |
+| AnytimeMartingale | AnytimeMartingale: anytime-расход значимости и радиус — и; в приёме ствола — δ-бюджет alpha_rem |
+| GrowthState potential_joint | в коде отсутствует: potential_joint — 0 вхождений в hagi/, scripts/ (18.12); MIN_RELIEF=0.02 в; potential_joint в коде 0 попаданий |
+| loop.py двойное применение diff | Двойное применение diff и fresh-slot skip — механика |
+| lm.train_minibatch утечка holdout | символ в коде есть, вне живого пути ingest: train_minibatch → lm.py (18.12); train_minibatch в (ByteLM) — утечка holdout исправлена в мёртвой модели; живой holdout — сплошной хвост (train_optimal) |
 | Unified.to_symbolic payload | Unified.to_symbolic payload — тот же мёртвый evolve_step, читает несуществующий W1 |
-| selfedit._gate_tests | Подсистема `hagi loop`, в Unified.ingest не входит. selfedit._gate_tests — прогон characterization-тестов перед правкой кода selfmodel; к обучению ствола не относится |
-| ContinualGPMMemoryV9 zero-forgetting | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): ContinualGPMMemoryV9 zero-forgetting: (l.142-253: полный диапазон при energy_thresh ≥ 1.0, l.232; consolidate_subspace l.207). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1; имени V9 в коде нет |
-| HoldoutWithoutReplacement | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): HoldoutWithoutReplacement: радиус Хёфдинга — (l.160; консервативен и для выборки без возвращения). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Имени теоремы в коде нет; holdout ствола — сплошной хвост (train_optimal) |
+| selfedit._gate_tests | selfedit._gate_tests — прогон characterization-тестов перед правкой кода selfmodel; к обучению ствола не относится |
+| ContinualGPMMemoryV9 zero-forgetting | ContinualGPMMemoryV9 zero-forgetting: (l.142-253: полный диапазон при energy_thresh ≥ 1.0, l.232; consolidate_subspace l.207) |
+| HoldoutWithoutReplacement | HoldoutWithoutReplacement: радиус Хёфдинга — (l.160; консервативен и для выборки без возвращения) |
 | CapabilityMeter | и rollback — метры старого процессора, вне модуля вызовов нет |
-| reifier HMAC integrity tag | reifier HMAC integrity tag: _state_hmac — DEAD даже при HAGI_SYMBOLIC=1 (вызывался только из мёртвого --resume); на живом пути restore с тегом не выполняется, объект отсутствует |
-| SandwichMonotone | — рациональный сэндвич для символьного argmax, вызовов нет |
-| RationalSoftmax Bernoulli mono | — Bernoulli-мономонотонность рационального softmax, вызовов вне модуля нет; на живом пути гейты по парному радиусу EB |
+| reifier HMAC integrity tag | в коде отсутствует: HMAC-тег состояния — 0 вхождений в hagi/, scripts/ (18.12); восстановление с тегом не выполняется |
+| SandwichMonotone | рациональный сэндвич для символьного argmax, вызовов нет |
+| RationalSoftmax Bernoulli mono | Bernoulli-мономонотонность рационального softmax, вызовов вне модуля нет; на живом пути гейты по парному радиусу EB |
 | NegativeTransfer (sufficient gate) | Тёплый старт адаптера выключен по умолчанию (HAGI_ADAPTER_WARM=0), NegativeTransfer в коде — только имя теоремы; объект переноса на живом пути отсутствует |
-| MergeQuant.lean merge_bound (L1+ в delta_mid) | — вызовы только; на живом пути нелинейного слияния моделей нет |
+| MergeQuant.lean merge_bound (L1+ в delta_mid) | в коде отсутствует: merge_bound, delta_mid — 0 вхождений в hagi/, scripts/ (18.12); вызовы только; на живом пути нелинейного слияния моделей нет |
 | ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | (range coder) и — кодек сжатия, не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 на живом пути не проверяется и не нужно для приёма |
 | TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | B_eff ≈ B(1+μ)/(1−μ) записывается как диагностика beff_mom ( β₂ = 0.999 — фиксированная константа TO-CODE, применения B_eff к шагу нет и не предписано) |
-| TO-CODE 17s BitAlloc после Fisher-эквализации | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет (импортируется лишь через hagi/__init__): TO-CODE 17s BitAlloc после Fisher-эквализаци: (l.256-317) и (l.95). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Приём ствола веса не квантует |
+| TO-CODE 17s BitAlloc после Fisher-эквализации | TO-CODE 17s BitAlloc после Fisher-эквализаци: и |
 | TO-CODE 17w(1) importance по входным активациям | _quantize_rows с importance (— экспорт квантованной модели; к гейтам приёма не относится) |
-| quad_form_second_moment (второй момент квадратичной формы Радемахера) | Инструмент анализа случайных проекций (второй момент квадратичной формы Радемахера); алгоритма нет, применения на живом пути нет |
-| compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | Гарантированная доля худшему домену выключена (REPAIR_TOP_SHARE=0): объекта «отклонение от оптимума» на живом пути нет, цену оценивать не на чем |
-| ALGORITHMS.md §9 thermostat_stop | Внешний стоп по термостату (замкнутый горизонт остановки, Growth/Thermostat.lean) — расписание внешнего цикла; в ingest его нет, и по книге останавливать нечего: медиана CE принятых 1.32 (первые 100) -> 1.11 (последние 100), trunk_stalled 0 из 1694 |
-| VilleMonitor / stitching_countable_ville | Ville-мост (stitching_countable_ville) — теорема без алгоритма; TO-CODE 13g: единицы anytime-суммы на окне не супермартингал. Операционно лучший снимок выбирается в train_optimal (picked = «snapshot») |
-| Certified early exit depth routing (+) | Ранний выход по глубине из синтеза сознательно не применён: floor_ladder был только в (модуль DEAD даже при HAGI_SYMBOLIC=1); в живом ядре floor_ladder нет (rg: 0). Объекта «маршрутизация по глубине» на живом пути нет |
-| DepthExitCert exitLeak | Сертификат утечки при раннем выходе (DepthExitCert): объекта раннего выхода на живом пути нет (строка 8), floor_ladder мёртв вместе с ним |
-| E-track (§23 EnergyReasoning/CRAM) | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: E-track (§23 EnergyReasoning/CRAM): (: энергия, среднее поле, скрытые состояния, псевдоправдоподобие). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Вывод «только самопроверки» снят; энергетической головки у ствола LM по-прежнему нет |
+| quad_form_second_moment (второй момент квадратичной формы Радемахера) | в коде отсутствует: quad_form_second_moment — 0 вхождений в hagi/, scripts/ (18.12); Инструмент анализа случайных проекций (второй момент квадратичной формы Радемахера); алгоритма нет, применения на живом пути нет |
+| compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | в коде отсутствует: compute_scaling_allocation_price — 0 вхождений в hagi/, scripts/ (18.12); Гарантированная доля худшему домену выключена (REPAIR_TOP_SHARE=0): объекта «отклонение от оптимума» на живом пути нет, цену оценивать не на чем |
+| ALGORITHMS.md §9 thermostat_stop | в коде отсутствует: thermostat_stop — 0 вхождений в hagi/, scripts/ (18.12); остановка — anytime-стоп и плато в train_optimal, термостата нет |
+| VilleMonitor / stitching_countable_ville | в коде отсутствует: stitching_countable_ville — 0 вхождений в hagi/, scripts/ (18.12); Ville-мост (stitching_countable_ville) — теорема без алгоритма; TO-CODE 13g: единицы anytime-суммы на окне не супермартингал. Операционно лучший снимок выбирается в train_optimal (picked = «snapshot») |
+| Certified early exit depth routing (+) | ранний выход по глубине сознательно не применён: floor_ladder в коде отсутствует (rg — 0), раннего выхода по глубине в HagiOptimalLM нет |
+| DepthExitCert exitLeak | в коде отсутствует: exitLeak — 0 вхождений в hagi/, scripts/ (18.12); Сертификат утечки при раннем выходе (DepthExitCert): объекта раннего выхода на живом пути нет (строка 8), floor_ladder мёртв вместе с ним |
+| E-track (§23 EnergyReasoning/CRAM) | E-track (§23 EnergyReasoning/CRAM): (: энергия, среднее поле, скрытые состояния, псевдоправдоподобие) |
 | KVCacheCert | KV-кэш в обучении/выводе живого пути нет (генерация k=96, один слой); сертификат кэша применять не к чему |
 | KVCache (путь обучения) | KV-кэш на пути обучения отсутствует (живая модель — ByteLM без кэша, генерация k=96 один слой) |
-| Budget/ (BitAlloc, RDAlloc, ResidualVQ) | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: Budget/BitAlloc: точная бит-аллокация — (l.256-317) и (l.95). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. RDAlloc и ResidualVQ в коде нет; обучение ствола идёт в float32 |
-| FlopsEconomy.pipeline_beats_baseline_iff | «Пайплайн бьёт базу» — теорема с эмпирической премизой (нетто-гейн), Lean решения не даёт, алгоритма нет |
+| Budget/ (BitAlloc, RDAlloc, ResidualVQ) | Budget/BitAlloc: точная бит-аллокация — и |
+| FlopsEconomy.pipeline_beats_baseline_iff | в коде отсутствует: pipeline_beats_baseline_iff — 0 вхождений в hagi/, scripts/ (18.12); «Пайплайн бьёт базу» — теорема с эмпирической премизой (нетто-гейн), Lean решения не даёт, алгоритма нет |
 | Architecture/ (AlignedMerge, FactorizedMerge, Heterarchy) | Слияние нейро-ядер (AlignedMerge, FactorizedMerge, Heterarchy) — на живом пути нет; сливаются байты маленьких доменов (Unified._merge_small), а не ядра |
 | LLRD / NeuronAlloc | LLRD (послойное затухание шага) — фронт при скейле, послойной иерархии шага в стволе нет; часть NeuronAlloc этой строки уже на живом пути (Unified._repair_bytes, _old_domains_ce_vec — строка «в коде») |
-| EnergyReasoning/CRAM | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: EnergyReasoning/CRAM: (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Вывод «вне живого пути» снят; энергетической головки у ствола LM нет) |
+| EnergyReasoning/CRAM | EnergyReasoning/CRAM: |
 | KVCache | KV-кэш — фронт при скейле; на живом пути объекта нет (см. строку 14) |
 | DepthExit | DepthExit — фронт при скейле; раннего выхода по глубине на живом пути нет (строки 8-9) |
-| CRAM | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: CRAM: (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Вывод «только самопроверки» снят) |
+| CRAM | CRAM: |
 | Geometry SphericalSimplex | SphericalSimplex — чистая геометрия (лемма) для Venn-головки §17; сама головка теперь жива, но алгоритма в теореме нет |
 | Learning/HadamardParseval parseval / charProjR_cross_zero | HadamardParseval (parseval, charProjR_cross_zero) — лемма Парсеваля, алгоритма нет; блочный Адамар живого ядра —, низкоранговой бит-аллокации для Venn-головки это не добавляет |
-| Learning/NetworkBudget network_bit_error | NetworkBudget network_bit_error — ошибка n слоёв ternary-весов; живое обучение не квантует веса, квантование только в экспорте |
-| Step/Muon mup_grad_invariant / grad_norm_grows | μP-масштабирование — фронт при скейле ByteLM; в таблице уже есть «не применимо: у μP нет точек сравнения» |
-| Model/Attention mla_cache_saving | mla_cache_saving — расчёт экономии KV-cache для MLA; ни MLA, ни KV-cache на живом пути нет |
-| Model/EnergyReasoning/Pseudolikelihood pseudolikelihood_eq_conditional_ce | Pseudolikelihood — фундамент E-track; energy-голова не реализована |
-| Pseudolikelihood pseudolikelihood_nonneg | Pseudolikelihood nonneg — фундамент E-track; energy-голова не реализована |
-| ResidualSplit naive_latent_merge_kills_flipped | Наивный merge латентных факторов убивает перевёрнутые знак: слияния факторов на живом пути нет (сокращение — сброс блока роста в Unified._maybe_shrink, не merge) |
+| Learning/NetworkBudget network_bit_error | в коде отсутствует: network_bit_error — 0 вхождений в hagi/, scripts/ (18.12); NetworkBudget network_bit_error — ошибка n слоёв ternary-весов; живое обучение не квантует веса, квантование только в экспорте |
+| Step/Muon mup_grad_invariant / grad_norm_grows | в коде отсутствует: mup_grad_invariant, grad_norm_grows — 0 вхождений в hagi/, scripts/ (18.12); μP-масштабирование — фронт при скейле ByteLM; в таблице уже есть «не применимо: у μP нет точек сравнения» |
+| Model/Attention mla_cache_saving | в коде отсутствует: mla_cache_saving — 0 вхождений в hagi/, scripts/ (18.12); mla_cache_saving — расчёт экономии KV-cache для MLA; ни MLA, ни KV-cache на живом пути нет |
+| Model/EnergyReasoning/Pseudolikelihood pseudolikelihood_eq_conditional_ce | в коде отсутствует: pseudolikelihood_eq_conditional_ce — 0 вхождений в hagi/, scripts/ (18.12); Pseudolikelihood — фундамент E-track; energy-голова не реализована |
+| Pseudolikelihood pseudolikelihood_nonneg | в коде отсутствует: pseudolikelihood_nonneg — 0 вхождений в hagi/, scripts/ (18.12); Pseudolikelihood nonneg — фундамент E-track; energy-голова не реализована |
+| ResidualSplit naive_latent_merge_kills_flipped | в коде отсутствует: naive_latent_merge_kills_flipped — 0 вхождений в hagi/, scripts/ (18.12); Наивный merge латентных факторов убивает перевёрнутые знак: слияния факторов на живом пути нет (сокращение — сброс блока роста в Unified._maybe_shrink, не merge) |
 | Ensemble/GapLaw pair identity | Ensemble/GapLaw не инстанцирован; «pair identity» — тождество без алгоритма |
 | GapLaw cosh-переформа | GapLaw cosh-переформа — открытый вопрос теории, не код |
-| FOOF normal_eq | FOOF normal_eq — точное уравнение наименьших квадратов, чистая лемма без алгоритма; ridge-решатели живого ядра утверждение не проверяют и не нуждаются в нём |
+| FOOF normal_eq | в коде отсутствует: normal_eq — 0 вхождений в hagi/, scripts/ (18.12); FOOF normal_eq — точное уравнение наименьших квадратов, чистая лемма без алгоритма; ridge-решатели живого ядра утверждение не проверяют и не нуждаются в нём |
 | FOOFUnique | FOOFUnique — единственность оптимума при λ>0, чистая лемма без алгоритма |
 | «Надя»: BitAlloc-QAT (1.6 бита) | BitAlloc-QAT 1.6 бита («Надя») — QAT-экспорт вне живого пути обучения; таблица уже содержит «не применимо: NadyaOptimal — носители чужих компонентов» |
-| MirrorHedge mirrorStep/router_regret_bound, SoftRouterMix (смесь адаптеров) | MirrorHedge mirrorStep/SoftRouterMix (смесь адаптеров) требует метрики близости доменов, которой нет (bank.get нового домена = тождество); объект отсутствует |
-| Momentum.lean step_bracket/bracket_bisect, SphericalDamping angular_damping_window | Momentum.lean step_bracket и bracket_bisect, SphericalDamping angular_damping_window — леммы о шаге момента; в HybridMuonAdamW.step шаг по скобке не проверяется, объекта сферического демпфирования на живом пути нет, алгоритма нет |
+| MirrorHedge mirrorStep/router_regret_bound, SoftRouterMix (смесь адаптеров) | в коде отсутствует: mirrorStep, router_regret_bound — 0 вхождений в hagi/, scripts/ (18.12); MirrorHedge mirrorStep/SoftRouterMix (смесь адаптеров) требует метрики близости доменов, которой нет (bank.get нового домена = тождество); объект отсутствует |
+| Momentum.lean step_bracket/bracket_bisect, SphericalDamping angular_damping_window | в коде отсутствует: step_bracket, bracket_bisect, angular_damping_window — 0 вхождений в hagi/, scripts/ (18.12); Momentum.lean step_bracket и bracket_bisect, SphericalDamping angular_damping_window — леммы о шаге момента; в HybridMuonAdamW.step шаг по скобке не проверяется, объекта сферического демпфирования на живом пути нет, алгоритма нет |
 | PLConvergence.lean (η ≤ 1/(2L), горизонт μ/L) | PLConvergence (η <= 1/(2L), горизонт μ/L): μ и L для трансформера не известны, проверки условия Поляка-Лоясевича в коде нет — лемма без алгоритма |
 | TO-CODE 19a/19c энергетический гомеостаз (atp) | Энергетический гомеостаз atp (19a/19c): контура энергии нет (TO-CODE 19w: «19a отсутствует») |
 | ExpKKT / InterferenceKKT | ExpKKT/InterferenceKKT: S_i не измеряется, матрицы интерференции на живом пути нет |
 | RademacherQuadratic, quadForm_var_exact, TraceEstimateCert (след гессиана) | RademacherQuadratic/Hessian trace (TO-CODE 21h): инструмент оценки кривизны, потребность не измерена, алгоритма для живого пути нет |
-| Insight.experience_cycle_bound | Лемма Ляпунова о бюджете цикла (Insight.lean): алгоритма нет; операционная запись цикла есть (Psi5Tracker, только запись, решений не меняет) |
-| TTTStability.ttt_bibo | TTTStability: модуля TTT (test-time training) на живом пути нет; утверждение /W/<=1 — тест-проверка, не алгоритм обучения |
-| CanaryRamp linearRamp | CanaryRamp linearRamp — рампа доли canary-выката; объекта поэтапного выката доли на живом пути нет (ADAPTER_STEPS — прогрев адаптера, не рампа доли) |
-| Dynamics/ProxyGap BudgetAlive / guarantee_horizon_bound | BudgetAlive/guarantee_horizon_bound (ProductiveTransition.lean): объекта горизонта BudgetAlive на живом пути нет; лемма без алгоритма (рабочий планировщик — _replay_quotas + best_feasible_plan) |
+| Insight.experience_cycle_bound | в коде отсутствует: experience_cycle_bound — 0 вхождений в hagi/, scripts/ (18.12); Лемма Ляпунова о бюджете цикла: алгоритма нет; операционная запись цикла есть (Psi5Tracker, только запись, решений не меняет) |
+| TTTStability.ttt_bibo | в коде отсутствует: ttt_bibo — 0 вхождений в hagi/, scripts/ (18.12); TTTStability: модуля TTT (test-time training) на живом пути нет; утверждение /W/<=1 — тест-проверка, не алгоритм обучения |
+| CanaryRamp linearRamp | в коде отсутствует: linearRamp — 0 вхождений в hagi/, scripts/ (18.12); CanaryRamp linearRamp — рампа доли canary-выката; объекта поэтапного выката доли на живом пути нет (ADAPTER_STEPS — прогрев адаптера, не рампа доли) |
+| Dynamics/ProxyGap BudgetAlive / guarantee_horizon_bound | в коде отсутствует: guarantee_horizon_bound — 0 вхождений в hagi/, scripts/ (18.12); BudgetAlive/guarantee_horizon_bound: объекта горизонта BudgetAlive на живом пути нет; лемма без алгоритма (рабочий планировщик — _replay_quotas + best_feasible_plan) |
 | Dynamics/ProxyGap budget_consumed | budget_consumed («бюджет только растёт»): в коде счётчика нет, и по книге посылка не воспроизводится — alpha_rem не возрастает лишь в 203 из 541 соседних пар (сбросы); лемма без алгоритма |
-| Generalization/ModeState generalization_safe_step / hagiPotential | Generalization/ModeState safe_step/hagiPotential — паттерн Ляпунова; Psi5Tracker только записывает (решений не меняет), именованного объекта нет и алгоритма нет |
-| HRCN cross_talk_zero | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: HRCN cross_talk_zero: ортогональные проекторы Адамара — (l.169-181) и (l.184-195). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1; самой сети HRCN в коде нет |
-| Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | ParetoController (dirTau_char/noisy_pareto_select): контроллера Парето на живом пути нет; распределитель нескольких целей уже работает (_replay_quotas + best_feasible_plan). Замера потребности нет |
-| CertifiedLoopKernel legacy_obj_anti | legacy_obj_anti (measured != legacy objective): запись в книге есть (psi5: in_theorem False в 143 из 249 записей), решений она не меняет; именованный assert — тест, не алгоритм |
-| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | GreedyTermination (seed_only_grow_stop, cycle_decay_mono): имени нет даже в primes (по записи строки); монитора inj>0 нет, лемма без алгоритма |
+| Generalization/ModeState generalization_safe_step / hagiPotential | в коде отсутствует: generalization_safe_step, hagiPotential — 0 вхождений в hagi/, scripts/ (18.12); Generalization/ModeState safe_step/hagiPotential — паттерн Ляпунова; Psi5Tracker только записывает (решений не меняет), именованного объекта нет и алгоритма нет |
+| HRCN cross_talk_zero | в коде отсутствует: cross_talk_zero — 0 вхождений в hagi/, scripts/ (18.12); HRCN cross_talk_zero: ортогональные проекторы Адамара — и |
+| Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | в коде отсутствует: noisy_pareto_select — 0 вхождений в hagi/, scripts/ (18.12); ParetoController (dirTau_char/noisy_pareto_select): контроллера Парето на живом пути нет; распределитель нескольких целей уже работает (_replay_quotas + best_feasible_plan). Замера потребности нет |
+| CertifiedLoopKernel legacy_obj_anti | в коде отсутствует: legacy_obj_anti — 0 вхождений в hagi/, scripts/ (18.12); legacy_obj_anti (measured != legacy objective): запись в книге есть (psi5: in_theorem False в 143 из 249 записей), решений она не меняет; именованный assert — тест, не алгоритм |
+| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | в коде отсутствует: seed_only_grow_stop, cycle_decay_mono — 0 вхождений в hagi/, scripts/ (18.12); GreedyTermination (seed_only_grow_stop, cycle_decay_mono): имени нет даже в primes (по записи строки); монитора inj>0 нет, лемма без алгоритма |
 | BatchRangeBF16Cert | BatchRangeBF16Cert: autocast bf16 нет, счёт везде float32 (— сертификат верен тем более; объекта bf16 нет) |
 | EC group law (N*G=O) | EC group law: «group law» 0 попаданий в primes, EC-модуля в коде нет |
-| Architecture/CascadeLeak cascade_leak_bound | CascadeLeak (граница утечки через каскад): сертифицируется шаг (certified_step: C = R^2/8 + 2ρD^2), композиции радиусов по блокам нет; польза не измерялась, готового алгоритма нет |
+| Architecture/CascadeLeak cascade_leak_bound | в коде отсутствует: cascade_leak_bound — 0 вхождений в hagi/, scripts/ (18.12); CascadeLeak (граница утечки через каскад): сертифицируется шаг (certified_step: C = R^2/8 + 2ρD^2), композиции радиусов по блокам нет; польза не измерялась, готового алгоритма нет |
 | Capacity router K ≤ 2^B | Capacity router K <= 2^B: AdapterBank — не маршрутизатор с B-битным адресом, B на живом пути не определено; проверять нечего |
 | Cert/Adapters risk-polarity | risk-polarity (Cert/Adapters): полярность риска уже обеспечена знаком парной разности в safe_head_step и paired_gain; отдельный тест знака — не алгоритм обучения |
 | ProxyGap budget monotone | ProxyGap budget monotone: имени ProxyGap нет ни в коде, ни в primes; посылка не воспроизводится книгой (alpha_rem не возрастает лишь в 203 из 541 пар) |
@@ -570,232 +570,232 @@
 | RobbinsMonro | Роббинс—Монро: живое расписание — прогрев, затем линейный/косинусный спад на конечном горизонте шагов (set_lr_scale,; условия для бесконечного горизонта стохастической аппроксимации к нему не относятся) |
 | MomentumHB | MomentumHB: анализ корней Heavy-Ball при D<0 — лемма; Heavy-Ball в коде нет (момент b1=0.9 с коррекцией смещения), алгоритма для живого пути нет |
 | PLConvergence | PLConvergence: μ и L трансформера не известны (строка 41), проверки условия ПЛ в коде нет |
-| Growth/GainRenewal gain_renewal_floor_pos | gain_renewal_floor_pos: объекта relief/обновления выигрыша на живом пути нет; Ψ₅ — только запись |
+| Growth/GainRenewal gain_renewal_floor_pos | в коде отсутствует: gain_renewal_floor_pos — 0 вхождений в hagi/, scripts/ (18.12); gain_renewal_floor_pos: объекта relief/обновления выигрыша на живом пути нет; Ψ₅ — только запись |
 | GainRenewal closed form | GainRenewal closed form: замкнутой формы relief в коде нет, объекта нет; чистая формула без потребителя |
-| GainRenewal bounded_frontier | GainRenewal bounded_frontier (потолок γ·D̄/α): объекта frontier-потолка нет; ADMIT_MEM_COST — цена, не потолок. Аналогичная априорная граница в гейте роста измерена без эффекта (21a, строка 46) |
+| GainRenewal bounded_frontier | в коде отсутствует: bounded_frontier — 0 вхождений в hagi/, scripts/ (18.12); GainRenewal bounded_frontier (потолок γ·D̄/α): объекта frontier-потолка нет; ADMIT_MEM_COST — цена, не потолок. Аналогичная априорная граница в гейте роста измерена без эффекта (21a, строка 46) |
 | GammaDeficit γ_min=αC*/D̄ | GammaDeficit γ_min = αC*/D̄: величины C* и D̄ в коде не определены, потребителя порога нет — формула без объекта |
 | FullPipeline.lean | FullPipeline (TRAIN→EF21→TERN→GROW→MERGE→STOP): сквозного объекта-пайплайна в коде нет; EF21 и тернарное квантование есть в ядре, MERGE в приёме — сливание байтов доменов, STOP отсутствует по построению. Теорема о несуществующем объекте |
-| v2 full_pipeline_sound, stop_never_commits | full_pipeline_sound/stop_never_commits/delta_per_phase — утверждения о FullPipeline, которого нет в коде (строка 93) |
+| v2 full_pipeline_sound, stop_never_commits | в коде отсутствует: full_pipeline_sound, stop_never_commits — 0 вхождений в hagi/, scripts/ (18.12); full_pipeline_sound/stop_never_commits/delta_per_phase — утверждения о FullPipeline, которого нет в коде (строка 93) |
 | Аудит мёртвого кода | Аудит мёртвого кода: правило процесса (statement-level node / module entry point), не пункт теории алгоритма; есть |
-| TO-CODE 19p c_block | 19p c_block: константы цены блока в коде нет (только счётчик c_blocks); RepairLoop.loop_growth_le_fuel — лемма о топливе цикла ремонта без алгоритма |
-| CortexFiber fiberPythagoras | CortexFiber — низкоранговый остаток SiLU(h·A_h)·B_h без ортонормирования; теорема Пифагора (ортонормальные U,V, нулевой перекрёстный член) к этому объекту не применима, энергии волокно не раскладывает |
+| TO-CODE 19p c_block | символ в коде есть, вне живого пути ingest: c_block → unified.py (18.12); 19p c_block: константы цены блока в коде нет (только счётчик c_blocks); RepairLoop.loop_growth_le_fuel — лемма о топливе цикла ремонта без алгоритма |
+| CortexFiber fiberPythagoras | в коде отсутствует: fiberPythagoras — 0 вхождений в hagi/, scripts/ (18.12); CortexFiber — низкоранговый остаток SiLU(h·A_h)·B_h без ортонормирования; теорема Пифагора (ортонормальные U,V, нулевой перекрёстный член) к этому объекту не применима, энергии волокно не раскладывает |
 | CortexFiber IsOrthoCol | IsOrthoCol для CortexFiber: волокно не ортонормируется (нет QR и UᵀU=I); проверка ортонормальности на живом пути относится к базисам GPM (через update_gpm_bases), другой объект |
 | ComputeToQuality (+ work model) | ComputeToQuality (+ модель работы): Unified.memory — синглтон SemanticMemory, текстовое хранилище; обучения до eps, адаптивного батча и деградации по размеру библиотеки нет |
 | Foundations/GrowthBand | GrowthBand: потолка роста нет по умолчанию (GROW_BLOCKS=0 — без потолка, полосы роста как объекта нет; рост ограничен только гейтом допуска в _maybe_grow/_maybe_widen) |
-| FactorizedMerge merge_core_residual_identity | FactorizedMerge merge_core_residual_identity: FactorizedSharedCore живого ядра (l.390: features, _mlp_encode, _fit_stage2_mlp, fit_residual) не содержит merge_core_residual_identity и разложения W = C + mean R; механизм не реализован |
-| FactorizedMerge mean_norm_le | FactorizedMerge mean_norm_le: в живом FactorizedSharedCore (l.390-866) нет mean_norm_le и проверки routed-specialization; механизм не реализован |
+| FactorizedMerge merge_core_residual_identity | в коде отсутствует: merge_core_residual_identity — 0 вхождений в hagi/, scripts/ (18.12); FactorizedMerge merge_core_residual_identity: FactorizedSharedCore живого ядра (l.390: features, _mlp_encode, _fit_stage2_mlp, fit_residual) не содержит merge_core_residual_identity и разложения W = C + mean R; механизм не реализован |
+| FactorizedMerge mean_norm_le | в коде отсутствует: mean_norm_le — 0 вхождений в hagi/, scripts/ (18.12); FactorizedMerge mean_norm_le: в живом FactorizedSharedCore нет mean_norm_le и проверки routed-specialization; механизм не реализован |
 | LiveDelta rank(AᵀB) ≤ r, zero-effect, budget | LiveDelta (rank(AᵀB) <= r, zero-effect, budget): объекта дельты с восстановлением через AuditLedger в коде нет (метода restore в нет); откат на живом пути — точная копия параметров (Unified._restore_blocks, incumbent_state), другая семантика |
-| Cert/Empirical measured-MSE-drop guard | Cert/Empirical measured-MSE-drop: измеренный допуск был только в guarded_optimizer_step (— модуль DEAD даже при HAGI_SYMBOLIC=1); прежний якорь — обработка имени эксперта. Объекта на живом пути нет |
-| LatentContraction | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: LatentContraction: итерация сжатия z ∈ [0, 1/(m−δ)] — (. Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1) |
-| GDNRAM | теория символьного ядра прежних поколений; код есть в hagi/core, но рабочий цикл его не исполняет: GDNRAM: (l.49-73; используется живого ядра). Символ LIVE по symbols.tsv: символьное ядро входит в живой путь через и HAGI_SYMBOLIC=1. Вывод «символьный процессор, вне пути» снят |
+| Cert/Empirical measured-MSE-drop guard | допуск по измеренному MSE был только в удалённом guarded_optimizer_step; живой шаг certified_step пользуется мажорантой, MSE-допуска нет |
+| LatentContraction | LatentContraction: итерация сжатия z ∈ [0, 1/(m−δ)] — |
+| GDNRAM | GDNRAM: (l.49-73; используется живого ядра) |
 | FactLedger, KnowledgeConsolidation | FactLedger/KnowledgeConsolidation: на живом пути remember/consolidate — только текстовый RAG по SemanticMemory (/226); книги фактов и консолидации нет. Уточнение: пакет hagi/memory_store существует, импорт работает — запись «import fails» устарела |
-| Audit.lean aitken_consistency | нечего: aitken_consistency: consistency test for Aitken delta^2 estimator; code has _secant_min_step (and but no aitken name. Pure numerical-consistency lemma; no live-path algorithm required) |
-| Core/Ambig.lse_shift | нечего: lse_shift — инвариантность logsumexp к сдвигу, свойство softmax; живой код считает устойчивую CE (сдвигоинвариантную по построению) |
-| Growth/search_cost_bound | нечего: search_cost_bound — оценка цены числом кандидатов m; живой путь ограничивает кандидатов через ADAPTER_RANKS=(1,2,4) () |
-| Foundations/Telescope telescope_le_sub | нечего: telescope_le_sub — субаддитивная форма границы телескопа, шаг доказательства; живые гейты выполняют телескоп без именованной функции (paired_margin_eb, `_anchor_exceeds`) |
-| Foundations/Ortho ortho_norm_sq | нечего: ortho_norm_sq : //Px//^2=//x//^2 for orthogonal P — pure lemma. Live: GPM projection _proj_out (uses it implicitly) |
-| Foundations/Potential sq_decomp | нечего: Potential.sq_decomp (Model/Adaptive.lean, RL.lean): variance decomposition — pure identity. Live: paired variance in trunk_ops.paired_gain (l.234). Nothing to implement |
-| Growth/IntegrationOrder negative_expert_hurts_any_order | нечего: negative_expert_hurts_any_order — удаление отрицательного слагаемого увеличивает сумму при любом порядке; рабочая форма — `_revoke_harmful_adapter` () |
-| Growth/IntegrationOrder sum_perm_invariant | нечего: IntegrationOrder.sum_perm_invariant: sum is permutation invariant — pure identity. Live: school.curriculum_total (off-live) implements order-free sum; anchor_total=30 constant: 0 hits in code |
-| FiberNecessity (configs_injective_on_separated → fiber_params_floor) | нечего: FiberNecessity — дубликаты не добавляют покрытия, обоснование MDL-отсечения; следствие в коде — DEDUP_EXACT=1 (и гейт MDL_PRICE (:1083)) |
-| Spectral/Sparsity sparse_step0 | нечего: sparse_step0: zero step on unselected directions — property of masked gradient. Live: GPM projection _proj_out (zeroes protected directions. No separate algorithm) |
-| FOOF (foof_normal_eq / step_identity) | нечего: FOOF foof_normal_eq (Learning/FOOF.lean): normal equations of ridge regression — pure identity. Live: fit_domain_fiber uses AdamW, not closed-form FOOF; nothing to implement as a lemma |
-| Learning/RegCovPD regCov_posDef | нечего: regCov_posDef — ковариация + λI положительно определена; живой код ridge-памяти не строит (волокно через AdamW) |
-| Step/GradClip (clip_norm_le/idem/dir) | нечего: Step/GradClip (clip_norm_le/idem/dir): properties of norm clipping — pure lemmas. Live: nv = t.linalg.norm clipping at. No separate algorithm |
-| CompressionCert merged_bound / deltaCost_sum | нечего: merged_bound, deltaCost_sum — слитый эксперт не хуже худшего источника; живой `_merge_small_domains` (сливает байты, не экспертов) |
-| RoundViability safe_consensus_harmless / dominated_collateral_bound | нечего: safe_consensus_harmless, dominated_collateral_bound — «отклонить безопасно», лемма о структуре раунда; рабочий путь — откат в Unified.ingest |
-| RoundViability (round_viable / cycle_criterion) | нечего: RoundViability round_viable / cycle_criterion (Research/RoundViability.lean): gate pass => round accepted — definitional. Live: accept_via in ledger (trunk 83, adapter 49, None 1562/1694). Nothing to implement |
-| Growth/SeedOnly greedy_strict_search_terminates | нечего: Growth/SeedOnly greedy_strict_search_terminates: finite knob-space => termination — pure lemma. Live: ADAPTER_RANKS (1,2,4) finite candidate loop. Nothing to implement |
-| EnergyCoordinateStep serial_divergence_cap | нечего: EnergyCoordinateStep serial_divergence_cap (Energy/Landauer.lean, Theory/TemporalQuantum.lean): thermodynamic bound on parallel workers — pure lemma. No worker-pool divergence cap in code |
-| EnergyCoordinateStep coordinate_kl_nonneg | нечего: coordinate_kl_nonneg — KL не убывает при шаге по координате |
-| MergePrice price_zero_iff_ker | нечего: price_zero_iff_ker — цена дубликата эксперта нулевая; DEDUP_EXACT (отбрасывает точные дубликаты, объекта цены нет) |
-| Probability/CertifiedEstimator prodPq ≤ 1 | нечего: Probability/CertifiedEstimator prodPq <= 1 : e-process product bound — pure lemma. Live: paired_margin_eb delta=0.05 (. Nothing to implement) |
-| Dynamics/ControllerPolicy budget_allocation_dominance | нечего: Dynamics/ControllerPolicy budget_allocation_dominance (ProductiveTransition.lean): budget to dominant direction — lemma. Live: indivisible.greedy_ratio_plan / best_feasible_plan (l.124-233) implement allocation; no "dominance" object |
-| Configuration config_storage_beats_dense | нечего: Configuration config_storage_beats_dense: (N*r)*d < d*d arithmetic — pure lemma. Live: AdapterBank per-domain LowRankAdapter (is the operational form. Nothing to implement) |
-| Configuration selector_never_flips_verdict | нечего: selector_never_flips_verdict — селектор не меняет вердикт; `_route_fiber` (только маршрутизирует, вердикт за гейтами) |
-| Configuration switchable_beats_naive_dense | нечего: Configuration switchable_beats_naive_dense: N*r<d arithmetic hypothesis — pure lemma. Nothing to implement |
-| Heterarchy disagreement_survives_configs | нечего: Heterarchy disagreement_survives_configs (Architecture/Heterarchy.lean): 2//d//^2>0 — pure lemma. Nothing to implement |
-| Heterarchy no_global_ranking, cycle_breaks_ranking | нечего: Heterarchy no_global_ranking, cycle_breaks_ranking: ranking is context-dependent — pure lemma. Nothing to implement |
-| IsoFrobCascade isoFrobEnergy, columnEnergy_basis | нечего: IsoFrobCascade isoFrobEnergy, columnEnergy_basis (Budget/IsoFrobAlloc.lean, Architecture/IsoFrobCascade.lean): energy=frob/d — pure identity. Nothing to implement |
-| Information/Capacity counting floor | нечего: Information/Capacity counting floor: skip when K > /S/ — pigeonhole lemma. Live: ADAPTER_RANKS bounded by indivisible plan. Nothing to implement |
-| Capacity no_free_recovery (DPP) | нечего: Capacity no_free_recovery (DPP): determinantal process on quantiser — lemma. Live: no DPP (rg: 0). Nothing to implement as code |
-| Capacity GainRecoverability | нечего: Capacity GainRecoverability (recoverable_avg >= E/N): pure lemma. Nothing to implement |
-| Capacity repRate trichotomy | нечего: trichotomy repRate (5/5, 3/7, 0/4) — числа суть число примеров |
-| FannesPinsker Pinsker KL ≥ 2t² | нечего: FannesPinsker Pinsker KL >= 2 t^2: pure inequality (13 hits in primes). Live: KL not computed on live path. Nothing to implement |
-| FannesPinsker shannon_le_log_card | нечего: FannesPinsker shannon_le_log_card (Math/Info/InfoCore.lean): H <= log/S/ — pure lemma. Nothing to implement |
-| FannesPinsker mix_entropy_lower | нечего: FannesPinsker mix_entropy_lower (Probability/FannesPinsker.lean): concavity of entropy — pure lemma. Nothing to implement |
-| Azuma adaptive_success | нечего: Azuma adaptive_success: empirical check of Azuma bound — probability lemma. Code has _cp_lower_success (Clopper-Pearson, not Azuma. Nothing to implement) |
-| Azuma azuma_tail | нечего: Azuma azuma_tail (Probability/Azuma.lean): tail bound — pure lemma. Nothing to implement |
-| ChernoffCGF kl_dv_attained | нечего: ChernoffCGF kl_dv_attained (Probability/ChernoffCGF.lean): Donsker-Varadhan attained — pure lemma; "200/200 distributions" is a numeric check with no test in code (rg Donsker: 0). Nothing to implement |
-| ChernoffCGF Hellinger H²=1−BC | нечего: ChernoffCGF Hellinger H^2 = 1 - BC: identity + H^2 <= KL/2 — pure lemma (rg Hellinger: 0 in code). Nothing to implement |
-| CertifiedArgmax certified_selection_slack | нечего: CertifiedArgmax certified_selection_slack: slack lemma. Old-path. Nothing to implement |
-| CertifiedArgmax 3ε-форма | нечего: CertifiedArgmax 3eps-form / 2eps-convention: convention lemma. Nothing to implement |
-| EndpointContraction contraction_limit | нечего: EndpointContraction contraction_limit (E = delta/(1-gamma)): geometric-series lemma (7 hits in primes). Live: MIN_SCALE floor (prevents vanishing step. Nothing to implement) |
-| ControllerPolicy ratio_dominance | нечего: ControllerPolicy ratio_dominance (Dynamics/ProductiveTransition.lean): allocate semantics — lemma. Live: indivisible.greedy_ratio_plan (l.233). Nothing to implement |
-| Growth/Ceilings gain_product_bound | нечего: Research/Ceilings gain_product_bound (//T2 o T1// <= //T2// //T1//): operator-norm submultiplicativity — pure lemma. Live: composed blocks in trunk. Nothing to implement |
-| Ceilings gain_stack_ceiling | нечего: Ceilings gain_stack_ceiling (q^L when per-layer <= q): geometric lemma. Nothing to implement |
-| CapabilityLocal | нечего: CapabilityLocal (alpha*C <= growGain => geometric growth): growth lemma (5 hits). Nothing to implement |
-| IntegrationOrder | нечего: удаление отрицательного члена отбора увеличивает сумму; рабочая форма — `_revoke_harmful_adapter` () |
-| FiberNecessity configs injective | нечего: Lean Hagi/…/FiberNecessity (5 hits in primes); symbol absent in hagi/scripts; pure counting lemma, no algorithm |
-| SigmaKernel quad_form_factorization | нечего: SigmaKernel/quad_form_factorization/kernel_interference_zero: 0 py hits; exact algebraic identity |
-| PolicyCompatibility MOPDApproved | нечего: PolicyCompatibility/MOPDApproved: 0 py hits; "teacher" hits are unrelated; predicate definition, no algorithm |
-| QFormerBridge punctured_expectation | нечего: QFormerBridge/punctured_expectation: 0 py hits; unbiasedness lemma |
-| HadamardParseval | нечего: HadamardParseval, HᵀH=I; код Адамара есть, лемма — чистая математика |
-| PertTelescope | нечего: PertTelescope: 0 py hits; telescope identity |
-| BitBudget | нечего: BitBudget/network_bit_error: 0 py hits; error-probability bound |
-| NetworkBudget | нечего: NetworkBudget/network_bit_error: 0 py hits |
-| RCDL gauge_shift | нечего: RCDL gauge_shift: 0 py hits; difference invariance identity |
-| RegCovPD regCov_quad | нечего: RegCovPD/regCov_quad: 0 py hits; exact identity |
-| LogicChoiceCert | нечего: LogicChoiceCert: 0 py hits; "choice" hits are, unrelated |
-| InterpretiveGrowth | нечего: InterpretiveGrowth: 0 py hits; negative causal statement |
-| RouterMix switch | нечего: RouterMix: 0 py hits; "switch" hits in unrelated; cross-talk=0 definitional |
-| SleepingRouter | нечего: SleepingRouter/swWeight/ewWeight: 0 py hits; reduction lemma |
-| SpectralBudget | нечего: SpectralBudget: 0 py hits; energy decomposition identity |
-| Semantics/Split combineObjective | нечего: Semantics/Split combineObjective: 0 py hits; CertifiedStepLM logits+CE identity head is spec lemma |
-| State/Transition TrainingInput | нечего: State/Transition TrainingInput: 0 py hits; record/contract definition |
-| Theory/MasterTheorem master_trajectory_bound | нечего: MasterTheorem/master_trajectory_bound: 0 py hits; telescope bound |
-| Theory/MasterTheorem MasterBudgetCert | нечего: MasterTheorem/MasterBudgetCert: 0 py hits; Σcost≤B pin |
-| Theory/OnlinePL tracking | нечего: Theory/OnlinePL tracking: 0 py hits; affine recursion |
-| Theory/CEChain universal safe step | нечего: Theory/CEChain: 0 py hits (18 lean hits); safe-step lemma |
-| TwoDomainConfidence | нечего: TwoDomainConfidence: 0 py hits; union bound |
-| CompressedSafeStep | нечего: CompressedSafeStep/compressedRefusal: 0 py hits; Hold correctness lemma |
-| Theory/Interpretability rebuildable_of_compressible | нечего: Theory/Interpretability rebuildable_of_compressible: only in Interpretability.lean:21; negative counting result |
-| Theory/MasterEF | нечего: Theory/MasterEF: 0 py hits; endpoint correction identity |
-| Training TTCAT joint theorem | нечего: Training/TransitionCert FourCert/TTCAT: 0 py hits; joint union-bound theorem |
-| Training CRMSM skeleton | нечего: Training/CRMSM skeleton: 0 py hits; structural statement (core+fabric+ledger exist separately) |
-| Training TransitionCert FourCert | нечего: Training/TransitionCert: 0 py hits (TransitionCert.lean); four-certificate conjunction |
-| Model/SoftmaxHead | нечего: Model/SoftmaxHead/ceOneHot: 0 py hits; reparametrization identity |
-| Model/Routing deadlock_witness | нечего: Model/Routing deadlock_witness: 0 py hits (Routing.lean:21); negative witness |
-| Model/TanhCEStep | нечего: TanhCEStep (Hagi.lean:231) — лемма о tanh-волокне |
-| Model/AlignmentRisk kl_budget_risk_bound | нечего: Model/AlignmentRisk/kl_budget_risk_bound/Pinsker: 0 py hits; Pinsker bound |
-| Model/MeasuredEffects | нечего: Model/MeasuredEffects: 0 py hits; premise-channel definition |
-| Generalization/ModeState hagiPotential, generalization_safe_step | нечего: Generalization/ModeState hagiPotential/generalization_safe_step: 0 py hits; scalarization def (Potential.lean:11) |
-| Theory/FlowMatching | нечего: Theory/FlowMatching/sqDiffObjective: 0 py hits; CFM bridge lemma |
-| Theory/MasterBudget budget_from_resource_ledger | нечего: Theory/MasterBudget/budget_from_resource_ledger: 0 py hits (MasterTheorem.lean:428); AuditLedger in code but lemma is instantiation identity |
-| Semantics/StateUnification tie/invariant | нечего: Semantics/StateUnification: 0 py hits; structural coherence |
-| Model/GDNTransfer | нечего: submultiplicativity для GDNTransfer (ALGORITHMS.md:735); GDNRAM есть, алгоритмического содержания у леммы нет |
-| Benchmarks/QuadraticEndToEnd | нечего: Benchmarks/QuadraticEndToEnd qLoss/qGrad/qStep: only in.lean (l.16-25); toy benchmark on ℝ, no code |
-| GrowthBridge growth_state_geometric_growth_probabilistic | нечего: Dynamics/GrowthBridge growth_state_geometric_growth_probabilistic: 0 py hits (GrowthBridge.lean:1111) |
-| Semantics/FunctionalState | нечего: Semantics/FunctionalState/FunState: 0 py hits; record def |
-| Semantics/DerivedStateCoherence | нечего: Semantics/DerivedStateCoherence: 0 py hits; invariance lemma |
-| Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | нечего: Contracts/BatchCE* BudgetGuard/AlignmentBudget/BudgetedPareto: 0 py hits (BudgetGuard 0 even in primes); forms only |
-| CommitGate | нечего: CommitGate: code has only a doc URL ( transfer_eval 0 py hits; gate ⟺ win>cost lemma) |
-| DescentCore descent_drop | нечего: DescentCore/descent_drop: 0 py hits; §3.9 form (implemented formula lives in without the name) |
-| Liveness | нечего: Liveness: 0 py hits; liveness statement |
-| Probability/Azuma | нечего: Probability/Azuma: 0 py hits; Azuma-Hoeffding radius formula (hoeffding_radius matches classic) |
-| GPM A-GEM conditional | нечего: GPM A-GEM conditional: 0 py hits for A-GEM; code does per-step GPM projection (518) which is the stricter practice; lemma itself has no algorithm |
-| Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | нечего: Model/* docstring unification, LabelSmoothing, NormAct: 0 py hits; doc-level items |
-| Numerics/SoftmaxFix ce_grad_sum_zero | чистое свойство softmax: градиент CE суммируется в ноль при любых логитах |
-| SoftmaxFix ce_loss_margin | потолок маржи AdamW log(1/ε) = 18.4 не активен: измеренный CE старых доменов 2.6–2.8 нат (книга, old_ce) даёт маржу мягкой CE около 2.6 — равновесие затухания не достигается; отдельный прямой замер маржи не получен (пробник давал CE 22 — ошибка пробника, результат не использован) |
+| Audit.lean aitken_consistency | в коде отсутствует: aitken_consistency — 0 вхождений в hagi/, scripts/ (18.12); aitken_consistency: consistency test for Aitken delta^2 estimator; code has _secant_min_step (and but no aitken name. Pure numerical-consistency lemma; no live-path algorithm required) |
+| Core/Ambig.lse_shift | в коде отсутствует: lse_shift — 0 вхождений в hagi/, scripts/ (18.12); lse_shift — инвариантность logsumexp к сдвигу, свойство softmax; живой код считает устойчивую CE (сдвигоинвариантную по построению) |
+| Growth/search_cost_bound | в коде отсутствует: search_cost_bound — 0 вхождений в hagi/, scripts/ (18.12); search_cost_bound — оценка цены числом кандидатов m; живой путь ограничивает кандидатов через ADAPTER_RANKS=(1,2,4) () |
+| Foundations/Telescope telescope_le_sub | в коде отсутствует: telescope_le_sub — 0 вхождений в hagi/, scripts/ (18.12); telescope_le_sub — субаддитивная форма границы телескопа, шаг доказательства; живые гейты выполняют телескоп без именованной функции (paired_margin_eb, `_anchor_exceeds`) |
+| Foundations/Ortho ortho_norm_sq | в коде отсутствует: ortho_norm_sq — 0 вхождений в hagi/, scripts/ (18.12); ortho_norm_sq : //Px//^2=//x//^2 for orthogonal P — Live: GPM projection _proj_out (uses it implicitly) |
+| Foundations/Potential sq_decomp | в коде отсутствует: sq_decomp — 0 вхождений в hagi/, scripts/ (18.12); Potential.sq_decomp: variance decomposition — pure identity. Live: paired variance in trunk_ops.paired_gain |
+| Growth/IntegrationOrder negative_expert_hurts_any_order | в коде отсутствует: negative_expert_hurts_any_order — 0 вхождений в hagi/, scripts/ (18.12); negative_expert_hurts_any_order — удаление отрицательного слагаемого увеличивает сумму при любом порядке; рабочая форма — `_revoke_harmful_adapter` () |
+| Growth/IntegrationOrder sum_perm_invariant | в коде отсутствует: sum_perm_invariant — 0 вхождений в hagi/, scripts/ (18.12); IntegrationOrder.sum_perm_invariant: sum is permutation invariant — pure identity. Live: school.curriculum_total (off-live) implements order-free sum; anchor_total=30 constant: 0 hits in code |
+| FiberNecessity (configs_injective_on_separated → fiber_params_floor) | в коде отсутствует: configs_injective_on_separated, fiber_params_floor — 0 вхождений в hagi/, scripts/ (18.12); FiberNecessity — дубликаты не добавляют покрытия, обоснование MDL-отсечения; следствие в коде — DEDUP_EXACT=1 (и гейт MDL_PRICE (:1083)) |
+| Spectral/Sparsity sparse_step0 | в коде отсутствует: sparse_step0 — 0 вхождений в hagi/, scripts/ (18.12); sparse_step0: zero step on unselected directions — property of masked gradient. Live: GPM projection _proj_out (zeroes protected directions. No separate algorithm) |
+| FOOF (foof_normal_eq / step_identity) | в коде отсутствует: foof_normal_eq, step_identity — 0 вхождений в hagi/, scripts/ (18.12); FOOF foof_normal_eq: normal equations of ridge regression — pure identity. Live: fit_domain_fiber uses AdamW, not closed-form FOOF |
+| Learning/RegCovPD regCov_posDef | regCov_posDef — ковариация + λI положительно определена; живой код ridge-памяти не строит (волокно через AdamW) |
+| Step/GradClip (clip_norm_le/idem/dir) | в коде отсутствует: clip_norm_le — 0 вхождений в hagi/, scripts/ (18.12); Step/GradClip (clip_norm_le/idem/dir): properties of norm clipping — Live: nv = t.linalg.norm clipping at. No separate algorithm |
+| CompressionCert merged_bound / deltaCost_sum | в коде отсутствует: merged_bound — 0 вхождений в hagi/, scripts/ (18.12); merged_bound, deltaCost_sum — слитый эксперт не хуже худшего источника; живой `_merge_small_domains` (сливает байты, не экспертов) |
+| RoundViability safe_consensus_harmless / dominated_collateral_bound | в коде отсутствует: safe_consensus_harmless, dominated_collateral_bound — 0 вхождений в hagi/, scripts/ (18.12); safe_consensus_harmless, dominated_collateral_bound — «отклонить безопасно», лемма о структуре раунда; рабочий путь — откат в Unified.ingest |
+| RoundViability (round_viable / cycle_criterion) | в коде отсутствует: round_viable, cycle_criterion — 0 вхождений в hagi/, scripts/ (18.12); RoundViability round_viable / cycle_criterion: gate pass => round accepted — definitional. Live: accept_via in ledger (trunk 83, adapter 49, None 1562/1694) |
+| Growth/SeedOnly greedy_strict_search_terminates | в коде отсутствует: greedy_strict_search_terminates — 0 вхождений в hagi/, scripts/ (18.12); Growth/SeedOnly greedy_strict_search_terminates: finite knob-space => termination — Live: ADAPTER_RANKS (1,2,4) finite candidate loop |
+| EnergyCoordinateStep serial_divergence_cap | в коде отсутствует: serial_divergence_cap — 0 вхождений в hagi/, scripts/ (18.12); EnergyCoordinateStep serial_divergence_cap: thermodynamic bound on parallel workers — No worker-pool divergence cap in code |
+| EnergyCoordinateStep coordinate_kl_nonneg | в коде отсутствует: coordinate_kl_nonneg — 0 вхождений в hagi/, scripts/ (18.12); coordinate_kl_nonneg — KL не убывает при шаге по координате |
+| MergePrice price_zero_iff_ker | в коде отсутствует: price_zero_iff_ker — 0 вхождений в hagi/, scripts/ (18.12); price_zero_iff_ker — цена дубликата эксперта нулевая; DEDUP_EXACT (отбрасывает точные дубликаты, объекта цены нет) |
+| Probability/CertifiedEstimator prodPq ≤ 1 | в коде отсутствует: prodPq — 0 вхождений в hagi/, scripts/ (18.12); Probability/CertifiedEstimator prodPq <= 1 : e-process product bound — Live: paired_margin_eb delta=0.05 |
+| Dynamics/ControllerPolicy budget_allocation_dominance | Dynamics/ControllerPolicy budget_allocation_dominance: budget to dominant direction — lemma. Live: indivisible.greedy_ratio_plan / best_feasible_plan implement allocation; no "dominance" object |
+| Configuration config_storage_beats_dense | в коде отсутствует: config_storage_beats_dense — 0 вхождений в hagi/, scripts/ (18.12); Configuration config_storage_beats_dense: (N*r)*d < d*d arithmetic — Live: AdapterBank per-domain LowRankAdapter (is the operational form |
+| Configuration selector_never_flips_verdict | в коде отсутствует: selector_never_flips_verdict — 0 вхождений в hagi/, scripts/ (18.12); selector_never_flips_verdict — селектор не меняет вердикт; `_route_fiber` (только маршрутизирует, вердикт за гейтами) |
+| Configuration switchable_beats_naive_dense | в коде отсутствует: switchable_beats_naive_dense — 0 вхождений в hagi/, scripts/ (18.12); Configuration switchable_beats_naive_dense: N*r<d arithmetic hypothesis |
+| Heterarchy disagreement_survives_configs | в коде отсутствует: disagreement_survives_configs — 0 вхождений в hagi/, scripts/ (18.12); Heterarchy disagreement_survives_configs: 2//d//^2>0 |
+| Heterarchy no_global_ranking, cycle_breaks_ranking | в коде отсутствует: no_global_ranking, cycle_breaks_ranking — 0 вхождений в hagi/, scripts/ (18.12); Heterarchy no_global_ranking, cycle_breaks_ranking: ranking is context-dependent |
+| IsoFrobCascade isoFrobEnergy, columnEnergy_basis | в коде отсутствует: isoFrobEnergy — 0 вхождений в hagi/, scripts/ (18.12); IsoFrobCascade isoFrobEnergy, columnEnergy_basis: energy=frob/d — pure identity |
+| Information/Capacity counting floor | Information/Capacity counting floor: skip when K > /S/ — pigeonhole lemma. Live: ADAPTER_RANKS bounded by indivisible plan |
+| Capacity no_free_recovery (DPP) | в коде отсутствует: no_free_recovery — 0 вхождений в hagi/, scripts/ (18.12); Capacity no_free_recovery (DPP): determinantal process on quantiser — lemma. Live: no DPP (rg: 0) |
+| Capacity GainRecoverability | Capacity GainRecoverability (recoverable_avg >= E/N): |
+| Capacity repRate trichotomy | в коде отсутствует: repRate — 0 вхождений в hagi/, scripts/ (18.12); trichotomy repRate (5/5, 3/7, 0/4) — числа суть число примеров |
+| FannesPinsker Pinsker KL ≥ 2t² | FannesPinsker Pinsker KL >= 2 t^2: pure inequality. Live: KL not computed on live path |
+| FannesPinsker shannon_le_log_card | в коде отсутствует: shannon_le_log_card — 0 вхождений в hagi/, scripts/ (18.12); FannesPinsker shannon_le_log_card: H <= log/S/ |
+| FannesPinsker mix_entropy_lower | в коде отсутствует: mix_entropy_lower — 0 вхождений в hagi/, scripts/ (18.12); FannesPinsker mix_entropy_lower: concavity of entropy |
+| Azuma adaptive_success | в коде отсутствует: adaptive_success — 0 вхождений в hagi/, scripts/ (18.12); Azuma adaptive_success: empirical check of Azuma bound — probability lemma. Code has _cp_lower_success (Clopper-Pearson, not Azuma |
+| Azuma azuma_tail | в коде отсутствует: azuma_tail — 0 вхождений в hagi/, scripts/ (18.12); Azuma azuma_tail: tail bound |
+| ChernoffCGF kl_dv_attained | в коде отсутствует: kl_dv_attained — 0 вхождений в hagi/, scripts/ (18.12); ChernoffCGF kl_dv_attained: Donsker-Varadhan attained — "200/200 distributions" is a numeric check with no test in code |
+| ChernoffCGF Hellinger H²=1−BC | ChernoffCGF Hellinger H^2 = 1 - BC: identity + H^2 <= KL/2 |
+| CertifiedArgmax certified_selection_slack | в коде отсутствует: certified_selection_slack — 0 вхождений в hagi/, scripts/ (18.12); CertifiedArgmax certified_selection_slack: slack lemma |
+| CertifiedArgmax 3ε-форма | CertifiedArgmax 3eps-form / 2eps-convention: convention lemma |
+| EndpointContraction contraction_limit | в коде отсутствует: contraction_limit — 0 вхождений в hagi/, scripts/ (18.12); EndpointContraction contraction_limit (E = delta/(1-gamma)): geometric-series lemma. Live: MIN_SCALE floor (prevents vanishing step |
+| ControllerPolicy ratio_dominance | в коде отсутствует: ratio_dominance — 0 вхождений в hagi/, scripts/ (18.12); ControllerPolicy ratio_dominance: allocate semantics — lemma. Live: indivisible.greedy_ratio_plan |
+| Growth/Ceilings gain_product_bound | в коде отсутствует: gain_product_bound — 0 вхождений в hagi/, scripts/ (18.12); Research/Ceilings gain_product_bound (//T2 o T1// <= //T2// //T1//): operator-norm submultiplicativity — Live: composed blocks in trunk |
+| Ceilings gain_stack_ceiling | в коде отсутствует: gain_stack_ceiling — 0 вхождений в hagi/, scripts/ (18.12); Ceilings gain_stack_ceiling (q^L when per-layer <= q): geometric lemma |
+| CapabilityLocal | CapabilityLocal (alpha*C <= growGain => geometric growth): growth lemma |
+| IntegrationOrder | удаление отрицательного члена отбора увеличивает сумму; рабочая форма — `_revoke_harmful_adapter` () |
+| FiberNecessity configs injective | Lean Hagi/…/FiberNecessity; symbol absent in hagi/scripts; pure counting lemma, no algorithm |
+| SigmaKernel quad_form_factorization | в коде отсутствует: quad_form_factorization — 0 вхождений в hagi/, scripts/ (18.12); SigmaKernel/quad_form_factorization/kernel_interference_zero: 0 py hits; exact algebraic identity |
+| PolicyCompatibility MOPDApproved | PolicyCompatibility/MOPDApproved: 0 py hits; "teacher" hits are unrelated; predicate definition, no algorithm |
+| QFormerBridge punctured_expectation | в коде отсутствует: punctured_expectation — 0 вхождений в hagi/, scripts/ (18.12); QFormerBridge/punctured_expectation: 0 py hits; unbiasedness lemma |
+| HadamardParseval | HadamardParseval, HᵀH=I; код Адамара есть, лемма — чистая математика |
+| PertTelescope | PertTelescope: 0 py hits; telescope identity |
+| BitBudget | BitBudget/network_bit_error: 0 py hits; error-probability bound |
+| NetworkBudget | NetworkBudget/network_bit_error: 0 py hits |
+| RCDL gauge_shift | в коде отсутствует: gauge_shift — 0 вхождений в hagi/, scripts/ (18.12); RCDL gauge_shift: 0 py hits; difference invariance identity |
+| RegCovPD regCov_quad | RegCovPD/regCov_quad: 0 py hits; exact identity |
+| LogicChoiceCert | LogicChoiceCert: 0 py hits; "choice" hits are, unrelated |
+| InterpretiveGrowth | InterpretiveGrowth: 0 py hits; negative causal statement |
+| RouterMix switch | RouterMix: 0 py hits; "switch" hits in unrelated; cross-talk=0 definitional |
+| SleepingRouter | SleepingRouter/swWeight/ewWeight: 0 py hits; reduction lemma |
+| SpectralBudget | SpectralBudget: 0 py hits; energy decomposition identity |
+| Semantics/Split combineObjective | в коде отсутствует: combineObjective — 0 вхождений в hagi/, scripts/ (18.12); Semantics/Split combineObjective: 0 py hits; CertifiedStepLM logits+CE identity head is spec lemma |
+| State/Transition TrainingInput | State/Transition TrainingInput: 0 py hits; record/contract definition |
+| Theory/MasterTheorem master_trajectory_bound | в коде отсутствует: master_trajectory_bound — 0 вхождений в hagi/, scripts/ (18.12); MasterTheorem/master_trajectory_bound: 0 py hits; telescope bound |
+| Theory/MasterTheorem MasterBudgetCert | MasterTheorem/MasterBudgetCert: 0 py hits; Σcost≤B pin |
+| Theory/OnlinePL tracking | Theory/OnlinePL tracking: 0 py hits; affine recursion |
+| Theory/CEChain universal safe step | Theory/CEChain: 0 py hits; safe-step lemma |
+| TwoDomainConfidence | TwoDomainConfidence: 0 py hits; union bound |
+| CompressedSafeStep | CompressedSafeStep/compressedRefusal: 0 py hits; Hold correctness lemma |
+| Theory/Interpretability rebuildable_of_compressible | в коде отсутствует: rebuildable_of_compressible — 0 вхождений в hagi/, scripts/ (18.12); Theory/Interpretability rebuildable_of_compressible: only in Interpretability.lean:21; negative counting result |
+| Theory/MasterEF | Theory/MasterEF: 0 py hits; endpoint correction identity |
+| Training TTCAT joint theorem | Training/TransitionCert FourCert/TTCAT: 0 py hits; joint union-bound theorem |
+| Training CRMSM skeleton | Training/CRMSM skeleton: 0 py hits; structural statement (core+fabric+ledger exist separately) |
+| Training TransitionCert FourCert | Training/TransitionCert: 0 py hits; four-certificate conjunction |
+| Model/SoftmaxHead | Model/SoftmaxHead/ceOneHot: 0 py hits; reparametrization identity |
+| Model/Routing deadlock_witness | в коде отсутствует: deadlock_witness — 0 вхождений в hagi/, scripts/ (18.12); Model/Routing deadlock_witness: 0 py hits; negative witness |
+| Model/TanhCEStep | TanhCEStep — лемма о tanh-волокне |
+| Model/AlignmentRisk kl_budget_risk_bound | в коде отсутствует: kl_budget_risk_bound — 0 вхождений в hagi/, scripts/ (18.12); Model/AlignmentRisk/kl_budget_risk_bound/Pinsker: 0 py hits; Pinsker bound |
+| Model/MeasuredEffects | Model/MeasuredEffects: 0 py hits; premise-channel definition |
+| Generalization/ModeState hagiPotential, generalization_safe_step | в коде отсутствует: hagiPotential, generalization_safe_step — 0 вхождений в hagi/, scripts/ (18.12); Generalization/ModeState hagiPotential/generalization_safe_step: 0 py hits; scalarization def |
+| Theory/FlowMatching | Theory/FlowMatching/sqDiffObjective: 0 py hits; CFM bridge lemma |
+| Theory/MasterBudget budget_from_resource_ledger | Theory/MasterBudget/budget_from_resource_ledger: 0 py hits; AuditLedger in code but lemma is instantiation identity |
+| Semantics/StateUnification tie/invariant | Semantics/StateUnification: 0 py hits; structural coherence |
+| Model/GDNTransfer | submultiplicativity для GDNTransfer (ALGORITHMS.md:735); GDNRAM есть, алгоритмического содержания у леммы нет |
+| Benchmarks/QuadraticEndToEnd | Benchmarks/QuadraticEndToEnd qLoss/qGrad/qStep: only in.lean; toy benchmark on ℝ, no code |
+| GrowthBridge growth_state_geometric_growth_probabilistic | Dynamics/GrowthBridge growth_state_geometric_growth_probabilistic: 0 py hits |
+| Semantics/FunctionalState | Semantics/FunctionalState/FunState: 0 py hits; record def |
+| Semantics/DerivedStateCoherence | Semantics/DerivedStateCoherence: 0 py hits; invariance lemma |
+| Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | Contracts/BatchCE* BudgetGuard/AlignmentBudget/BudgetedPareto: 0 py hits (BudgetGuard 0 even in primes); forms only |
+| CommitGate | CommitGate: code has only a doc URL ( transfer_eval 0 py hits; gate ⟺ win>cost lemma) |
+| DescentCore descent_drop | в коде отсутствует: descent_drop — 0 вхождений в hagi/, scripts/ (18.12); DescentCore/descent_drop: 0 py hits; §3.9 form (implemented formula lives in without the name) |
+| Liveness | Liveness: 0 py hits; liveness statement |
+| Probability/Azuma | Probability/Azuma: 0 py hits; Azuma-Hoeffding radius formula (hoeffding_radius matches classic) |
+| GPM A-GEM conditional | GPM A-GEM conditional: 0 py hits for A-GEM; code does per-step GPM projection (518) which is the stricter practice; lemma itself has no algorithm |
+| Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | Model/* docstring unification, LabelSmoothing, NormAct: 0 py hits; doc-level items |
+| Numerics/SoftmaxFix ce_grad_sum_zero | в коде отсутствует: ce_grad_sum_zero — 0 вхождений в hagi/, scripts/ (18.12); чистое свойство softmax: градиент CE суммируется в ноль при любых логитах |
+| SoftmaxFix ce_loss_margin | в коде отсутствует: ce_loss_margin — 0 вхождений в hagi/, scripts/ (18.12); потолок маржи AdamW log(1/ε) = 18.4 не активен: измеренный CE старых доменов 2.6–2.8 нат (книга, old_ce) даёт маржу мягкой CE около 2.6 — равновесие затухания не достигается; отдельный прямой замер маржи не получен (пробник давал CE 22 — ошибка пробника, результат не использован) |
 | Benchmarks/QuadraticEndToEnd qStep_loss_exact | та же схема «модель → операция → измеренная потеря» (CE до/после шага) исполняется живым; класс CertifiedStepLM удалён как мёртвая архитектура (HAGI_ARCH=optimal) — внедрять нечего, отдельного кода нет |
-| DirectionPacking Welch bound (welch_bound_core, welch_min_dimension, welch_capacity_full; TO-CODE 21w) | только математика, формулы сверены с primes: d_min(M, μ) = ⌈M/(1 + (M−1)·μ²)⌉, μ_min = √((M−d)/(d(M−1))); триггер роста d ≥ (M+1)/(1 + M·μ²). В коде единственный сертификат на ключи GDN — gdn_nonexpansive (GDN_BETA_MAX·‖K1‖² ≤ 2), это нерасширительность, а не упаковка; измерителя когерентности ключей нет, применения нет — «до замера пользы не внедрять» (21w). Общая степень k не формализована |
-| Откат и состояние оптимизатора (21c: loop_potential_mono, rollback_restores) | посылка выполняется конструктивно: оптимизатор создаётся заново в каждом вызове train_optimal (моменты не живут между приёмами), поэтому откат приёма не может изменить будущее состояние оптимизатора — восстанавливать нечего. В (прежние поколения, удалён) снимка оптимизатора не было; в живом пути нет |
-| ρ в ветви удлинения шага (21n: rho_endpoint_max_valid; 21o: remainder_bound_of_deriv2_on; 21p; 21q) | ветвь удлинения правее η_cert как ШАГ не исполняется: при аргмине правее края шаг ставится в край скобки eta_cert (certified_step.argmin_beyond_cert — диагностика, расширение удвоением только оценивает аргмин); «шаг не длиннее η₀» (21q, вариант 1) — уже сделано. Измерять ρ в середине отрезка нечего — отрезка шага нет. Удлинение за сертификатом нулевого порядка — отдельная строка ArmijoAcceptance (21u) в разделе «измерено» |
-| Закон на всём домене / базисе и 2-адический запрос (21i: lawEquiv, query_eliminating, affine_law_basis_check; 21k: two_adic_fiber_card; 21l: классы операторов DSL) | символьное ядро прежних поколений, рабочий цикл его не исполняет (в цикле — diagnosis → invent_multi → ProofCarryingANFLearner; ядро только импортируется через hagi/__init__). 21m это подтверждает: на снапшоте реестр законов пуст. По решению «символьная часть — убрать холостой ход» ядро в цикл не возвращается; при возврате потребуется: PROVEN только после проверки на всём домене (или на базисе для GF(2)-линейных операторов), таблица классов операторов DSL (expr_dsl не линеен над GF(2)), активный запрос в точке с нечётной разностью |
+| DirectionPacking Welch bound (welch_bound_core, welch_min_dimension, welch_capacity_full; TO-CODE 21w) | в коде отсутствует: welch_bound_core, welch_min_dimension, welch_capacity_full — 0 вхождений в hagi/, scripts/ (18.12); только математика, формулы сверены с primes: d_min(M, μ) = ⌈M/(1 + (M−1)·μ²)⌉, μ_min = √((M−d)/(d(M−1))); триггер роста d ≥ (M+1)/(1 + M·μ²). В коде единственный сертификат на ключи GDN — gdn_nonexpansive (GDN_BETA_MAX·‖K1‖² ≤ 2), это нерасширительность, а не упаковка; измерителя когерентности ключей нет, применения нет — «до замера пользы не внедрять» (21w). Общая степень k не формализована |
+| Откат и состояние оптимизатора (21c: loop_potential_mono, rollback_restores) | в коде отсутствует: loop_potential_mono, rollback_restores — 0 вхождений в hagi/, scripts/ (18.12); посылка выполняется конструктивно: оптимизатор создаётся заново в каждом вызове train_optimal (моменты не живут между приёмами), поэтому откат приёма не может изменить будущее состояние оптимизатора — восстанавливать нечего. В (прежние поколения, удалён) снимка оптимизатора не было; в живом пути нет |
+| ρ в ветви удлинения шага (21n: rho_endpoint_max_valid; 21o: remainder_bound_of_deriv2_on; 21p; 21q) | в коде отсутствует: rho_endpoint_max_valid, remainder_bound_of_deriv2_on — 0 вхождений в hagi/, scripts/ (18.12); ветвь удлинения правее η_cert как ШАГ не исполняется: при аргмине правее края шаг ставится в край скобки eta_cert (certified_step.argmin_beyond_cert — диагностика, расширение удвоением только оценивает аргмин); «шаг не длиннее η₀» (21q, вариант 1) — уже сделано. Измерять ρ в середине отрезка нечего — отрезка шага нет. Удлинение за сертификатом нулевого порядка — отдельная строка ArmijoAcceptance (21u) в разделе «измерено» |
+| Закон на всём домене / базисе и 2-адический запрос (21i: lawEquiv, query_eliminating, affine_law_basis_check; 21k: two_adic_fiber_card; 21l: классы операторов DSL) | в коде отсутствует: lawEquiv, query_eliminating, affine_law_basis_check — 0 вхождений в hagi/, scripts/ (18.12); символьное ядро прежних поколений, рабочий цикл его не исполняет (в цикле — diagnosis → invent_multi → ProofCarryingANFLearner; ядро только импортируется через hagi/__init__). 21m это подтверждает: на снапшоте реестр законов пуст. По решению «символьная часть — убрать холостой ход» ядро в цикл не возвращается; при возврате потребуется: PROVEN только после проверки на всём домене (или на базисе для GF(2)-линейных операторов), таблица классов операторов DSL (expr_dsl не линеен над GF(2)), активный запрос в точке с нечётной разностью |
 | fixed-scale EF21 PIN: телеметрия zero-fraction | EF21-компрессор (фиксированный масштаб в CertifiedStepLM-моделях ) — код вне живого пут: рабочий цикл (HAGI_ARCH=optimal) его не исполняет, ядро только импортируется; символы ef21_scale_support / ef21_error_decomp удалены как мёртвые. Телеметрию zero_fraction добавлять некуда — шагов EF21 в цикле нет, доля шагов с zero_fraction > 0.5 равна 0 по построению |
 | Температуры доменов τ_i во взвешенном водоналивании ремонта (TO-CODE 21zm) | на данных живого журнала: 7560 записей отдачи ремонта (домен, прирост до, квота байтов, прирост после), из них 6611 с вредом > 0.05 и снижением. Медианный остаток post/pre = 0.114, у 10 % раундов остаток отрицательный (реплей вернул домен лучше исходного) — модель c_i·e^(−n/τ_i) не описывает режим: квота одного раунда почти всегда снимает вред целиком. Оценка τ = q / ln(pre/post): медиана 1157 байт, 10–90 %: 86–9409; но у одного домена между раундами τ различается в медианно 38.6 раза (203 домена с ≥ 3 замерами), согласовано (отношение < 2) лишь у 4.9 % — τ_i как свойство домена не наблюдается, взвешивать водоналивание не по чему. Существующее водоналивание с общим r* (теория 18) и калибровкой по отдаче (TO-CODE 52) остаётся |
 | §44 Байесовский floor: дискретные vs непрерывные параметры (Hagi/Probability/Optimality.lean) (Hagi/Probability/Optimality, OptimalityFamily.lean) | К КОДУ: теорема о minimax-риске линейных оценок (σ₀²σ²/(Tσ₀²+σ²), скорость 1/T) и о floor категориального параметра 1/(∣V∣(2∣V∣)^T). В коде нет пороговых фильтров редких классов (CurriculumMacro нет), категориальные головы (bypass t5/t3) наблюдений не отбрасывают. Бюджет шагов задаётся GROW_WARM_STEPS/эпохами, а не этой теоремой |
-| §45 Holtz-HAGI v3: stackGain ≤ e^κ при κ ≥ −m; m* = √(c₁x/c₂); Behrend; j⁴-сетка (Hagi/Theory/HoltzItems.lean) | Demпфирование μ = κ/m относится к BackboneTransfer (перенос ствола между моделями) — в HAGI_v2 переноса нет; RoPE-ключи не используются (HAGI_ARCH optimal, GDN-внимание). Численные таблицы v3 в primes не приняты (скриптов нет). HONEST-GAP ADAPTER_MIN_GAIN/WORST_TOL_ROLLBACK остаётся: константы 0.005/0.25 — измерения (21zz: адаптер с gain 0.00003–0.016 бесполезен), не вывод из r_x |
+| §45 Holtz-HAGI v3: stackGain ≤ e^κ при κ ≥ −m; m* = √(c₁x/c₂); Behrend; j⁴-сетка (Hagi/Theory/HoltzItems.lean) | в коде отсутствует: stackGain — 0 вхождений в hagi/, scripts/ (18.12); Demпфирование μ = κ/m относится к BackboneTransfer (перенос ствола между моделями) — в HAGI_v2 переноса нет; RoPE-ключи не используются (HAGI_ARCH optimal, GDN-внимание). Численные таблицы v3 в primes не приняты (скриптов нет). HONEST-GAP ADAPTER_MIN_GAIN/WORST_TOL_ROLLBACK остаётся: константы 0.005/0.25 — измерения (21zz: адаптер с gain 0.00003–0.016 бесполезен), не вывод из r_x |
 | §57 Формальный класс архитектур для IsOptimalOn (StackDepthLower, leCam_two_point) (StackDepthLower, leCam_two_point, Hagi/Theory/MacroDepth, MDLPruneRank) (StackDepthCond, MacroExpansion) | доказательство оптимальности конфигурации требует измеренных I_m на корпусе и записи в DERIVED-CONFIG; в проекте нет задачи «доказать оптимальность архитектуры», измерение I_m не делалось |
-| §65 Адаптеры toCertStepGen с delta := 0 — δ-канал пуст (Hagi/Unified/DeltaChannel.lean) (Hagi/Unified/DeltaChannel, UnifiedCapstone, CeLedgerRel.lean) | StepCert/CertStepGen-каскад (δ-телескоп) в HAGI_v2 не реализован — гарантии приёма идут через парные EB-сертификаты на окнах, а не через δ-бюджет. Приём через волокно при откате (21zz) использует тот же парный сертификат |
+| §65 Адаптеры toCertStepGen с delta := 0 — δ-канал пуст (Hagi/Unified/DeltaChannel.lean) (Hagi/Unified/DeltaChannel, UnifiedCapstone, CeLedgerRel.lean) | в коде отсутствует: toCertStepGen — 0 вхождений в hagi/, scripts/ (18.12); StepCert/CertStepGen-каскад (δ-телескоп) в HAGI_v2 не реализован — гарантии приёма идут через парные EB-сертификаты на окнах, а не через δ-бюджет. Приём через волокно при откате (21zz) использует тот же парный сертификат |
 | §69 Clopper–Pearson для спекулятивного декодирования | спекулятивного декодирования в unified-пути нет |
 | §74 Разряжение посылки P1 (SoftmaxPerturb.lean): QK-RMSNorm при softmax-внимании (Hagi/Model/SoftmaxPerturb, Hagi/Information/SoftmaxLipschitz.lean) | в optimal-модели линейное GDN-внимание (Qc @ Kcᵀ с decay), softmax — только в выходной голове (J ≤ ½). QK-RMSNorm уже стоит (normalize) на случай перехода |
-| §48 Закон предельной ценности (Hagi/Budget/MarginalValueKKT.lean) | НЕ ВНЕДРЕНО: гейта activate(j) «предельная ценность неактивного механизма выше активного → перенос бюджета» в коде нет; механизмы включаются флагами по A/B, а не по теневой цене. Веса λ_M/λ_R — HONEST-GAP, формального оптимума нет |
-| §77 Графовый тихоновский перенос доменов (Hagi/Model/GraphTikhonov.lean) | НЕ ВНЕДРЕНО: переноса доменов через граф (laplacian) в коде нет (grep tikhonov/laplac — 0); тёплый старт адаптеров между доменами (AdapterBank.transfer) удалён как мёртвый (2f23c1c) |
-| Hagi/Information/DAGCompression, Hagi/Theory/KnowledgeConsolidation, MacroExpansion, MDLPruneRank (пункты 35–36: компрессия как метрика ценности; память как DAG) | НЕ ВНЕДРЕНО: hagi/memory_store — плоский список; компрессия как ценность (MDLPruneRank) не используется для отбора знаний; отбор — парные EB-сертификаты и MDL-цена за флагом |
+| §48 Закон предельной ценности (Hagi/Budget/MarginalValueKKT.lean) | гейта activate(j) «предельная ценность неактивного механизма выше активного → перенос бюджета» в коде нет; механизмы включаются флагами по A/B, а не по теневой цене. Веса λ_M/λ_R — HONEST-GAP, формального оптимума нет |
+| §77 Графовый тихоновский перенос доменов (Hagi/Model/GraphTikhonov.lean) | переноса доменов через граф (laplacian) в коде нет (grep tikhonov/laplac — 0); тёплый старт адаптеров между доменами (AdapterBank.transfer) удалён как мёртвый (2f23c1c) |
+| Hagi/Information/DAGCompression, Hagi/Theory/KnowledgeConsolidation, MacroExpansion, MDLPruneRank (пункты 35–36: компрессия как метрика ценности; память как DAG) | hagi/memory_store — плоский список; компрессия как ценность (MDLPruneRank) не используется для отбора знаний; отбор — парные EB-сертификаты и MDL-цена за флагом |
 | Журнал 20w (SemCache label leakage), 20c/20d (HAGI-Opt, MSA2), 17c thin/dense Muon (исследование) | SemCache в optimal-модели нет (ствол сертифицируется без словаря — logits_pair); thin/dense переключатель Muon — обзор литературы, в коде один muon_orth |
 | Каталоги Lean без указаний коду (STATUS.md): Architecture, Autonomy, Causality, Challenge, Core, Data, Dynamics, Ensemble, External/Flywheel, MemT, Growth, Math, Pretraining, Runtime, Semantics, StatMech/Hopfield, System | доказанные теории (799 Lean-файлов в 40 каталогах; эти 20 каталогов не упомянуты ни в TO-CODE-AGENT-constants, ни в UNIFIED-THEORY — адресованных коду документов нет). Чистая теория без алгоритма для живого пути; при появлении «Коду:» в канале переносится в сверку |
-| Карта UNIFIED-THEORY: gauge_balance, quant_per_row(stages), ce_adaptive_curv_le_range_tight (55/58) | НЕ НА ЖИВОМ ПУТИ: quant_per_row определён и не вызывается; gauge_balance в коде отсутствует; правило размаха 55/58 не подключено. Статусы совпадают с картой primes |
-| Внешний аудит 2026-12-15 A3: верхняя грань энтропии при фиксированной p v₀ = c (`entropy_upper_of_one_class`): H ≤ h(c) + (1−c)·ln(K−1) — порог включения байпаса «CE модели > потолка» | Стенд на ns_1683 (2.11 млн попаданий словаря): в постановке БЕЗ УТЕЧКИ (сравнение p_model(ответ словаря) с целевой P(S) = c_w) модель уже даёт ответу словаря вероятность ≥ c_w на 1.0 % попаданий; выигрыш фильтра +0.001 nat на попадание против −4.85 nat выигрыша самого байпаса — в шуме. Первая версия стенда (по CE истинного байта) дала 16 % — артефакт утечки метки, отозван |
+| Карта UNIFIED-THEORY: gauge_balance, quant_per_row(stages), ce_adaptive_curv_le_range_tight (55/58) | символ в коде есть, вне живого пути ingest: quant_per_row → selftrace.py, trunk_ops.py, optimal_lm.py (18.12); quant_per_row определён и не вызывается; gauge_balance в коде отсутствует; правило размаха 55/58 не подключено. Статусы совпадают с картой primes |
+| Внешний аудит 2026-12-15 A3: верхняя грань энтропии при фиксированной p v₀ = c (`entropy_upper_of_one_class`): H ≤ h(c) + (1−c)·ln(K−1) — порог включения байпаса «CE модели > потолка» | в коде отсутствует: entropy_upper_of_one_class — 0 вхождений в hagi/, scripts/ (18.12); Стенд на ns_1683 (2.11 млн попаданий словаря): в постановке БЕЗ УТЕЧКИ (сравнение p_model(ответ словаря) с целевой P(S) = c_w) модель уже даёт ответу словаря вероятность ≥ c_w на 1.0 % попаданий; выигрыш фильтра +0.001 nat на попадание против −4.85 nat выигрыша самого байпаса — в шуме. Первая версия стенда (по CE истинного байта) дала 16 % — артефакт утечки метки, отозван |
 | Перевес трудных стартов при wrap (Hagi.Theory.HardStart) | HAGI_HARD_START (e336e10, 29.11) — кандидаты старта взвешивались редкостью контекста по словарю обхода t3; по сообщению коммита «измерено и отклонено: хуже на 6 из 6 доменов», дефолт 0, в таблице не был учтён. Найден аудитом флагов с дефолтом 0. pytest block18/growth: 19 passed |
-| Внешний аудит 2026-12-15 B3: наивный GPM → FOOF возвращает шаг в оболочку U (`foof_naive_breaks_kernel`); нужен сэндвич P_U∘FOOF∘P_U либо X ← P_U X (`regCov_commute`) | FOOF-прекондиционера в HAGI_v2 нет; GPM-проекция в Muon-шаге применяется к итоговому шагу (внешняя проекция). Внедрять вместе с FOOF, если появится потребитель |
+| Внешний аудит 2026-12-15 B3: наивный GPM → FOOF возвращает шаг в оболочку U (`foof_naive_breaks_kernel`); нужен сэндвич P_U∘FOOF∘P_U либо X ← P_U X (`regCov_commute`) | в коде отсутствует: foof_naive_breaks_kernel — 0 вхождений в hagi/, scripts/ (18.12); FOOF-прекондиционера в HAGI_v2 нет; GPM-проекция в Muon-шаге применяется к итоговому шагу (внешняя проекция). Внедрять вместе с FOOF, если появится потребитель |
 | B4 отчёта hagi.c (GDN2Spectral/Net2Widen: widen обязан добавлять целые блоки по B при сдвиге состояния) | сдвига состояния GDN (`shift_state_right2`) в HAGI_v2 нет; widen идёт целыми головами (4 оси на голову). По книге widen-событий GROW/ROLLBACK 0, `widen_paid.ok=False` у 27 записей (рост снят) |
 | TrustRegion (hadamardRows_sup_bound / orthonormal_mulVec_isometry) | изометрия ортонормального умножения сверена, код не заявлен |
 | Benchmarks/QuadLoopWitness quadE_qhalf | энергия × (1/4)^t точна на t=1, 3, 5, код-аналог не заявлен |
-| LLRD | монотонность lr по слоям; сверка с кодом не выполнялась |
-| NeuronAlloc | та же КШ форма убывающей отдачи; сверка с кодом не выполнялась |
-| AnfCompose stencil_guard_sound | guard композиции = guard компонент проверен; сверка с кодом не выполнялась |
-| Ensemble/Hoeffding twoGap_bounded | граница согласована с sampleComplexity DataToQuality; сверка с кодом не выполнялась |
-| Growth/RsiCriterion | критерий выполнен на живом forever (ρ≈1, ξ=prune < βC); повторно не измерялось (данные прежней книги) |
-| Takeoff/elasticity_chain | ∏ (1+e_t)=1.0149 > 1 на живом росте, decay-ветка не активна; повторно не измерялось (данные прежней книги) |
-| StatMech/Hopfield freeEnergy_sandwich | N=4, K=2, β=0.7, 0.3500 ≤ 1.0431 ≤ 1.3931; сверка с кодом не выполнялась |
-| Probability/Azuma (hoeffding_lemma_prefix, azuma_mgf) | квадратичные tolerance-границы согласованы с гейтами; сверка с кодом не выполнялась |
-| Runtime/DyadicTernary tritEncode | проверено на крайних словах (0, 242) и произвольном (46); сверка с кодом не выполнялась |
-| Foundations/Telescope lyapunov_gain_noise | V (T) ≤ V0 − Σgain + Σnoise на живом спуске; повторно не измерялось (данные прежней книги) |
-| Foundations/ConeTakeoff cone_invariant_horizon | D/C = 31.8, конус глубокий, нарушений нет; повторно не измерялось (данные прежней книги) |
-| Foundations/ConeTakeoff takeoff_from_cone | поток rewrites/round = 0.136 > 0, форма роста сохраняется; повторно не измерялось (данные прежней книги) |
-| Spectral/RankGrowth rank_orthogonal_growth | rank 3→6 при k=3, новые эксперты пишут в ортогональное дополнение; повторно не измерялось (данные прежней книги) |
-| Learning/PertTelescope pert_telescope | проверено симуляцией (3 слоя, L=1.5, δ=0.1), связан с DepthExitCert; сверка с кодом не выполнялась |
-| FannesPinsker | связь KL-радиуса пластичности с измеримой разницей распределений; сверка с кодом не выполнялась |
-| Pretraining/Grokking (drift_solution / drift_half_life / grokking_timescale_separation) | численно подтверждено, согласовано с torch-отличием AdamW; повторно не измерялось (данные прежней книги) |
-| Step/NoisyPL noisy_pl_convergence | граница не превышена ни на одном t, шумовой floor согласован с holdout CE; повторно не измерялось (данные прежней книги) |
-| WeightDecay wd_norm_bound | вес-распад не разносит норму; повторно не измерялось (данные прежней книги) |
-| Unified/Liveness liveness_data_axis | D>0, поток новых программ > 0, failures=0 на живом состоянии; повторно не измерялось (данные прежней книги) |
-| Unified/Liveness liveness_merge / liveness_two_axis | различные эксперты ≠ константа, консенсуса нет; повторно не измерялось (данные прежней книги) |
-| Step/Dominate domination_decompose | разложение d = α·gs + ortho — алгебра разделения компонент шага; сверка с кодом не выполнялась |
-| Autonomy/Safety majority_wrong_persists | честный риск majority-гейтов документирован как граница; сверка с кодом не выполнялась |
-| Energy/Landauer ternary_weight_growth_cap | эксперты далеки от потолка, согласовано с FlopsEconomy; повторно не измерялось (данные прежней книги) |
-| Growth/LinearCone cone_eigenvector_iff, cone_perron_growth | live takeoff — эмпирическая тень закона; повторно не измерялось (данные прежней книги) |
-| Ensemble/MergePrice merge_price_quad | точное тождество 1e-9; повторно не измерялось (данные прежней книги) |
-| Architecture/ResidualSplit rotated_factors_same_matrix | тождество точно; сверка с кодом не выполнялась |
-| HBRate η=(1−ρ)², β=ρ² | momentum knob сертифицируем, не добавлен; повторно не измерялось (данные прежней книги) |
-| SphericalDamping | норма на сфере при демпфированном шаге; сверка с кодом не выполнялась |
-| SubspaceGrowth | ранговый рост по порогу энергии 99%; сверка с кодом не выполнялась |
-| DREAM | delay-recursion сходится при малом α; сверка с кодом не выполнялась |
-| Ensemble/UniformCert | 423/423 bound<1; сверка с кодом не выполнялась |
-| EnergyFlow quadraticVar, null-direction, logsumexp grad | численная сверка variance-form и β-конвенции, код не менялся; повторно не измерялось (данные прежней книги) |
-| EnergyFlow softmax_legendre_identity | identity 100/100; сверка с кодом не выполнялась |
-| Landauer honest-ledger bound | форма bound согласована; сверка с кодом не выполнялась |
-| Step/Muon chunked_sum_exact, ce_prior_decomposition | формы CE=H (prior)+KL согласованы; повторно не измерялось (данные прежней книги) |
-| PoEBound | строгая ⅛·ΣwᵢRᵢ² форма 200/200; сверка с кодом не выполнялась |
-| Step/LazyAdam lazyDecay_exact, replay composition | dense≡β₂^d·v и replay identity; повторно не измерялось (данные прежней книги) |
-| SafeQP spectral_tail_energy, three_stage_error_budget | dropped=Σcoeff_outside² и triangle; повторно не измерялось (данные прежней книги) |
-| PairwiseCategorical coordinate_kl_identity | soft coordinate updates не повышают F_i; повторно не измерялось (данные прежней книги) |
-| EnergyCoordinateStep meanfield_decomposition | факторизованная форма энергии; повторно не измерялось (данные прежней книги) |
-| Runtime/TernaryExact ternary_split_bound | split in-range+saturation и глобальный bound; повторно не измерялось (данные прежней книги) |
-| GaugeQuotient quotientResidual | gauge-инвариант и эквивариантность точны; сверка с кодом не выполнялась |
-| Data/Distill ce_gap_kl_identity | master identity дистилляции; сверка с кодом не выполнялась |
-| Semantics/StateUnification KV-cache demo | cached_total_work и kv_work_ratio; сверка с кодом не выполнялась |
-| Model/NonlinearCE | nonlinearCurvature majorizer; alignment через chain rule; сверка с кодом не выполнялась |
-| Model/CEConfidenceScale | radius concRadius-формы; сверка с кодом не выполнялась |
-| Model/AttentionSpend | hybrid дешевле dense при w<n, n_kv≤n_h; сверка с кодом не выполнялась |
-| Model/AttentionTransfer attn_branch_damped | uniform Lipschitz → branch Lipschitz; сверка с кодом не выполнялась |
-| Model/CEGroupedScale | disjoint blocks reindexing; math calls ≠ FLOPs (честный пин); сверка с кодом не выполнялась |
-| Benchmarks/QuadLoopWitness qhalf | полушаги сходятся к цели точно; сверка с кодом не выполнялась |
-| Benchmarks/TernaryProbe | клип σ* в (0, σmax] — честный пин; сверка с кодом не выполнялась) |
-| FOOF W*−W0 | форма с λ-членом 50/50 exact; сверка с кодом не выполнялась |
-| FactorRank factorGap | диагностический предикат, не теорема о loss; сверка с кодом не выполнялась |
-| ManifoldHyperConn mhc_stack_no_growth | doubly stochastic ‖δ_L‖≤‖δ₀‖; column-sum premise load-bearing; сверка с кодом не выполнялась |
-| ManifoldHyperConn Tightness | permutation matrix даёт equality; сверка с кодом не выполнялась |
-| Core/ErrorProp propagate_bound, contractive α=1, cascadeGain, propagate_sub | 100/100 PASS; низкий первый прогон — ошибка теста, не код; сверка с кодом не выполнялась |
-| Core/RoPEMoments rot_norm, rope_score_delta, rope_translation_shift | численно PASS; сверка с кодом не выполнялась |
-| Core/Concat concatCols | блочная эквивалентность n голов; сверка с кодом не выполнялась |
-| Contracts/BatchCE* rangeCurvature | nonneg 50/50, empty batch → 0; сверка с кодом не выполнялась |
-| Energy/Quantizer gridQ_idem | применим к фиксированному Δ; per-row b1.58 НЕ идемпотентна — честная граница в докстринге; STE cached form — контракт; повторно не измерялось (данные прежней книги) |
-| matched_null разреженный шум | не воспроизведено: 0/30 ложных INVENTED, защита на месте; повторно не измерялось (данные прежней книги) |
-| Tied head (из песочницы) | −42% параметров, CE хуже на 0.04–0.15 во всех 6 парах; повторно не измерялось (данные прежней книги) |
-| Polar-Muon (−1.35 ната против AdamW) | Adam 2.285 против Muon+PE 2.354 на нашей модели; повторно не измерялось (данные прежней книги) |
-| Bennett κ(R)·Var (шаг в 13–70× больше) | range-η принимается в 100% случаев, Bennett-η даёт меньший drop (0.030 vs 0.174); повторно не измерялось (данные прежней книги) |
-| «Надя»: HybridMuon (Polar-Express + Nesterov + μP) | 1.6605 против Adam 1.6551 (разница в шуме); повторно не измерялось (данные прежней книги) |
-| RankBudget.lean rankResidual_allocation | перебор рангов 1/2/4 < 1% времени ingest (YAGNI); повторно не измерялось (данные прежней книги) |
-| TO-CODE 19y пер-позиционное решающее правило (mixloss_gt_best_of_lt) | лучше на 2 доменах из 3, в среднем без разницы; верный байт в генерации неизвестен; повторно не измерялось (данные прежней книги) |
-| 19y: вес символа по истории калибровки | 0.154/0.062 против 0.215/0.055 у текущего правила; повторно не измерялось (данные прежней книги) |
-| TO-CODE 20a нуль-перелётный полярный шаг p5 (sos_zero_overshoot_p5) | без перелёта, но итерация не сходится к 1 (спектр [0.35, 0.79], остаток 3.5 против 0.003); повторно не измерялось (данные прежней книги) |
-| TO-CODE 20e anytime-гейт на e-процессе (eprocess_step_bounded) | при медианном выигрыше 0.002 нужен шаг ~2e-7 на окно; EB-гейт оставлен; повторно не измерялось (данные прежней книги) |
-| Правая проекция GPM для квадратных матриц | сдвиг старых 0.150 → 0.135 ната; повторно не измерялось (данные прежней книги) |
-| Расширение ширины как средство от забывания | сдвиг 0.75 → 0.72; повторно не измерялось (данные прежней книги) |
-| TO-CODE 20g смесь масштабов e-процесса | нужно ~34 тыс. окон, замены нет; повторно не измерялось (данные прежней книги) |
-| точный корень уравнения n·klBern(a, b) = ln(2m/δ) как радиус доли в гейте катастрофы | сильнее радиуса Бернулли в 1.3–1.5 раза и Хефдинга в 2.3–2.8 раза при той же значимости (порог по доле при 141 окне 0.097 против 0.128 и 0.219); требует численного решения и доказательства монотонности klBern по b на (0, a] — в формализации этой теоремы нет, в коде корень не доказуем) |
+| LLRD | монотонность lr по слоям |
+| NeuronAlloc | та же КШ форма убывающей отдачи |
+| AnfCompose stencil_guard_sound | в коде отсутствует: stencil_guard_sound — 0 вхождений в hagi/, scripts/ (18.12); guard композиции = guard компонент проверен |
+| Ensemble/Hoeffding twoGap_bounded | граница согласована с sampleComplexity DataToQuality |
+| Growth/RsiCriterion | критерий выполнен на живом forever (ρ≈1, ξ=prune < βC) |
+| Takeoff/elasticity_chain | в коде отсутствует: elasticity_chain — 0 вхождений в hagi/, scripts/ (18.12); ∏ (1+e_t)=1.0149 > 1 на живом росте, decay-ветка не активна |
+| StatMech/Hopfield freeEnergy_sandwich | N=4, K=2, β=0.7, 0.3500 ≤ 1.0431 ≤ 1.3931 |
+| Probability/Azuma (hoeffding_lemma_prefix, azuma_mgf) | в коде отсутствует: hoeffding_lemma_prefix, azuma_mgf — 0 вхождений в hagi/, scripts/ (18.12); квадратичные tolerance-границы согласованы с гейтами |
+| Runtime/DyadicTernary tritEncode | в коде отсутствует: tritEncode — 0 вхождений в hagi/, scripts/ (18.12); проверено на крайних словах (0, 242) и произвольном (46) |
+| Foundations/Telescope lyapunov_gain_noise | в коде отсутствует: lyapunov_gain_noise — 0 вхождений в hagi/, scripts/ (18.12); V (T) ≤ V0 − Σgain + Σnoise на живом спуске |
+| Foundations/ConeTakeoff cone_invariant_horizon | в коде отсутствует: cone_invariant_horizon — 0 вхождений в hagi/, scripts/ (18.12); D/C = 31.8, конус глубокий, нарушений нет |
+| Foundations/ConeTakeoff takeoff_from_cone | в коде отсутствует: takeoff_from_cone — 0 вхождений в hagi/, scripts/ (18.12); поток rewrites/round = 0.136 > 0, форма роста сохраняется |
+| Spectral/RankGrowth rank_orthogonal_growth | в коде отсутствует: rank_orthogonal_growth — 0 вхождений в hagi/, scripts/ (18.12); rank 3→6 при k=3, новые эксперты пишут в ортогональное дополнение |
+| Learning/PertTelescope pert_telescope | в коде отсутствует: pert_telescope — 0 вхождений в hagi/, scripts/ (18.12); проверено симуляцией (3 слоя, L=1.5, δ=0.1), связан с DepthExitCert |
+| FannesPinsker | связь KL-радиуса пластичности с измеримой разницей распределений |
+| Pretraining/Grokking (drift_solution / drift_half_life / grokking_timescale_separation) | в коде отсутствует: drift_solution, drift_half_life, grokking_timescale_separation — 0 вхождений в hagi/, scripts/ (18.12); численно подтверждено, согласовано с torch-отличием AdamW |
+| Step/NoisyPL noisy_pl_convergence | в коде отсутствует: noisy_pl_convergence — 0 вхождений в hagi/, scripts/ (18.12); граница не превышена ни на одном t, шумовой floor согласован с holdout CE |
+| WeightDecay wd_norm_bound | в коде отсутствует: wd_norm_bound — 0 вхождений в hagi/, scripts/ (18.12); вес-распад не разносит норму |
+| Unified/Liveness liveness_data_axis | в коде отсутствует: liveness_data_axis — 0 вхождений в hagi/, scripts/ (18.12); D>0, поток новых программ > 0, failures=0 на живом состоянии |
+| Unified/Liveness liveness_merge / liveness_two_axis | в коде отсутствует: liveness_merge, liveness_two_axis — 0 вхождений в hagi/, scripts/ (18.12); различные эксперты ≠ константа, консенсуса нет |
+| Step/Dominate domination_decompose | в коде отсутствует: domination_decompose — 0 вхождений в hagi/, scripts/ (18.12); разложение d = α·gs + ortho — алгебра разделения компонент шага |
+| Autonomy/Safety majority_wrong_persists | в коде отсутствует: majority_wrong_persists — 0 вхождений в hagi/, scripts/ (18.12); честный риск majority-гейтов документирован как граница |
+| Energy/Landauer ternary_weight_growth_cap | в коде отсутствует: ternary_weight_growth_cap — 0 вхождений в hagi/, scripts/ (18.12); эксперты далеки от потолка, согласовано с FlopsEconomy |
+| Growth/LinearCone cone_eigenvector_iff, cone_perron_growth | в коде отсутствует: cone_eigenvector_iff, cone_perron_growth — 0 вхождений в hagi/, scripts/ (18.12); live takeoff — эмпирическая тень закона |
+| Ensemble/MergePrice merge_price_quad | в коде отсутствует: merge_price_quad — 0 вхождений в hagi/, scripts/ (18.12); точное тождество 1e-9 |
+| Architecture/ResidualSplit rotated_factors_same_matrix | в коде отсутствует: rotated_factors_same_matrix — 0 вхождений в hagi/, scripts/ (18.12); тождество точно |
+| HBRate η=(1−ρ)², β=ρ² | momentum knob сертифицируем, не добавлен |
+| SphericalDamping | норма на сфере при демпфированном шаге |
+| SubspaceGrowth | ранговый рост по порогу энергии 99% |
+| DREAM | delay-recursion сходится при малом α |
+| Ensemble/UniformCert | 423/423 bound<1 |
+| EnergyFlow quadraticVar, null-direction, logsumexp grad | в коде отсутствует: quadraticVar — 0 вхождений в hagi/, scripts/ (18.12); численная сверка variance-form и β-конвенции, код не менялся |
+| EnergyFlow softmax_legendre_identity | в коде отсутствует: softmax_legendre_identity — 0 вхождений в hagi/, scripts/ (18.12); identity 100/100 |
+| Landauer honest-ledger bound | форма bound согласована |
+| Step/Muon chunked_sum_exact, ce_prior_decomposition | в коде отсутствует: chunked_sum_exact, ce_prior_decomposition — 0 вхождений в hagi/, scripts/ (18.12); формы CE=H (prior)+KL согласованы |
+| PoEBound | строгая ⅛·ΣwᵢRᵢ² форма 200/200 |
+| Step/LazyAdam lazyDecay_exact, replay composition | dense≡β₂^d·v и replay identity |
+| SafeQP spectral_tail_energy, three_stage_error_budget | в коде отсутствует: spectral_tail_energy, three_stage_error_budget — 0 вхождений в hagi/, scripts/ (18.12); dropped=Σcoeff_outside² и triangle |
+| PairwiseCategorical coordinate_kl_identity | в коде отсутствует: coordinate_kl_identity — 0 вхождений в hagi/, scripts/ (18.12); soft coordinate updates не повышают F_i |
+| EnergyCoordinateStep meanfield_decomposition | в коде отсутствует: meanfield_decomposition — 0 вхождений в hagi/, scripts/ (18.12); факторизованная форма энергии |
+| Runtime/TernaryExact ternary_split_bound | в коде отсутствует: ternary_split_bound — 0 вхождений в hagi/, scripts/ (18.12); split in-range+saturation и глобальный bound |
+| GaugeQuotient quotientResidual | в коде отсутствует: quotientResidual — 0 вхождений в hagi/, scripts/ (18.12); gauge-инвариант и эквивариантность точны |
+| Data/Distill ce_gap_kl_identity | в коде отсутствует: ce_gap_kl_identity — 0 вхождений в hagi/, scripts/ (18.12); master identity дистилляции |
+| Semantics/StateUnification KV-cache demo | cached_total_work и kv_work_ratio |
+| Model/NonlinearCE | nonlinearCurvature majorizer; alignment через chain rule |
+| Model/CEConfidenceScale | radius concRadius-формы |
+| Model/AttentionSpend | hybrid дешевле dense при w<n, n_kv≤n_h |
+| Model/AttentionTransfer attn_branch_damped | в коде отсутствует: attn_branch_damped — 0 вхождений в hagi/, scripts/ (18.12); uniform Lipschitz → branch Lipschitz |
+| Model/CEGroupedScale | disjoint blocks reindexing; math calls ≠ FLOPs (честный пин) |
+| Benchmarks/QuadLoopWitness qhalf | полушаги сходятся к цели точно |
+| Benchmarks/TernaryProbe | клип σ* в (0, σmax] — честный пин) |
+| FOOF W*−W0 | форма с λ-членом 50/50 exact |
+| FactorRank factorGap | в коде отсутствует: factorGap — 0 вхождений в hagi/, scripts/ (18.12); диагностический предикат, не теорема о loss |
+| ManifoldHyperConn mhc_stack_no_growth | в коде отсутствует: mhc_stack_no_growth — 0 вхождений в hagi/, scripts/ (18.12); doubly stochastic ‖δ_L‖≤‖δ₀‖; column-sum premise load-bearing |
+| ManifoldHyperConn Tightness | permutation matrix даёт equality |
+| Core/ErrorProp propagate_bound, contractive α=1, cascadeGain, propagate_sub | в коде отсутствует: propagate_bound, cascadeGain, propagate_sub — 0 вхождений в hagi/, scripts/ (18.12); 100/100 PASS; низкий первый прогон — ошибка теста, не код |
+| Core/RoPEMoments rot_norm, rope_score_delta, rope_translation_shift | в коде отсутствует: rot_norm, rope_score_delta, rope_translation_shift — 0 вхождений в hagi/, scripts/ (18.12); численно PASS |
+| Core/Concat concatCols | в коде отсутствует: concatCols — 0 вхождений в hagi/, scripts/ (18.12); блочная эквивалентность n голов |
+| Contracts/BatchCE* rangeCurvature | в коде отсутствует: rangeCurvature — 0 вхождений в hagi/, scripts/ (18.12); nonneg 50/50, empty batch → 0 |
+| Energy/Quantizer gridQ_idem | применим к фиксированному Δ; per-row b1.58 НЕ идемпотентна — честная граница в докстринге; STE cached form — контракт |
+| matched_null разреженный шум | символ в коде есть, вне живого пути ingest: matched_null → invention.py (18.12); не воспроизведено: 0/30 ложных INVENTED, защита на месте |
+| Tied head (из песочницы) | −42% параметров, CE хуже на 0.04–0.15 во всех 6 парах |
+| Polar-Muon (−1.35 ната против AdamW) | Adam 2.285 против Muon+PE 2.354 на нашей модели |
+| Bennett κ(R)·Var (шаг в 13–70× больше) | range-η принимается в 100% случаев, Bennett-η даёт меньший drop (0.030 vs 0.174) |
+| «Надя»: HybridMuon (Polar-Express + Nesterov + μP) | 1.6605 против Adam 1.6551 (разница в шуме) |
+| RankBudget.lean rankResidual_allocation | перебор рангов 1/2/4 < 1% времени ingest (YAGNI) |
+| TO-CODE 19y пер-позиционное решающее правило (mixloss_gt_best_of_lt) | в коде отсутствует: mixloss_gt_best_of_lt — 0 вхождений в hagi/, scripts/ (18.12); лучше на 2 доменах из 3, в среднем без разницы; верный байт в генерации неизвестен |
+| 19y: вес символа по истории калибровки | 0.154/0.062 против 0.215/0.055 у текущего правила |
+| TO-CODE 20a нуль-перелётный полярный шаг p5 (sos_zero_overshoot_p5) | в коде отсутствует: sos_zero_overshoot_p5 — 0 вхождений в hagi/, scripts/ (18.12); без перелёта, но итерация не сходится к 1 (спектр [0.35, 0.79], остаток 3.5 против 0.003) |
+| TO-CODE 20e anytime-гейт на e-процессе (eprocess_step_bounded) | в коде отсутствует: eprocess_step_bounded — 0 вхождений в hagi/, scripts/ (18.12); при медианном выигрыше 0.002 нужен шаг ~2e-7 на окно; EB-гейт оставлен |
+| Правая проекция GPM для квадратных матриц | сдвиг старых 0.150 → 0.135 ната |
+| Расширение ширины как средство от забывания | сдвиг 0.75 → 0.72 |
+| TO-CODE 20g смесь масштабов e-процесса | нужно ~34 тыс. окон, замены нет |
+| точный корень уравнения n·klBern(a, b) = ln(2m/δ) как радиус доли в гейте катастрофы | символ в коде есть, вне живого пути ingest: klBern → unified.py, trunk_ops.py (18.12); сильнее радиуса Бернулли в 1.3–1.5 раза и Хефдинга в 2.3–2.8 раза при той же значимости (порог по доле при 141 окне 0.097 против 0.128 и 0.219); требует численного решения и доказательства монотонности klBern по b на (0, a] — в формализации этой теоремы нет, в коде корень не доказуем) |
 | AnfCompose (f∘g∘h roundtrip) | перезамер 18.12 (numpy, seed 0): ассоциативность композиции булевых таблиц — 8/8 входов; код-аналог mobius/xor — hagi/data/skill_engine.py |
-| Growth/NoiseDisentangle orthogonal_noise_averaging | перезамер 18.12: σ среднего 16 независимых шумов (σ = 2) = 0.503 против 0.500 — /√N |
-| Ensemble/MergeIdentity geometric_mean_logit_mean | перезамер 18.12: геометрическое среднее вероятностей и среднее логитов НЕ тождественны — corr 0.944, max∣Δ∣ 0.71; «подтверждено численно» старого отчёта относилось к иной форме |
-| Unified/SignDescent sgn1_mul_self, sgn1_sq | перезамер 18.12: sgn² = 1 — 20000/20000 |
+| Growth/NoiseDisentangle orthogonal_noise_averaging | в коде отсутствует: orthogonal_noise_averaging — 0 вхождений в hagi/, scripts/ (18.12); перезамер 18.12: σ среднего 16 независимых шумов (σ = 2) = 0.503 против 0.500 — /√N |
+| Ensemble/MergeIdentity geometric_mean_logit_mean | в коде отсутствует: geometric_mean_logit_mean — 0 вхождений в hagi/, scripts/ (18.12); перезамер 18.12: геометрическое среднее вероятностей и среднее логитов НЕ тождественны — corr 0.944, max∣Δ∣ 0.71; «подтверждено численно» старого отчёта относилось к иной форме |
+| Unified/SignDescent sgn1_mul_self, sgn1_sq | в коде отсутствует: sgn1_mul_self, sgn1_sq — 0 вхождений в hagi/, scripts/ (18.12); перезамер 18.12: sgn² = 1 — 20000/20000 |
 | FactorRank rank_le_nonnegRank | перезамер 18.12: rank ≤ nn-rank — 200/200 случайных 0/1-матриц 6×8 |
-| Probability/FannesPinsker fannes_unconditional | перезамер 18.12: Pinsker KL ≥ 2·TV² — 300/300 случайных Дирихле, минимальный запас +0.047 |
+| Probability/FannesPinsker fannes_unconditional | в коде отсутствует: fannes_unconditional — 0 вхождений в hagi/, scripts/ (18.12); перезамер 18.12: Pinsker KL ≥ 2·TV² — 300/300 случайных Дирихле, минимальный запас +0.047 |
 | Momentum momentumRate_char | перезамер 18.12: ρ² − qρ − β = 0.0 (q = 0.5, β = 0.25) |
-| FreeEnergy free_energy_gap | перезамер 18.12 НЕ ВЫПОЛНЕН корректно: мой численный тест дал −2.2 (F* посчитан без энтропийного члена) — ошибка теста, тождество не проверено |
-| token_kl_decomposition | chain-rule additivity |
-| Step/NewtonSchulzMatrix newton_polar_scalar_error | перезамер 18.12: x ← x(3 − x²)/2 из 0.7 — ∣1 − x∣ = 0.12, 0.021, 6.7e-4, 1e-6, 0 (квадратичная сходимость) |
+| FreeEnergy free_energy_gap | в коде отсутствует: free_energy_gap — 0 вхождений в hagi/, scripts/ (18.12); перезамер 18.12 НЕ ВЫПОЛНЕН корректно: мой численный тест дал −2.2 (F* посчитан без энтропийного члена) — ошибка теста, тождество не проверено |
+| token_kl_decomposition | в коде отсутствует: token_kl_decomposition — 0 вхождений в hagi/, scripts/ (18.12); chain-rule additivity |
+| Step/NewtonSchulzMatrix newton_polar_scalar_error | в коде отсутствует: newton_polar_scalar_error — 0 вхождений в hagi/, scripts/ (18.12); перезамер 18.12: x ← x(3 − x²)/2 из 0.7 — ∣1 − x∣ = 0.12, 0.021, 6.7e-4, 1e-6, 0 (квадратичная сходимость) |
 | Geometry/SphericalSimplex dihedral_angle_strictMono | перезамер 18.12: arccos(1/x) строго монотонно на [1.05, 5] — 50 точек |
 | Data/DBridge dQuad_nonneg | перезамер 18.12: Коши–Буняковский — 20000/20000 случайных пар в R⁸ |
 | Attention/GQA KV-cache | перезамер 18.12: n_h/n_kv = 4 для (8, 2) — арифметика; GQA в модели нет |
