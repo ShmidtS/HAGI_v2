@@ -12,7 +12,7 @@
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (269)
+## в коде (273)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -285,6 +285,10 @@
 | Hagi/Unified/BypassBoost.lean: prob_S_boost, boost_for_target (β* = ln(ε·Z_¬S/((1−ε)·Z_S))), boost_nonneg_iff, prob_S_strictMono — маржинальный буст логита словаря вместо константы | `hagi/models/optimal_lm.py::_bypass_boost_default`, `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_apply` | по умолчанию HAGI_BYPASS_BOOST пуст → −1 → формула β* по позиции; константа 8 (о ней говорит докстринг Lean) — только при заданном HAGI_BYPASS_BOOST |
 | Hagi/Unified/CertifiedLoop.lean: certified_loop — капстон: конечная цепочка сертифицированных шагов даёт кумулятивный спуск ≥ суммы сертификатов, невозрастание бюджета | `hagi/models/optimal_lm.py::certified_step`, `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified.Psi5Tracker.record`, `hagi/core/memory/audit.py::spend_anytime` | шаг — certified_step, приём — ingest (worst-гейт, якорь, psi5), бюджет — spend_anytime; канонических типов CanonicalParams / MeasuredState в коде нет |
 | Hagi/Unified/IdealModel.lean: Axes (качество, риск, байты), Dominates, Pareto — только определения | `hagi/models/optimal_lm.py::SEQ_MAX_POS`, `hagi/selfdev/unified.py::Unified._rho_free` | носитель — оси bytes (SEQ_MAX_POS) и качества (CE); типа Pareto в коде нет |
+| Hagi/Contracts/BatchCEBudgetAsym, BatchCEBudgetExpanded, BatchCEBudgetHalf, BatchCEBudgetIdentity, BatchCEBudgetPareto, BatchCEStepCore, BatchCEStepLogit, BatchCETrajectory/FixedBatch — батчевый CE-шаг с бюджетом: trainStep, η′ = 4A/R′² (R′² — средний квадрат logit-диапазона), шаг минимальной нормы (MGDA), guard Парето по поточечному бюджету | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::bcrit_from_halves`, `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` | η_cert = A²/(4C)/B (argmin параболы) в certified_step; B_crit по половинам — bcrit_from_halves; MGDA-шага минимальной нормы и MGDA-траекторий в коде нет |
+| Hagi/Contracts/GatedCEStepCertificate, GatedCETrajectory, GatedCEGradientNorm — гейтированный CE-шаг (адаптер TrainState.trainStep с реальным градиентом), траектория, норма градиента | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::HagiOptimalLM.logits_pair`, `hagi/models/optimal_lm.py::TRUNK_MASK_K` | гейт — _trunk_mask ствола (logits_pair), шаг — certified_step; типа GatedCE в коде нет |
+| Hagi/Contracts/TruncatedSVDTail.lean: мост хвоста усечённого SVD (аппроксимант достигает хвоста) | `hagi/base/gpu.py::consolidate_subspace_gpu` (t.linalg.svd остатка res = X − (X·U)·Uᵀ), `hagi/models/optimal_lm.py::update_gpm_bases` | базис GPM — усечённый SVD остатка (S > 1e-10), спектр в LAST_EV (для ρ₀, ρ_lo) |
+| Hagi/Contracts/HadamardSpread.lean, HadamardTernaryBridge.lean — тернарная ошибка при размытии Адамаром | `hagi/core/neural/neural.py::block_hadamard_rotate`, `hagi/core/neural/neural.py::block_hadamard_unrotate` | блочный поворот Адамара (блоки 8) при квантовании весов в neural.py; тернарного квантователя в коде нет (квантование битовое) |
 
 ## измерено — не принято (131)
 
@@ -422,7 +426,7 @@
 | 20ce–20cf, 21i–21o (Hagi/Contracts/TotalErrorMatrix, Hagi/Model/LawSpace, SmoothValConvex, SoftmaxRangeMajorant, TwoAdicInversion, Hagi/Optimization/IndivisibleSmooth.lean) | оставлено за флагами HAGI_QAT_CODED_* (0), ждут A/B | по пунктам 20ce–20cf, 21i–21o (строки выше): бюджет ошибки квантования — по операторной норме ε·√(mn) (HAGI_QAT_CODED_*; QAT за флагом); закон — отображение на всём домене (LawSpace, 21i: derive_data_tasks требует точности на всех наблюдениях — именно поэтому зашумлённые законы 21zq не находятся); SmoothValConvex (21j) и SoftmaxRangeMajorant (21o) — гарантированные шаги по сглаженной ценности и граница второй производной на отрезке шага: в коде — certified_step с EB-радиусом и Armijo-подбор (за флагом, 21zu), покоординатного спуска по ценности нет; TwoAdicInversion (21k) — 2-адическая инверсия для размера семейства законов: в коде не реализована (анализ законов — F₂-голосование 21zq); IndivisibleSmooth — ковариации планов (вес реплея HAGI_REPLAY_*): формального оптимума нет [в очереди ingest-A/B 18.12: стенд admission_21zz, 3 домена × 0/1, один снимок ed04e64aaf20] |
 | MixWeights (HAGI_MIX_W — вес нейрона в потере смеси при обучении; FREE — теория не выводит); MSA2Hierarchical (indexer/Main для HAGI-Opt) | оставлено за флагом: mixed_loss в train_optimal, дефолт HAGI_MIX_W=1.0 = чистая CE; до правки ветка при весе < 1 падала по размерностям (половинный батч) | смесь нейрон/символ в обучении теорией не выводится (FREE) и A/B не проверялась; MSA2Hierarchical — к optimal-модели не применимо |
 
-## не применимо (467)
+## не применимо (473)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -893,6 +897,13 @@
 | Hagi/Unified/CostComposition.lean (MoD × SWA), CostCompositionThree.lean (× GQA) | в коде отсутствует: MoD, SWA, GQA — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/DescentCore.lean, DescentCoreQuad.lean (квадратичная модель цели, quadE, L = 1) | в коде отсутствует: DescentCore, quadE — 0 вхождений в hagi/, scripts/; модельный инстанс теории |
 | Hagi/Unified/CandidateConfig.lean: замкнутый вывод конфигурации (все параметры вычисляются) | в коде отсутствует: CandidateConfig — 0 вхождений в hagi/, scripts/; конфигурация — константы HAGI_* и evolve.current() |
+| Hagi/Contracts/CausalKVCacheCert.lean: авторегрессионный причинный KV-кэш | в коде отсутствует: kv_cache, KVCache — 0 вхождений в hagi/, scripts/ |
+| Hagi/Contracts/EMTrajectory.lean: семейство траекторий EM (конечное семейство, категориальные смеси, факторизованная выборка) | в коде отсутствует: EMTrajectory, EM-шаг — 0 вхождений в hagi/, scripts/ |
+| Hagi/Contracts/ObjectiveTrajectory.lean, BudgetedParetoStepContract.lean — траектория цели, неотрицательный контракт guarded-перехода | в коде отсутствует: ObjectiveTrajectory, BudgetedParetoStepContract — 0 вхождений в hagi/, scripts/ |
+| Hagi/Contracts/GuardedLogitTrajectory.lean, LogitGrad.lean — траектория guarded-логита, носитель градиента логитов | в коде отсутствует: GuardedLogitTrajectory, LogitGrad — 0 вхождений в hagi/, scripts/ |
+| Hagi/Contracts/GradientBottleneck.lean, GradientBottleneckIdentification.lean — спектральная идентификация прямоугольных матриц | в коде отсутствует: GradientBottleneck — 0 вхождений в hagi/, scripts/ |
+| Hagi/Contracts/QuotientShare.lean, SparseInferenceCert.lean | в коде отсутствует: QuotientShare, SparseInference — 0 вхождений в hagi/, scripts/ |
+
 
 
 
