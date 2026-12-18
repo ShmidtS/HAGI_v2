@@ -837,7 +837,8 @@ class Unified:
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         if (_trunk_rolled or accept_ad is not None) and not entry.get("reused_negative"):  # ствол доказал отрицательное (откат или приём через волокно; спасение волокном при откате — 21zz — сертификат ствола не отменяет)локно): запомнить, чтобы не повторять train при тех же данных
             _neg = _neg_load()  # свежий реестр (мог измениться)
-            _neg[neg_key] = {"rolled_back": True, "code_rev": _code_rev(), "regression": bool(regression), "ce": entry.get("ce"), "worst_growth": entry.get("worst_growth"), "worst_name": entry.get("worst_name"), "rep": {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in (reps[-1] if reps else {}).items() if isinstance(v, (int, float, str, bool, type(None)))}, "time": time.time()}  # вердикт и его причины
+            _g_ = (worst_info.get("gate") or {}); _tw_neg = {"beyond": _g_.get("tail_worst_beyond"), "harm": _g_.get("tail_worst_harm"), "name": _g_.get("tail_worst_name"), "n": _g_.get("tail_worst_n")} if _g_.get("tail_worst_beyond") is not None else None  # решение хвостового гейта: отклонённый домен в книгу не пишется, замер остаётся здесь
+            _neg[neg_key] = {"rolled_back": True, "code_rev": _code_rev(), "regression": bool(regression), "ce": entry.get("ce"), "worst_growth": entry.get("worst_growth"), "worst_name": entry.get("worst_name"), "tail_worst": _tw_neg, "rep": {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in (reps[-1] if reps else {}).items() if isinstance(v, (int, float, str, bool, type(None)))}, "time": time.time()}  # вердикт и его причины
             if len(_neg) > 512:  # предел реестра
                 for k_ in sorted(_neg, key=lambda k: _neg[k].get("time", 0))[: len(_neg) - 512]: _neg.pop(k_, None)  # удалить старейшие
             _neg_save(_neg)  # сохранить
