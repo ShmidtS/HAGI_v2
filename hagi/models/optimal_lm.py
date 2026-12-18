@@ -241,8 +241,6 @@ DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ по�
 VEC_OPT = os.environ.get("HAGI_VEC_OPT", "adamw")  # способ шага векторов и таблиц: adamw (основной) | lion (шаг по знаку интерполированного момента, Lion.sgn/signStep; A/B)
 CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
 LION_LR = float(os.environ.get("HAGI_LION_LR", "3e-3"))  # шаг Lion для векторов и таблиц
-LOOKAHEAD = int(os.environ.get("HAGI_LOOKAHEAD", "0"))  # k > 0 — медленные веса: каждые k шагов быстрые веса заменяются средним (Lookahead.slowStep; A/B)
-POLY_P = float(os.environ.get("HAGI_POLY_P", "0.5"))  # p поли-расписания (1 + s/warmup)^(−p) после прогрева (PolyStep); действует только при HAGI_LR_DECAY=poly (A/B)
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
 MUON_EPS = float(os.environ.get("HAGI_MUON_EPS", "1e-3"))  # ε в нормировке muon_orth: X/(‖X‖_F + ε) — bounded gain ⇒ сходимость (Jawanpuria–Garai–Mishra 2026, Lemma 4; ε = 0 — режим несходимости, TO-CODE 63); 1e-3 ≈ 1 % медианы ‖G‖_F (0.096)
@@ -1422,7 +1420,7 @@ class HagiOptimalLM:
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0; self._spike_zeros_t = t.zeros((), dtype=t.long, device=self.device)  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
             self.spike_off = (step < SPIKE_START * total_steps) or SPIKE_OFF  # HAGI_SPIKE_OFF=1 — всегда выключен; иначе: последние 20% шагов — со спайкингом (доводка STE)
-            opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else ((_ms + (1.0 - _ms) * (1.0 - (step - warmup) / max(1, total_steps - warmup))) if LR_DECAY == "linear" else (max(_ms, (1.0 + (step - warmup) / max(1, warmup)) ** (-POLY_P)) if LR_DECAY == "poly" else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup)))))))  # разогрев, затем линейный отжиг | поли-расписание (1 + s/w)^−p, PolyStep | косинусный отжиг
+            opt.set_lr_scale((0.2 + 0.8 * (step + 1) / warmup) if step < warmup else ((_ms + (1.0 - _ms) * (1.0 - (step - warmup) / max(1, total_steps - warmup))) if LR_DECAY == "linear" else (_ms + (1.0 - _ms) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / max(1, total_steps - warmup))))))  # разогрев, затем линейный отжиг | косинусный отжиг
             if state_carry:  # поток: подряд идущие чанки, состояние переносится
                 starts = stream_pos  # старты потоков
                 state = {k: v for k, v in carry.items()}  # состояние с предыдущего шага
@@ -1462,12 +1460,6 @@ class HagiOptimalLM:
                 else:  # NaN/inf: шаг не делать ( заносил nan во все веса), обнулить градиенты
                     opt.zero_grad(); nan_steps[0] += 1; nan_total[0] += 1; cert_check(False, "train.nonfinite_loss", f"потеря {float(loss)} — шаг пропущен")  # без шага: nan заносило во все веса
                     if nan_steps[0] >= 3: stop_sum[2] = True  # три нестабильных шага — стоп (лучший снимок вернётся)
-                if LOOKAHEAD and (step + 1) % LOOKAHEAD == 0:  # Lookahead: k шагов сделано — медленные веса обновить, быстрые вернуть к ним
-                    _ps_all = opt.mats + opt.vecs  # все параметры
-                    if not hasattr(opt, "_slow"): opt._slow = [w.detach().clone() for w in _ps_all]  # медленные веса — копия текущих (первый раз)
-                    with t.no_grad():  # без графа
-                        for q, sl in zip(_ps_all, opt._slow):  # по параметрам и медленным весам
-                            sl.mul_(0.5).add_(q, alpha=0.5); q.copy_(sl)  # медленные ← полусумма, быстрые ← медленные
                 if (step + 1) % max(1, steps_ep // 2) == 0 or step == total_steps - 1:  # контроль
                     hv = val_ce(); hn = mix_star[1]  # контрольная кросс-энтропия: смесь и ТОЛЬКО нейрон
                     if better(hn, hv): best_val = hv; best[:] = [hn, hv]; best_snap = [p.detach().clone() for p in self.params()]; best_vec[:] = [vec_n.copy(), vec_m.copy()]; best_vec_ready[0] = True  # снимок лучше (вектор лучшего есть: anytime-стоп активен) по двум условиям (и по окнам)
