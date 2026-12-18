@@ -14,7 +14,7 @@ dev = [
     "pytest",
     "ruff",
     "gguf==0.19.0",
-    "transformers>=5.17",
+    "transformers>=5.19",
     "tokenizers>=0.23",
     "tiktoken",
     "sentencepiece",
@@ -32,7 +32,10 @@ dev = [
 # manual ROCm install, not a dependency resolve.
 
 [tool.setuptools.packages.find]
-include = ["hagi", "hagi.*"]  # пакет с подпакетами base, models, invent, data, selfdev, core, memory_store
+include = [
+    "hagi",
+    "hagi.*",
+] # пакет с подпакетами base, models, invent, data, selfdev, core, memory_store
 
 [tool.ruff]
 line-length = 120
