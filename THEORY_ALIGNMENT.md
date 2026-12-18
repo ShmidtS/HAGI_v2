@@ -12,7 +12,7 @@
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (250)
+## в коде (252)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -266,6 +266,8 @@
 | Hagi/Unified/PsiBridge.lean: psi5_eq_psiS — мост Ψ₅ (DualTrust) ↔ Ψ_S (STORM), пределы DualTrust | `hagi/models/optimal_lm.py::DUAL_TRUST` (0), `hagi/models/optimal_lm.py::DUAL_TRUST_LAM` (1.0) | DUAL_TRUST = 0 — гашение буферов выключено; рекурсивный STORM-момент удалён (0:5) |
 | Hagi/Unified/DecisionRule.lean: certified_decision — одно правило для всех порогов: выигрыш − радиус > цена байт | `hagi/selfdev/unified.py::paired_margin_eb_clipped`, `hagi/base/trunk_ops.py::paired_margin_eb_clipped`, `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified._maybe_grow`, `scripts/self_tune_weights.py` | единая форма сравнения: gain − r_EB > λ·ΔB; радиус — paired_margin_eb_clipped (клип c = 1, Бонферрони 16) |
 | Hagi/Unified/IdealModel4.lean: Axes4 (obj, risk, bytes, flops), Dominates4, Pareto4, designopt_rank_is_pareto4, wallclock_mono, qat_curve_antichain | `hagi/models/optimal_lm.py::SEQ_MAX_POS`, `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal`, `hagi/selfdev/unified.py::Unified._rho_free` | bytes: память активаций ограничена SEQ_MAX_POS = 32768 позиций (B·T); flops: в отчёте train_optimal (params, tokens, train_fwd_bwd); кривая QAT — Unified.choose_emb_rows2 (CE + λ·байты по числу строк словаря); Pareto4 как тип в коде отсутствует |
+| Hagi/Unified/Psi5Composition.lean: Ψ₅ = E + λ_B·B + λ_R·R, телескоп и anytime-граница по 5 осям | `hagi/selfdev/unified.py::Psi5Tracker.record`, `hagi/selfdev/unified.py::Psi5Tracker.LAM_R` (0.5), `hagi/selfdev/unified.py::ADMIT_MEM_COST` (0.1) | Ψ₅ после − Ψ₅ до: по книге 291 запись, slack = Ψ₅(s′) − Ψ₅(s) − λ_R·ε median +0.80; in_theorem (slack ≤ 0): 120 из 291 (41 %); d_psi median +1.42, потенциал убыл в 101 из 291 |
+| Hagi/Unified/BypassBoostCalib.lean: cp_eps_antitone_n, boostFor_antitone, cp_boost_le_fixed — калибровка буста байпаса по Clopper–Pearson | `hagi/models/optimal_lm.py::_cp_lower_success`, `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_rel`, `hagi/models/optimal_lm.py::BYPASS_DELTA` (0.05), `hagi/models/optimal_lm.py::_bypass_boost_default` | нижняя граница успеха — Clopper–Pearson (BetaInv), BYPASS_DELTA = 0.05; фиксированного eps = 1e-3 в коде нет: буст — формула β* по позиции |
 
 ## измерено — не принято (131)
 
@@ -403,7 +405,7 @@
 | 20ce–20cf, 21i–21o (Hagi/Contracts/TotalErrorMatrix, Hagi/Model/LawSpace, SmoothValConvex, SoftmaxRangeMajorant, TwoAdicInversion, Hagi/Optimization/IndivisibleSmooth.lean) | оставлено за флагами HAGI_QAT_CODED_* (0), ждут A/B | по пунктам 20ce–20cf, 21i–21o (строки выше): бюджет ошибки квантования — по операторной норме ε·√(mn) (HAGI_QAT_CODED_*; QAT за флагом); закон — отображение на всём домене (LawSpace, 21i: derive_data_tasks требует точности на всех наблюдениях — именно поэтому зашумлённые законы 21zq не находятся); SmoothValConvex (21j) и SoftmaxRangeMajorant (21o) — гарантированные шаги по сглаженной ценности и граница второй производной на отрезке шага: в коде — certified_step с EB-радиусом и Armijo-подбор (за флагом, 21zu), покоординатного спуска по ценности нет; TwoAdicInversion (21k) — 2-адическая инверсия для размера семейства законов: в коде не реализована (анализ законов — F₂-голосование 21zq); IndivisibleSmooth — ковариации планов (вес реплея HAGI_REPLAY_*): формального оптимума нет [в очереди ingest-A/B 18.12: стенд admission_21zz, 3 домена × 0/1, один снимок ed04e64aaf20] |
 | MixWeights (HAGI_MIX_W — вес нейрона в потере смеси при обучении; FREE — теория не выводит); MSA2Hierarchical (indexer/Main для HAGI-Opt) | оставлено за флагом: mixed_loss в train_optimal, дефолт HAGI_MIX_W=1.0 = чистая CE; до правки ветка при весе < 1 падала по размерностям (половинный батч) | смесь нейрон/символ в обучении теорией не выводится (FREE) и A/B не проверялась; MSA2Hierarchical — к optimal-модели не применимо |
 
-## не применимо (446)
+## не применимо (455)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -853,6 +855,16 @@
 | Hagi/Unified/LogitCert.lean: logitCE, logit_step_cert, logitStepCertExact — первый не-квадратичный инстанс certified-исчисления (логистическая голова) | в коде отсутствует: logitCE, logit_step_cert — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LiveDeltaCycle.lean: контракт аудита живых весов по динамическим характеристикам (сингулярный показатель якобиана, доля расширяющих направлений) | в коде отсутствует: LiveDelta, спектр Ляпунова, якобиан — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LoopInstances.lean: quadCert, quadDropPos — мост DescentCore → CertifiedLoop на квадратичной модели | в коде отсутствует: quadCert, quadE, DescentCoreQuad — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/Planar2D.lean: планарный 2D-предиктор (Paeth), нижняя и верхняя границы карты отказов | в коде отсутствует: Paeth, planar, c_2d_spatial — 0 вхождений в hagi/, scripts/; модель — байтовая, 1D |
+| Hagi/Unified/Distillation.lean: температурная дистилляция teacher → student (soft-метки, двухклассовое ядро) | в коде отсутствует: temperature, soft_label — 0 вхождений в hagi/, scripts/; semantic-дистилляция — hagi/base/embeddings.py::GemmaEmbedder, без температуры |
+| Hagi/Unified/MicroStepCert.lean: microstep_cert — сертификат микро-шага в GPM-подпространстве | в коде отсутствует: gpmOrth, MicroStepCert — 0 вхождений в hagi/, scripts/; GPM-ортогональность — HybridMuonAdamW._proj_out |
+| Hagi/Unified/LinkedQVec.lean: floor_preserved — качество как функция состояния | в коде отсутствует: LinkedQVec, qvec — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/FiniteMeasureBridge.lean: мост между конечными PMF и MeasureTheory | в коде отсутствует: FiniteMeasure, toMeasure — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/BellmanPlan.lean: bellmanV_le_rollout, exists_plan_eq, greedy_not_optimal — планирование по горизонту | в коде отсутствует: bellman, memoiz — 0 вхождений в hagi/, scripts/; выбор шага — жадный, 1 шаг |
+| Hagi/Unified/UnifiedCapstone.lean (именованная структура капстоуна, линии и LaneStatus), UnifiedCapstoneLedger.lean (ledger_chain_monotone, ledger_spend_le_total) | в коде отсутствует: UnifiedCapstone, alphaRem, LedgerRel, LaneStatus — 0 вхождений в hagi/, scripts/; δ-бюджет — spend_anytime, DELTA_TOTAL = 0.05 |
+| Hagi/Unified/HonestTransition.lean: спуск как доказанная связь, а не вычисляемый показатель | в коде отсутствует: HonestTransition — 0 вхождений в hagi/, scripts/; сертификат шага — certified_step по измеренному CE |
+| Hagi/Unified/CountableStitching.lean: счётная сшивка e-процессов | в коде отсутствует: CountableStitching, e-process — 0 вхождений в hagi/, scripts/ |
+
 
 
 
