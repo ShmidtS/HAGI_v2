@@ -3,9 +3,9 @@
 Живой путь — то, что исполняет рабочий цикл (`scripts/neuro_symbolic_cycle.py`: `HagiOptimalLM` через `hagi/selfdev/unified.py::Unified.ingest` и символьная половина — инвентор, ANF, процессор).
 Столбцы: «Пункт теории» — что сверяется; «Код» — в «в коде» якоря `файл::имя` (заполнен всегда); в «измерено — не принято» — коммит замера/удаления либо причина, почему код оставлен; «Статус» — суть без повторения путей. В «не применимо» столбца «Код» нет.
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
-Переизмерение 18.12 на снимке книги ed04e64aaf20: все якоря проверены по HEAD (сводка в разделе «измерено — не принято»).
 
-## в коде (344)
+
+## в коде (352)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -359,6 +359,8 @@
 | Модель lm.py (ARCH = hnet): TRAIN_BATCH, TRAIN_LR; резервный путь обучения тела | `hagi/base/config.py::TRAIN_BATCH` (64), `hagi/base/config.py::TRAIN_LR` (0.001), `hagi/base/config.py::STATE_FORMAT` (hagi-state), `hagi/models/lm.py` (HAGI_HIDDEN = 48, HAGI_HEADS = 2) | живой путь — Unified.ARCH = optimal; train_guarded читает config.TRAIN_LR / TRAIN_BATCH |
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
+| O77 / 21zz-R: коллапс скрытого состояния ствола (erank 2.8 / 336, топ-10 = 93 %); просьба — ковариационный регуляризатор λ·(−log det C) | `hagi/models/optimal_lm.py::grow_width`, `hagi/models/optimal_lm.py::HagiOptimalLM._rms`, `hagi/models/optimal_lm.py::HagiOptimalLM.g_loc`, `hagi/models/optimal_lm.py::GROW_EPS` (0.001), `tests/test_grow_width_gloc.py` | перезамер 18.12 (снимок _sandbox_cap, 39 доменов): erank hidden 2.6 из 328, топ-10 0.93, 1-е направление 0.61, randn 143 / 0.12. Причина СТРУКТУРНАЯ, не регуляризация: emb — живые оси 0..23 подряд, оси 24+ std = 0; g_loc — ненулевых 24 из 328; W_loc выходные оси 24+ std = 0.0000; градиент emb по осям 24+ = 0.000e+00 (grow_width расширяла нулями: нулевая ось g_loc в RMSNorm входа глушит сигнал и градиент). Регуляризатор JEPA не помог бы — градиент туда не течёт. Исправление 5e2aef8: новые оси g_* — нейтральный масштаб, новые столбцы W_loc — ε/√d0; после роста grad emb новых осей 2.2e-4..2.8e-4; CE живой книги (12 доменов, хвост 8192 Б): Δ median −0.00006, max +0.00032. Существующие мёртвые оси книги этим не оживляются — нужен следующий grow_width или реинициализация |
+| Hagi/Unified/TailGate.lean (дополнение к строке выше): решение хвостового гейта для отклонённого приёма | `hagi/selfdev/unified.py::_neg_save`, `hagi/selfdev/unified.py::Unified.ingest` | отклонённый домен в книгу не пишется (запись — только в negative-реестр); tail_worst (beyond, harm, name, n) перенесён в запись unified_negative.json (6416c27). Первой записи с tail_worst ещё нет |
 
 ## измерено — не принято (131)
 
@@ -999,34 +1001,4 @@
 | Hagi/Autonomy/TTTMatrixStability, Hagi/Growth/PlasticityLedger, Hagi/Information/LabelCache, Hagi/Semantics/XorConjugate, Hagi/Ensemble/CenteredGap, Hagi/Challenge/MasterChallengeV3, Hagi/Runtime/TwoCutoffAccum, Hagi/Runtime/ControllerGates | в коде отсутствует: TTTMatrix, PlasticityLedger, LabelCache, XorConjugate, ControllerGates — 0 вхождений в hagi/, scripts/ |
 | Hagi/System (GrowthAdapter, GrowthStateViews, UnifiedStep, GrowthStateRecompute), Hagi/Architecture (OrthoInjection, SpaceDecoupling) | в коде отсутствует: GrowthState, UnifiedStep — 0 вхождений в hagi/, scripts/; рост — Unified._maybe_grow, волокно — CortexFiber |
 | scripts/*.lean (AllAxiomCheck, NamePool, TrivialLint, inventory) | служебные файлы сборки Lean, теорем нет |
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
