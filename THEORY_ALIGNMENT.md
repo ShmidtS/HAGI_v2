@@ -12,7 +12,7 @@
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (258)
+## в коде (260)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -274,6 +274,8 @@
 | Hagi/Unified/DeltaChannel.lean: toCertStepGenDelta — канал с реальным δ (α гейта), остаток δ-бюджета deltaLevel = αrem | `hagi/core/memory/audit.py::spend_anytime`, `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` | расход α на каждый принятый шаг, бюджет DELTA_TOTAL = 0.05; alphaRem как поле состояния в коде отсутствует |
 | Hagi/Unified/EmpiricalPremises.lean: единый реестр эмпирических посылок (гладкость L, шаг η, шум) и монитор holds | `hagi/models/optimal_lm.py::cert_check` | cert_check — проверка посылок в рантайме, 25 вызовов в optimal_lm.py (gdn_nonexpansive, psi5.lam_r_ge_half, hedge.eta_clip_le_half и др.); единой структуры реестра нет |
 | Hagi/Unified/DerivAlong.lean: LipEnergy — посылка h_emp_lip (энергия κ-Липшицева) из градиентной модели: κ = sup‖∇E‖ | `hagi/models/optimal_lm.py::_secant_min_step`, `hagi/models/optimal_lm.py::MUON_L_MIN_STEP` (1e-4), `hagi/models/optimal_lm.py::MUON_L_CAP` (1000.0), `hagi/models/optimal_lm.py::MUON_KAPPA_L` (2.0) | гладкость в коде — секущая L̂ = ‖g‖/‖Δθ‖ по шагам: минимальный шаг 1e-4, потолок 1000.0, запас κ_L = 2.0; sup‖∇E‖ по пространству не измеряется |
+| Hagi/Unified/Psi4Composition.lean: Ψ₄ = E + λ_m‖m‖² + λ_B·B + λ_F·F — четырёхосевой потенциал, телескоп и anytime-граница | `hagi/selfdev/unified.py::Psi5Tracker.record`, `hagi/selfdev/unified.py::ADMIT_MEM_COST` (0.1) | в коде Ψ₅ = Ψ₄ + λ_R·R с λ_m = λ_F = 0 (ось момента и стоимость шага отдельно не измеряются: δB по параметрам блока несёт память и стоимость); замер — в строке Psi5Composition |
+| Hagi/Unified/ParetoExecution/Selection.lean (конечный контроллер: feasible = safe ∧ memory ≤ M ∧ operations ≤ C, реальный step), Trajectory.lean (робастные траектории со свежими оценками), Controller.lean (ParetoLogit) | `hagi/selfdev/unified.py::Unified._maybe_widen`, `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/selfdev/unified.py::Unified.ADAPTER_RANKS`, `hagi/selfdev/unified.py::Unified._gpm_protect_candidates` | кандидаты — ранги ADAPTER_RANKS = (1, 2, 4); допустимость — admissionMargin = gain − margin − λ_M·mem > 0 с правом вето опоры; память — WIDEN_MAX_DIM = 0 (без потолка), MAX_BLOCKS = 0; тип ParetoExecution / safeCandidates / ParetoLogit в коде отсутствует |
 
 ## измерено — не принято (131)
 
@@ -876,6 +878,7 @@
 | Hagi/Unified/DescentCoreDiag.lean: диагональная квадратичная цель E = ½Σaᵢ(wᵢ − yᵢ)², гладкость L = max aᵢ | в коде отсутствует: DescentCoreDiag — 0 вхождений в hagi/, scripts/; модельный инстанс теории |
 | Hagi/Unified/MachineProto.lean: MeasureProto, ProtoTrajectory, FsGate — протоколы эталонной машины | в коде отсутствует: MachineProto, MeasureProto, FsGate — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/QuadMachine.lean: QuadUnify, QuadGate, QuadTrajectory, QuadBudget — эталонная квадр-машина | в коде отсутствует: QuadMachine, QuadUnify, QuadBudget — 0 вхождений в hagi/, scripts/ |
+
 
 
 
