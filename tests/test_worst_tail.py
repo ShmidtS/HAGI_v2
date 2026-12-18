@@ -34,6 +34,7 @@ def test_tail_harm_of_non_worst_domain_rolls_back(monkeypatch):  # O58 (б): х�
     post = [_vec(240, 1.0), _vec(240, 3.0), _vec(240, 1.05), _vec(240, 0.98)]; monkeypatch.setattr(U.Unified, "_tail_vec", lambda self, n: post)  # «после»: хвост ns_2 +2.0
     d = u._tail_worst_exceeds()  # решение
     assert d["beyond"] and d["name"] == "ns_2" and d["n"] == 240 and d["harm"] > 1.5  # доказанный вред хвосту — откат
+    assert d["n_dom"] == 4 and 0.0 <= d["median"] < 0.2  # медиана вреда по панели мала при худшем > 1.5: средний гейт (O76) такой случай не видит — в записи tail_worst хранятся median и n_dom
 
 
 def test_tail_gate_blind_to_seen_only_harm(monkeypatch):  # вред в виденном, хвост цел — хвостовой гейт не мешает
@@ -43,6 +44,7 @@ def test_tail_gate_blind_to_seen_only_harm(monkeypatch):  # вред в виде
     post = [_vec(240, 1.1), _vec(240, 0.9)]; monkeypatch.setattr(U.Unified, "_tail_vec", lambda self, n: post)  # «после»: в пределах шума
     d = u._tail_worst_exceeds()  # решение
     assert not d["beyond"] and d["n_dom"] == 2  # не доказан — решает worst-гейт виденного
+    assert d["median"] is not None and abs(d["median"]) < 0.15  # медиана по двум доменам — в пределах шума
 
 
 def test_tail_gate_off_is_previous_behaviour(monkeypatch):  # выключен — не судит
