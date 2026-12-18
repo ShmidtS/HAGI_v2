@@ -845,6 +845,9 @@ class Unified:
         merge = self._merge_small_domains() if (self.MERGE and self.MERGE_EVERY > 0 and self._shrink_i % self.MERGE_EVERY == 0) else {"status": "SKIP", "reason": "off"}  # слияние мелких доменов (везде: и при откате — книга та же)
         entry["merge"] = merge  # итог слияния
         shrink = self._maybe_shrink(source) if (not rolled_back and self.SHRINK and (self._shrink_i - 1) % self.SHRINK_EVERY == 0) else {"status": "SKIP", "reason": "every"}  # самооптимизация размера: исключить блок роста, если экономия параметров окупает сертифицированный проигрыш CE
+        _trunk_ok = (not rolled_back) and (entry.get("accept_via") == "trunk")  # приём обучал ствол: активации h сдвинулись — волокна банка могли сломаться (O34/21zz-N)
+        fiber_prune = self._prune_fiber_bank() if _trunk_ok else {"status": "SKIP", "reason": "no trunk step"}  # обслуживание банка — только после trunk-приёма: при adapter/fiber/rollback-приёмах волокна не меняются вообще (O37: выигрыши совпадают до 4 знака)
+        entry["fiber_prune"] = fiber_prune  # итог чистки банка (O34)
         fiber_top = self._fiber_top_victims() if (self.FIBER_TOP > 0 and self._shrink_i % self.FIBER_TOP_EVERY == 0) else {"status": "SKIP"}  # O28: волокна топ-жертв — улучшение CE доменов (Σ 27 nat на 19), не защита (O30)
         entry["shrink"] = shrink  # итог сокращения
         if fiber_top.get("status") == "RAN": entry["fiber_top"] = fiber_top  # итог прохода волокон топ-жертв (O28)
@@ -2765,6 +2768,37 @@ class Unified:
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
         out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
         return True  # волокно отозвано
+
+    def _prune_fiber_bank(self, max_fibers: int = 64, tail_bytes: int = 16384) -> dict:  # O34: чистка банка — волокно привязано к активациям ствола, после дрейфа оно вредит
+        """Каждое волокно банка меряется на хвосте (последние tail_bytes байтов) своего домена: вред = CE(ствол + волокно) − CE(ствола)
+        по окнам 64; доказанный вред (mean − r > 0, тот же критерий, что у _revoke_harmful_fiber) → отзыв. Домен не трогается:
+        на живом пути ingest его CE считается стволом (волокно — только при accept_via == "fiber", те отзываются в гейте).
+        Зачем: вредное волокно раздувает K селектора _route_fiber (порог окна 4·ln K / G²) и объём чекпоинта. Возвращает итог."""
+        from hagi.models.optimal_lm import eval_with_fiber  # CE ствола с волокном и без
+        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница вреда
+        fibs = getattr(self, "fibers", None) or {}  # банк
+        names = [nm for nm in fibs if nm in self.domains and (self.domains[nm] or {}).get("accept_via") != "fiber"]  # волокна вне гейта отзыва
+        names.sort(key=lambda nm: str((self.domains[nm] or {}).get("trained_at") or ""))  # старые первыми: вред растёт с возрастом
+        res = {"status": "RAN", "fibers_rechecked": 0, "fibers_removed": 0, "harm_median": None, "before": len(fibs)}; harms: list = []  # итог
+        for nm in names[:max_fibers]:  # не более max_fibers за проход
+            data = self._domain_bytes(nm, self.domains[nm])  # байты домена
+            if len(data) < 8192:  # коротко
+                continue  # не меряем
+            tail = data[-tail_bytes:]  # хвост
+            try:  # прогон ствола с волокном и без (форма волокна может не совпасть со стволом после роста)
+                wo = np.asarray(eval_with_fiber(self.model, tail, None, window=64), dtype=np.float64); wf = np.asarray(eval_with_fiber(self.model, tail, fibs[nm], window=64), dtype=np.float64)  # CE по окнам
+            except Exception as ex:  # форма/устройство не совпали — волокну не место в банке
+                wf = wo = None; res.setdefault("errors", 0); res["errors"] += 1; (self.domains[nm])["fiber_pruned"] = {"error": repr(ex)[:80]}  # диагностика
+            if wo is None or len(wo) < 32 or len(wo) != len(wf):  # окон мало
+                if wo is None: fibs.pop(nm, None); res["fibers_removed"] += 1  # сломанное волокно — удалить
+                continue  # следующее
+            d = wf - wo; r, _ = paired_margin_eb_clipped(d, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница вреда
+            harms.append(float(d.mean())); res["fibers_rechecked"] += 1  # учёт
+            if float(d.mean()) - r > 0.0:  # вред доказан
+                fibs.pop(nm, None); res["fibers_removed"] += 1  # отзыв: в книге только метаданные
+                self.domains[nm]["fiber_pruned"] = {"harm": round(float(d.mean()), 4), "lcb": round(float(d.mean() - r), 4), "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # диагностика
+        res["harm_median"] = round(float(np.median(harms)), 4) if harms else None; res["after"] = len(fibs)  # итог
+        return res  # журнал приёма
 
     def _revoke_harmful_fiber(self, name: str, ce_trunk: np.ndarray, ce_fib: np.ndarray) -> bool:  # отзыв волокна при откате, которое вредит своему домену после дрейфа ствола (TO-CODE 220b)
         from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница с клипом (как у отзыва адаптера)
