@@ -12,7 +12,7 @@
 | Резидент hagi_daemon (порт), загрузчик feed_all_c (SKIP_DIRS) | `scripts/hagi_daemon.py::PORT` (8765), `scripts/feed_all_c.py` (HAGI_FEED_SKIP) | PORT = 8765; цикл импортирует из feed_all_c CHUNK_TARGET, iter_files, load_state, save_state, sample_bytes |
 | Hagi/Unified/TailGate.lean: tailMean, max_le_imp_mean_le (наихудший ⇒ среднее), mean_le_not_imp_max_le (среднее не влечёт наихудшего), harm_split_checked, worst_gate_skipped_not_imp_mean, knowledge_budget_unlearned, knowledge_loss_eq_ce_growth, unlearned_loss_le, unlearned_ce_growth_le, unlearned_ce_growth_unbounded, acceptRate, rollbacks_per_accept, rollback_share_after, time_saved_eq, streak_prob_le_exp, uniform_gate_mean_eq, uniform_gate_threshold, adaptive_tol_balance | `hagi/selfdev/unified.py::Unified._tail_mean`, `hagi/selfdev/unified.py::TAIL_MEAN_SLACK`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK`, `hagi/selfdev/unified.py::Unified._tail_worst_exceeds`, `hagi/selfdev/unified.py::Unified.TAIL_WORST_TOL` | средний хвостовой гейт выключен (TAIL_MEAN_SLACK = inf), судит наихудший: WORST_TOL_ROLLBACK = 0.25 по виденному, TAIL_WORST_TOL = 0.5 по хвостам. По книге 1782 приёма, откатов 1110 (p = 0.623). acceptRate, rollbackTimeShare, time_saved_eq, retrain_breakeven в коде не реализованы; время приёма в timing есть у 36 записей из 1782 |
 
-## в коде (266)
+## в коде (269)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -282,6 +282,9 @@
 | Hagi/Unified/CommitGate.lean: инвариант ветвления — продуктивность шага как решаемое неравенство | `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified._maybe_grow` | COMMIT / ROLLBACK / RETRY в ingest; продуктивность — admissionMargin > 0 и worst-гейт |
 | Hagi/Unified/CertifiedStepPotential.lean: мост certified_step → закон потенциала | `hagi/models/optimal_lm.py::certified_step`, `hagi/selfdev/unified.py::Unified._maybe_grow` | certified_step вызывается из _maybe_grow; потенциал — Psi5Tracker |
 | Hagi/Unified/PotentialLaw.lean: единый закон принятия изменений (potential_descent) | `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified.Psi5Tracker.record` | принятие = worst-гейт + ANCHOR + psi5; по книге slack ≤ 0 в 120 из 291 |
+| Hagi/Unified/BypassBoost.lean: prob_S_boost, boost_for_target (β* = ln(ε·Z_¬S/((1−ε)·Z_S))), boost_nonneg_iff, prob_S_strictMono — маржинальный буст логита словаря вместо константы | `hagi/models/optimal_lm.py::_bypass_boost_default`, `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_apply` | по умолчанию HAGI_BYPASS_BOOST пуст → −1 → формула β* по позиции; константа 8 (о ней говорит докстринг Lean) — только при заданном HAGI_BYPASS_BOOST |
+| Hagi/Unified/CertifiedLoop.lean: certified_loop — капстон: конечная цепочка сертифицированных шагов даёт кумулятивный спуск ≥ суммы сертификатов, невозрастание бюджета | `hagi/models/optimal_lm.py::certified_step`, `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified.Psi5Tracker.record`, `hagi/core/memory/audit.py::spend_anytime` | шаг — certified_step, приём — ingest (worst-гейт, якорь, psi5), бюджет — spend_anytime; канонических типов CanonicalParams / MeasuredState в коде нет |
+| Hagi/Unified/IdealModel.lean: Axes (качество, риск, байты), Dominates, Pareto — только определения | `hagi/models/optimal_lm.py::SEQ_MAX_POS`, `hagi/selfdev/unified.py::Unified._rho_free` | носитель — оси bytes (SEQ_MAX_POS) и качества (CE); типа Pareto в коде нет |
 
 ## измерено — не принято (131)
 
@@ -890,6 +893,7 @@
 | Hagi/Unified/CostComposition.lean (MoD × SWA), CostCompositionThree.lean (× GQA) | в коде отсутствует: MoD, SWA, GQA — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/DescentCore.lean, DescentCoreQuad.lean (квадратичная модель цели, quadE, L = 1) | в коде отсутствует: DescentCore, quadE — 0 вхождений в hagi/, scripts/; модельный инстанс теории |
 | Hagi/Unified/CandidateConfig.lean: замкнутый вывод конфигурации (все параметры вычисляются) | в коде отсутствует: CandidateConfig — 0 вхождений в hagi/, scripts/; конфигурация — константы HAGI_* и evolve.current() |
+
 
 
 
