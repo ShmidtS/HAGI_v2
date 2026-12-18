@@ -32,11 +32,11 @@ def test_step_never_right_of_certified_edge():  # шаг — не правее �
     for seed in range(4):  # случаи
         m, X, y, blk = _case(seed)  # случай
         for _ in range(6):  # прогрев блока
-            M._CERT_VIOLATIONS.clear()  # журнал этого шага
+            M._CERT_VIOLATIONS.clear(); M._CERT_SOFT.clear()  # журналы этого шага (жёсткий и мягкий — argmin за краем с ba5875a мягкое)
             r = M.certified_step(m, m.logits, blk, X, y)  # шаг
             if r.get("hold"): continue  # шага нет
             steps += 1  # шаг сделан
-            beyond += any(v["cert"] == "certified_step.argmin_beyond_cert" for v in M._CERT_VIOLATIONS)  # аргмин был правее — шаг обрезан
+            beyond += any(v["cert"] == "certified_step.argmin_beyond_cert" for v in M._CERT_VIOLATIONS + M._CERT_SOFT)  # аргмин был правее — шаг обрезан
             unguaranteed += not (0.0 < r["step_efficiency"] <= 1.0 + 1e-9)  # шаг без гарантии
     assert steps > 0 and beyond > 0, "ни на одном шаге аргмин не оказался правее края — проверка ничего не проверяет"  # случай встречается
     assert unguaranteed == 0  # каждый шаг — с гарантией (эффективность в (0, 1])
