@@ -642,6 +642,9 @@ class HagiOptimalLM:
         self.W_gate, self.W_up, self.W_down = p((d, hidden), 0.08), p((d, hidden), 0.08), p((hidden, d), 0.04)  # SwiGLU-блок
         self.g_out = t.nn.Parameter(t.ones(d)); self.out_scale = t.nn.Parameter(t.tensor([1.0]))  # масштаб выхода
         self.b_out = t.nn.Parameter(t.zeros(self.VOCAB))  # смещение логитов
+        NL_HEAD_RANK = int(os.environ.get("HAGI_NL_HEAD_RANK", "8"))  # ранг общей нелинейной головки (21zz-O)
+        _gA = t.Generator().manual_seed(seed + 711)  # зерно головки
+        self.nl_A = t.nn.Parameter(t.randn((d, NL_HEAD_RANK), generator=_gA) * 0.05); self.nl_B = t.nn.Parameter(t.zeros((NL_HEAD_RANK, d)))  # общая головка h + silu(h·A)·B перед проекцией (21zz-O/O41): B = 0 ⇒ тождество (zero_init_orthoFiber_identity), A — малая случайная (обе нулевые — мёртвая точка: градиент по A идёт через B = 0); обучаются со стволом при HAGI_NL_HEAD=1
         self.blocks: list[tuple[t.nn.Parameter, t.nn.Parameter, t.nn.Parameter]] = []  # дополнительные SwiGLU-блоки (рост глубины)
         self.active_adapter: tuple[t.Tensor, t.Tensor, t.Tensor] | None = None  # активный доменный адаптер (A, B, масштаб)
         self.spike_k: float | None = _spike_k_default()  # порог спайкинга входа SwiGLU (средний модуль / k); None — выключен
@@ -662,7 +665,7 @@ class HagiOptimalLM:
         mats = [self.W_loc, self.W_bi, self.W_gq, self.W_gk, self.W_gv, self.W_go,  # матрицы
                 self.W_alpha, self.W_beta, self.W_gate, self.W_up, self.W_down]  # продолжение списка
         vecs = [self.emb, self.w_lag, self.g_loc, self.E_bi, self.w_sc, self.b_alpha, self.b_beta,  # векторы и таблицы
-                self.g_mlp, self.g_out, self.out_scale, self.b_out]  # продолжение списка
+                self.g_mlp, self.g_out, self.out_scale, self.b_out, self.nl_A, self.nl_B]  # продолжение списка (nl_A, nl_B — общая нелинейная головка, AdamW)
         if self.use_gdn_norm:  # нормировки
             vecs.append(self.g_gdn1)  # уровень 1
         if self.use_bigram_logit_skip:  # скип
@@ -793,7 +796,7 @@ class HagiOptimalLM:
         h_out = self._rms(self.forward_hidden(ctx), self.g_out)  # скрытое последней позиции
         h_out = self._apply_adapter(h_out)  # адаптер домена
         h_last = h_out[:, -1, :]  # последняя позиция
-        lg = (h_last @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги
+        lg = (self._head(h_last) @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги
         if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
             lg = lg + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device))[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
         if self.use_bigram_logit_skip:  # скип
@@ -804,7 +807,7 @@ class HagiOptimalLM:
 
     def logits_with(self, ctx: t.Tensor, At: t.Tensor, Bt: t.Tensor) -> t.Tensor:  # логиты с явной парой адаптера
         h_out = self._rms(self.forward_hidden(ctx), self.g_out)[:, -1, :]  # скрытое последней позиции
-        lg = ((h_out + (h_out @ At.T) @ Bt.T) @ self.emb.T) * self.out_scale + self.b_out  # с адаптером
+        lg = (self._head(h_out + (h_out @ At.T) @ Bt.T) @ self.emb.T) * self.out_scale + self.b_out  # с адаптером
         if self.use_bigram_logit_skip:  # скип
             lg = lg + self.B_u[ctx[:, -1]] @ self.B_v  # добавить
         return lg  # логиты
@@ -863,6 +866,12 @@ class HagiOptimalLM:
     def params(self) -> list[t.nn.Parameter]:  # все параметры
         m, v = self.matrix_and_vec_params()  # группы
         return m + v  # одним списком
+
+    NL_HEAD = int(os.environ.get("HAGI_NL_HEAD", "0"))  # 1 — общая нелинейная головка перед выходной проекцией (21zz-O/O41); 0 — линейная головка, как прежде
+    def _head(self, h: t.Tensor) -> t.Tensor:  # h перед проекцией embᵀ: h + silu(h·A)·B при HAGI_NL_HEAD=1, иначе h (без вычислений)
+        """Общая нелинейная головка (21zz-O): волокно O28–O40 есть silu(h·A)·B перед проекцией, но по доменам и с обслуживанием;
+        здесь A, B общие и обучаются вместе со стволом (без дрейфа). B = 0 ⇒ тождество (zero_init_orthoFiber_identity)."""
+        return (h + t.nn.functional.silu(h @ self.nl_A) @ self.nl_B) if self.NL_HEAD else h  # нелинейность только по флагу
 
     def _rms(self, x: t.Tensor, g: t.Tensor) -> t.Tensor:  # RMSNorm с eps модели (все нормировки модели идут через неё)
         """Нормировка с eps ИМЕННО этой модели. После точного роста ширины grow_width умножает rms_eps на d0/d1
@@ -1228,7 +1237,7 @@ class HagiOptimalLM:
             return t.cat([self.forward_seq(x_seq[i0:i0 + SEQ_MAX_POS // x_seq.shape[1]]) for i0 in range(0, x_seq.shape[0], SEQ_MAX_POS // x_seq.shape[1])], dim=0)  # чанки по строкам
         h_out = self._rms(self.forward_hidden(x_seq, capture=capture, state=state), self.g_out)  # нормированный выход (словарь захвата передаётся внутрь)
         if capture is not None: capture[-1] = h_out.detach().reshape(-1, self.dim)  # вход softmax-головы emb (правое подпространство)
-        lg = (h_out @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
+        lg = (self._head(h_out) @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги: выходная проекция = embᵀ
         cert_check(LOGIT_CLIP >= 20.0, "logit.clip_ge_20", f"clip={LOGIT_CLIP}")  # клип выше рабочего диапазона логитов
         # Клип — ОТНОСИТЕЛЬНЫЙ: ограничивается зазор до максимума строки (lg_max − lg <= LOGIT_CLIP), а не модуль логита.
         # Абсолютный клип ±C ломал вывод на рабочей книге: смещения b_out достигают −272 нат (PriorInit + обучение),
@@ -1624,6 +1633,7 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
         model.blocks = [(t.nn.Parameter(e2(Wg, d1, Wg.shape[1])), t.nn.Parameter(e2(Wu, d1, Wu.shape[1])), t.nn.Parameter(e2(Wd, Wd.shape[0], d1))) for Wg, Wu, Wd in model.blocks]  # блоки — нулями
         if model.active_adapter is not None:  # адаптер — нулями вниз
             A, B_adp, s_ = model.active_adapter; model.active_adapter = (e2(A, d1, A.shape[1]), B_adp, s_)  # расширить
+        if hasattr(model, "nl_A"): model.nl_A = t.nn.Parameter(e2(model.nl_A, d1, model.nl_A.shape[1])); model.nl_B = t.nn.Parameter(e2(model.nl_B, model.nl_B.shape[0], d1))  # общая нелинейная головка: вход — нулевые строки, выход — нулевые столбцы (h + silu(h·A)·B не меняется)
         model.dim = d1  # новая ширина
         # SemCache: старые ключи дополнены нулями до новой ширины — косинус инвариантен (SemCache.cosSim_zeroPad_invariant),
         # иначе память с ключами dim0 несовместима с новыми состояниями dim1.
@@ -1831,7 +1841,7 @@ def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None
     x = t.as_tensor(arr[:-1], dtype=t.long, device=model.device)[None]; y = t.as_tensor(arr[1:], dtype=t.long, device=model.device)  # вход и цели
     with t.no_grad():  # без графа
         h = model._rms(model.forward_hidden(x), model.g_out)  # скрытое
-        lg = (h @ model.emb.T) * model.out_scale + model.b_out  # логиты ствола
+        lg = (model._head(h) @ model.emb.T) * model.out_scale + model.b_out  # логиты ствола
         if model.use_bigram_logit_skip: lg = lg + model.B_u[x] @ model.B_v  # скип
         if fib is not None: lg = lg + fib.logits_delta(h, x)  # волокно
         _ce = t.nn.functional.cross_entropy(lg.reshape(-1, 256), y.reshape(-1), reduction="none")  # CE по позициям
@@ -2200,7 +2210,7 @@ class StreamState:
             h_out = m._rms(h, m.g_out)  # выходное скрытое
             self.h_out = h_out.detach().float().cpu()  # выходное скрытое позиции (ключ семантической памяти)
             h_out = m._apply_adapter(h_out[None])[0]  # доменный адаптер, если задан
-            lg = (h_out @ m.emb.T) * m.out_scale + m.b_out  # логиты
+            lg = (m._head(h_out) @ m.emb.T) * m.out_scale + m.b_out  # логиты
             if m.use_bigram_logit_skip:  # скип
                 lg = lg + m.B_u[b] @ m.B_v  # по текущему байту
             fib = getattr(m, "active_fiber", None)  # волокно домена
@@ -2282,7 +2292,7 @@ class StreamState:
             for Wg, Wu, Wd in m.blocks: h = h + swiglu(m._spike(m._rms(h, m.g_mlp)), Wg, Wu, Wd)  # дополнительные блоки
             h_out = m._rms(h, m.g_out)  # выходное скрытое
             self.s_hout.copy_(h_out)  # выходное скрытое на устройстве (ключ семантической памяти); .cpu() — по требованию, вне graph
-            self.s_lg.copy_((h_out @ m.emb.T) * m.out_scale + m.b_out)  # логиты на место
+            self.s_lg.copy_((m._head(h_out) @ m.emb.T) * m.out_scale + m.b_out)  # логиты на место
             if m.use_bigram_logit_skip: self.s_lg.add_(t.index_select(m.B_u, 0, b.reshape(1)).squeeze(0) @ m.B_v)  # скип биграмм
             self.s_pos += 1  # счётчик шагов
 
