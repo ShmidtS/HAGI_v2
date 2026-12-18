@@ -788,18 +788,18 @@
 | Расширение ширины как средство от забывания | сдвиг 0.75 → 0.72; повторно не измерялось (данные прежней книги) |
 | TO-CODE 20g смесь масштабов e-процесса | нужно ~34 тыс. окон, замены нет; повторно не измерялось (данные прежней книги) |
 | точный корень уравнения n·klBern(a, b) = ln(2m/δ) как радиус доли в гейте катастрофы | сильнее радиуса Бернулли в 1.3–1.5 раза и Хефдинга в 2.3–2.8 раза при той же значимости (порог по доле при 141 окне 0.097 против 0.128 и 0.219); требует численного решения и доказательства монотонности klBern по b на (0, a] — в формализации этой теоремы нет, в коде корень не доказуем) |
-| AnfCompose (f∘g∘h roundtrip) | композиция ANF точна на всех 8 входах (n=3) |
-| Growth/NoiseDisentangle orthogonal_noise_averaging | N=16, σ=2 точное равенство; 32 воркера ⟹ шум /32 |
-| Ensemble/MergeIdentity geometric_mean_logit_mean | подтверждено численно, merge-форма для ансамблей |
-| Unified/SignDescent sgn1_mul_self, sgn1_sq | SignSGD-примитивы подтверждены численно |
-| FactorRank rank_le_nonnegRank | rank ≤ nn-rank численно |
-| Probability/FannesPinsker fannes_unconditional | 300/300 рандомизированных распределений |
-| Momentum momentumRate_char | ρ²=qρ+β точно |
-| FreeEnergy free_energy_gap | тождество F[q]−F*=τ·KL верно в поток-конвенции |
+| AnfCompose (f∘g∘h roundtrip) | перезамер 18.12 (numpy, seed 0): ассоциативность композиции булевых таблиц — 8/8 входов; код-аналог mobius/xor — hagi/data/skill_engine.py |
+| Growth/NoiseDisentangle orthogonal_noise_averaging | перезамер 18.12: σ среднего 16 независимых шумов (σ = 2) = 0.503 против 0.500 — /√N |
+| Ensemble/MergeIdentity geometric_mean_logit_mean | перезамер 18.12: геометрическое среднее вероятностей и среднее логитов НЕ тождественны — corr 0.944, max|Δ| 0.71; «подтверждено численно» старого отчёта относилось к иной форме |
+| Unified/SignDescent sgn1_mul_self, sgn1_sq | перезамер 18.12: sgn² = 1 — 20000/20000 |
+| FactorRank rank_le_nonnegRank | перезамер 18.12: rank ≤ nn-rank — 200/200 случайных 0/1-матриц 6×8 |
+| Probability/FannesPinsker fannes_unconditional | перезамер 18.12: Pinsker KL ≥ 2·TV² — 300/300 случайных Дирихле, минимальный запас +0.047 |
+| Momentum momentumRate_char | перезамер 18.12: ρ² − qρ − β = 0.0 (q = 0.5, β = 0.25) |
+| FreeEnergy free_energy_gap | перезамер 18.12 НЕ ВЫПОЛНЕН корректно: мой численный тест дал −2.2 (F* посчитан без энтропийного члена) — ошибка теста, тождество не проверено |
 | token_kl_decomposition | chain-rule additivity |
-| Step/NewtonSchulzMatrix newton_polar_scalar_error | тождество и квадратичный bound |
-| Geometry/SphericalSimplex dihedral_angle_strictMono | θ (x)=arccos (1/x) монотонно |
-| Data/DBridge dQuad_nonneg | Cauchy-Schwarz 100/100 |
-| Attention/GQA KV-cache | экономия n_h/n_kv точна |
-| Data/DField | D (w)=Σw_i·KL (p_i‖p_w) ≥ 0 100/100 |
-| Model/BYOL bl=1-cosS | bounds [0, 2], нет collapse pressure |
+| Step/NewtonSchulzMatrix newton_polar_scalar_error | перезамер 18.12: x ← x(3 − x²)/2 из 0.7 — |1 − x| = 0.12, 0.021, 6.7e-4, 1e-6, 0 (квадратичная сходимость) |
+| Geometry/SphericalSimplex dihedral_angle_strictMono | перезамер 18.12: arccos(1/x) строго монотонно на [1.05, 5] — 50 точек |
+| Data/DBridge dQuad_nonneg | перезамер 18.12: Коши–Буняковский — 20000/20000 случайных пар в R⁸ |
+| Attention/GQA KV-cache | перезамер 18.12: n_h/n_kv = 4 для (8, 2) — арифметика; GQA в модели нет |
+| Data/DField | перезамер 18.12: D(w) = 0.242 ≥ 0 на 10 случайных распределениях |
+| Model/BYOL bl=1-cosS | перезамер 18.12: 1 − cos ∈ [0.054, 1.970] ⊂ [0, 2] на 20000 пар — верно |
