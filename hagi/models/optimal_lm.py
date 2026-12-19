@@ -234,6 +234,7 @@ HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.envi
 MUON_L_MIN_STEP = float(os.environ.get("HAGI_MUON_L_MIN_STEP", "1e-4"))  # минимальный ‖Δθ‖ для оценки секущей гладкости (меньше — шум float32)
 MUON_L_CAP = float(os.environ.get("HAGI_MUON_L_CAP", "1000.0"))  # потолок L̂ на секущую (‖g‖/‖Δθ‖ при малом шаге численно неограничен)
 MUON_KAPPA = float(os.environ.get("HAGI_MUON_KAPPA", "0.5"))  # порог сброса момента: μ⟨buf,g⟩ < −(1−κ)‖g‖²; κ=0.5 ⇒ несброшенный момент даёт gain ≥ ‖g‖²/2 (momentum_gain_kappa; прежний κ=1)
+ADAM_B1 = 0.9  # первый момент AdamW векторов: шаг после исчезновения градиента масштабируется (ADAM_B1/sqrt(beta2))^t — ограничен <=> ADAM_B1^2 <= beta2 (O92, dual_adam_bounded_iff)
 MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас к L̂ (секущие ≤ L — нижняя оценка гладкости; secant_le_smooth)
 MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
 DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
@@ -379,6 +380,7 @@ class HybridMuonAdamW:
                  lr_muon: float = 0.03, lr_adam: float = 5e-3, momentum: float = 0.9,  # шаги и момент
                  wd: float = 1e-4, ns_iters: int = 5, beta2: float = 0.999) -> None:  # затухание, число итераций и второй момент AdamW
         self.beta2 = float(beta2)  # второй момент AdamW
+        if not cert_check(self.beta2 >= ADAM_B1 * ADAM_B1, "adam.beta2_ge_b1_sq", "beta2=%.6f < beta1^2=%.2f: неограниченный шаг после исчезновения градиента" % (self.beta2, ADAM_B1 * ADAM_B1)): self.beta2 = ADAM_B1 * ADAM_B1 + 1e-6  # нарушен двумасштабный инвариант (O92): поднять beta2 до beta1^2 + eps
         self.mats = [p for p in matrix_params if p.requires_grad]  # матрицы (Muon)
         self.names: list[str] = []  # имена весов в порядке mats + vecs (заполняет модель: opt.names = model.param_names(); ключи GPM — имена, стабильны между перезапусками)  # прежльны при save/load)
         self.vecs = [p for p in vec_params if p.requires_grad]  # векторы и таблицы (AdamW)
@@ -533,7 +535,7 @@ class HybridMuonAdamW:
                         self._muon_fact_log = getattr(self, "_muon_fact_log", []); self._muon_fact_log.append((float(_pv[0]), -0.5 * _pv[3] * (_pv[2] + float((g * _pv[1]).sum())), float(_pv[4]), float((g * _pv[1]).sum()) / max(float((_pv[1] * _pv[1]).sum()), 1e-30)))  # (pred, fact, c_eff на СВОЁМ батче, c_eff на СЛЕДУЮЩЕМ независимом; TO-CODE 21zk)
                     _jf[idx] = [float(lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh)), delta.detach(), float((delta * g).sum()), lr_m, float(_c_eff)]  # pred = lr‖delta‖²·(c_eff − lr·κL̂/2) — нижняя граница убывания по сертификату; 5-е поле — c_eff на своём батче (сравнение с независимым, TO-CODE 21zk)
                     self._muon_fact = _jf  # журнал шагов по матрицам — для fact на следующем шаге
-            b1, b2, eps = 0.9, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый)
+            b1, b2, eps = ADAM_B1, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый; первый — константа инварианта O92)
             ts = self.step_count  # номер шага
             for idx, p in enumerate(self.vecs):  # векторы и таблицы
                 if p.grad is None:  # нет градиента
