@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (375)
+## в коде (376)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -384,8 +384,9 @@
 | 21zz-X (P0): A/B REPAIR_TAIL_SHARE ∈ {0.25, 0.5, 1.0} | `hagi/selfdev/unified.py::Unified.REPAIR_TAIL_SHARE` (0.25), `hagi/selfdev/unified.py::Unified._repair_forgetting` | не проведён: на девятке невидим (21zz-AB), на полном векторе — после разбора фаз остаточного вреда; REPLAY_FRAC 4.0 побитно с базой |
 | O52: хвосты восстановимы только подачей хвостов (tail-replay −0.33 против prefix −0.08) | `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified._replay_quotas`, `hagi/selfdev/unified.py::Unified._replay_slice`, `hagi/selfdev/unified.py::REPLAY_FROM_TAIL` (0), `tests/test_replay_slice.py` | в коде повтор при квоте < 2048 Б берёт один блок с начала домена (prefix): 294–367 Б на домен; гейт меряет CE хвоста (последние 8192 Б). Флаг HAGI_REPLAY_FROM_TAIL (по умолчанию 0): Unified._replay_slice — та же сетка связных блоков, сдвинутая к концу домена; A/B сразу после train_optimal на полном векторе (ветки base, повтор хвостом, REPLAY_FRAC 4.0) — в работе |
 | Корневая причина вреда старым при приёме: пополнение словарей обхода по новому домену (bypass_fit до обучения) | `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_fit`, `hagi/models/optimal_lm.py::HagiOptimalLM._trie_put`, `hagi/selfdev/unified.py::Unified.ingest` | диагностика на копии (ns_1786 240 КБ, epochs 4, полный вектор 1784 старых): после bypass_fit — p90 +0.330, p99 +1.060, count>0.3 196, >0.5 111, worst +1.512 (ns_0436); после train_optimal (6748 шага) — побитно то же. Веса ствола CE старых не меняют; вред создаёт запись в t5/t3: чужой следующий байт учитывается как отказ и снижает надёжность записи (bypass_fail), словарь перестаёт отвечать за контекст в старых доменах. Этим объяснены побитные совпадения A/B μ, PE3/PE10, REPLAY_FRAC 4.0 и повтора хвостом, а также бесполезность ремонта ствола (repair: вектор не меняется) |
+| HAGI_BYPASS_CONFLICT (off / dead2 / trust3): как чужой следующий байт нового домена действует на запись словаря обхода | `hagi/models/optimal_lm.py::_bypass_conflict`, `hagi/models/optimal_lm.py::HagiOptimalLM._trie_put`, `tests/test_bypass_conflict.py` | дефолт off (живой путь прежний). A/B на копии после bypass_fit (ns_1786, 1784 старых): dead2 — p90 +0.330, p99 +1.060, count>0.3 196, >0.5 111, worst +1.512 (ns_0436) — побитно с off: пометка dead одним отказом не механизм, вред идёт через надёжность записи с отказом; trust3 и off повтор — не завершены (память машины занята посторонним процессом, 65 ГБ) |
 
-## измерено — не принято (140)
+## измерено — не принято (141)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -529,8 +530,9 @@
 | PE10 (HAGI_POLAR_STEPS = 10) и адаптивный выход (HAGI_POLAR_ADAPTIVE = 1) вместо PE3 — меньший worst при цене ≤ 1.3× (просьба 21zz-Y) | `hagi/models/optimal_lm.py::muon_orth`, `hagi/base/trunk_ops.py::POLAR_STEPS` | не принято: на 820 шагах Δ хвостов и CE нового неразличимы с PE3 (median −0.488 против −0.490, worst −0.219 против −0.186, 0/9 положительных в обеих); цена +70 % времени обучения у PE10 и +396 % у адаптивного — выше порога 1.3×; меньшего worst нет |
 | Бюджет повтора при приёме и квоты `_replay_quotas` (защита старых доменов) | `hagi/selfdev/unified.py::REPLAY_FRAC` (1.0), `hagi/selfdev/unified.py::REPLAY_TAIL` (0.7), `hagi/selfdev/unified.py::Unified._replay_quotas`, `hagi/selfdev/unified.py::Unified.ingest` | в живом приёме 19.12: 702 живых домена; бюджет повтора = длина нового домена (206–258 КБ) = 294–367 Б на домен поровну; 0.7 бюджета — 571 домену с уже измеренным сдвигом от опоры, 0.3 — поровну; на 5792–7252 шага обучения нового домена. Защита реактивна (квота по случившемуся сдвигу) — согласуется с worst_growth 1.34–2.05 при harm_clip ≤ 0.24 (ns_1817–ns_1819) и с O51. A/B момента (три μ), разбор приёма по фазам (шаги Muon хвосты девятки не двигают, epochs 1 и 4) этот вред не воспроизводят — стенд учил на чистом домене, живой приём — на склейке с повтором |
 | A/B оптимизатора и повтора на живом приёме (μ, POLAR_STEPS, REPLAY_FRAC, повтор хвостом) по вектору CE старых после train_optimal | `hagi/models/optimal_lm.py::muon_orth`, `hagi/selfdev/unified.py::Unified._replay_slice` | не принято: метрика после train_optimal измеряет вред словарей обхода, а не обучения — REPLAY_FRAC 4.0, повтор хвостом (HAGI_REPLAY_FROM_TAIL = 1), μ и PE3/PE10 дали побитно один вектор (196 / 111 / +1.512); лечение повтора и оптимизатора этот вред не устраняет |
+| GDN_BETA_MAX = 2.0 вместо 1.9 (21zz-AC: точное отражение без затухания, нерастяжимость на [0, 2]) и symA2 вместо 3mm при m > n/2 (21zz-AC, теорема стоимости) | `hagi/models/optimal_lm.py::GDN_BETA_MAX` (1.9), `hagi/models/optimal_lm.py::muon_orth`, `hagi/base/trunk_ops.py::POLAR_EXPRESS` | symA2 — не принято: на реальных матрицах книги тождественно 3mm (max(abs(Δ)) ≤ 1.9e-15), время на GPU: квадратные 328×328 медиана 1.01× (разброс 0.64–1.57), широкие 48×328, 8×328 — в 2–3 раза медленнее; теорема стоимости не описывает cuBLAS. GDN_BETA_MAX — A/B не проведён (нужен GPU-прогон после bypass_fit, память занята); в коде жёсткий потолок min(env, 1.999) с комментарием о нестационарности при β → 2 |
 
-## не применимо (530)
+## не применимо (531)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1064,3 +1066,4 @@
 | OptimizerVariants: adagrad_step_anti, ppo_clip_term, SAM, llrd, lookahead | в коде отсутствует: adagrad, ppo_clip, llrd, lookahead — 0, 0, 0, 0 в hagi/, scripts/; Lion и Lookahead удалены по A/B (строки выше); Cautious — HAGI_CAUTIOUS (0); adamw_shrink и l2_decay_diluted относятся к шагу AdamW векторов (строка O92) |
 | O13 (отзыв клипа ремонта: ROLLBACK отменяет вредные раунды, RETRAIN Σ +183) | в коде — _repair_forgetting с раундами ROLLBACK и RETRAIN (2825 раундов, ROLLBACK 1445, RETRAIN 1280 на книге 19.12 02:05); отдельной строки не требует |
 | O14 (словарная часть: цена записи), O25 (анатомия доменов-жертв), O43 (общая головка: ранг 1–2 не работает), O55 (recursive_gap STORM), O56 (VennHead, базис Уолша), O57 (AdapterBank, unified_growth_no_forget), O71 (цепочка Bennett ← GDN-2), O82 (emb collapse root), O87 (момент мёртв с 30.11) | в коде отсутствует: recursive_gap, walsh_ortho, xorInd, walsh_head, unified_growth_no_forget — 0, 0, 0, 0, 0 в hagi/, scripts/; остальное закрыто строками O77 / 21zz-R, 21zz-S, Cautious; остальные O-номера без упоминания — внутренние ссылки отчётов v10 |
+| 21zz-AD: гистограмма глубины префикса для слов L = 4096; вопрос о знаке ΔCE в hagi_v14_pack.c и hagi_v13_qat_fair.c | не применимо: C-песочница HAGI v13–v15 вне HAGI_v2; в коде отсутствуют PoleFreeSU3Cayley, TernaryPack, DyckProductDecomposition, BinaryIcosahedral, DoubleCoverSO3Readout — 0, 0, 0, 0, 0 в hagi/, scripts/ |
