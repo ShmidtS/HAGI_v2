@@ -3060,9 +3060,12 @@ class Unified:
             st["bypass"] = {"boost": self.model.bypass_boost}  # прибавка к логиту; словари — в бинарных файлах (либо в pt при HAGI_BYPASS_IN_PT=1)
             if _in_pt: st["bypass"].update({"t5": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t5.items()], "t3": [[k.hex(), v[0], v[1], v[2]] for k, v in self.model.bypass_t3.items()]})  # 5-байтовый словарь: ключ в hex, предсказание, счёт, сбой; и 3-байтовый
             if hasattr(self.model, "bypass_save"):  # бинарные словари — компактно (load заменяет ими содержимое pt)
-                for _nm, _d in (("bypass_t5.bin", self.model.bypass_t5), ("bypass_t3.bin", self.model.bypass_t3)): (CKPT_DIR / _nm).parent.mkdir(parents=True, exist_ok=True); (CKPT_DIR / _nm).unlink(missing_ok=True); self.model.bypass_save(CKPT_DIR / _nm, _d, 5 if "t5" in _nm else 3)  # записать (длина ключа — и для пустого словаря)
+                for _nm, _d in (("bypass_t5.bin", self.model.bypass_t5), ("bypass_t3.bin", self.model.bypass_t3)): self._write_dict(CKPT_DIR / _nm, lambda _p, _d=_d, _nm=_nm: self.model.bypass_save(_p, _d, 5 if "t5" in _nm else 3))  # записать (длина ключа — и для пустого словаря); атомарно
         st["spike_k"] = getattr(self.model, "spike_k", None)  # порог спайкинга (None — выключен): режим переживает перезапуск
-        if hasattr(self.model, "bypass_l") and self.model.bypass_l: (CKPT_DIR / "bypass_l.bin").unlink(missing_ok=True); self.model.bypass_save(CKPT_DIR / "bypass_l.bin")  # дальний словарь  # дальний словарь — рядом с состоянием (JSON слишком велик)
+        if hasattr(self.model, "bypass_l") and self.model.bypass_l:  # дальний словарь — рядом с состоянием (JSON слишком велик); атомарно и не пустым поверх непустого
+            _p = CKPT_DIR / "bypass_l.bin"; _live = sum(1 for _v in self.model.bypass_l.values() if _v[1] > 0 and not _v[2])  # записи, которые будут записаны (счёт > 0, живые)
+            if _live > 0 or not (_p.exists() and _p.stat().st_size > 7): self._write_dict(_p, lambda _q: self.model.bypass_save(_q))  # писать: есть что, либо прежнего файла нет; пустым непустой не заменяется
+            else: print("  [bypass_l] дальний словарь в памяти пуст, а файл непустой (%d Б): файл сохранён, словарь будет прочитан при следующем load" % _p.stat().st_size, flush=True)  # иначе теряются записи файла (19.12)
         if hasattr(self.model, "bypass_l") and self.model.bypass_l and hasattr(self.model, "bypass_fail_save"): self.model.bypass_fail_save(CKPT_DIR / "bypass_fail.bin")  # отказы (надёжность записей) — только с дальним словарём (в песочнице l пуст — не писать)
         st["frozen_blocks"] = sorted(getattr(self.model, "frozen_blocks", ()))  # номера замороженных блоков по возрастанию
         if getattr(self, "fibers", None):  # волокна доменов
@@ -3119,6 +3122,15 @@ class Unified:
         _replace_with_retry(tmp_l, _ledger_js())  # атомарно заменить файл книги (с повторами)
         self._live_backup()  # резервная копия вне checkpoints/
         self.last_save_sec = round(time.time() - getattr(self, "_SAVE_T0", time.time()), 1)  # длительность сохранения — в следующую запись приёма (timing.save_sec)
+
+    @staticmethod  # без доступа к состоянию
+    def _write_dict(path, writer) -> None:  # записать файл словаря атомарно: во временный файл, затем замена
+        """Прежний файл переживёт падение записи или процесса: удаление до записи оставляло каталог без файла,
+        а load() на отсутствующий файл отвечает «нет — пустой» (дальняя часть словаря живой книги 18.12)."""
+        path.parent.mkdir(parents=True, exist_ok=True)  # каталог есть
+        tmp = path.with_name(path.name + ".tmp")  # временный файл рядом (та же файловая система)
+        writer(tmp)  # написать целиком
+        os.replace(tmp, path)  # атомарная замена
 
     def _live_backup(self) -> None:
         """Скопировать модель и книгу в <проект>/.omc/backup_live/ (два поколения: prev/ и текущее).
