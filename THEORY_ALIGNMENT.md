@@ -512,7 +512,7 @@
 | CGP (Chebyshev–Gram Polar), 2 прохода K=3+3: ортогонализатор Muon быстрее и без перелёта max P (отчёт: 1.34× против PE 3-step, max 1.0000 против 1.0212) | `hagi/models/optimal_lm.py::muon_orth`, `hagi/base/trunk_ops.py::POLAR_EXPRESS_10` | не принято. Живой ортогонализатор — 10 квинтических шагов float64 с ранним выходом по операторной норме (сертификат [1e-5, 1]), PE 3-step в живом пути нет. Замер 19.12 на реальных градиентах книги (24 матрицы, снимок _sandbox_cap): остаток abs(YY^T − I)_F/sqrt(m) median 0.974 живой против 0.972 CGP, min σ ≈ 0 у обоих — ранг градиента ≤ 24 (мёртвые оси ширины, O77); единственная полноранговая E_bi (256×8): остаток 0.099 против 0.167, min σ 0.908 против 0.875, max 1.021 против 0.998; время median 4.71 мс против 10.45 мс |
 | DPM (Dual-Protected Muon): двойственная задача max ⟨G₀, U⟩ при ⟨G_k, U⟩ ≥ −τ_k (отчёт: 0/100 нарушений против 50/100 у GPM-до-Polar) | `hagi/models/optimal_lm.py::HybridMuonAdamW._proj_out`, `hagi/models/optimal_lm.py::HybridMuonAdamW.step` | не принято. В коде проекция шага на дополнение идёт после ортогонализации (delta = _proj_out(upd + decay, Ul, Ur)), нарушения ⟨G_k, U⟩ ≥ 0 равны нулю по построению; наивного порядка GPM-до-Polar в коде нет. Различие с DPM — только положительный перенос (α* > 0), заявленный выигрыш выравнивания 67.03 против 66.97 (0.09 %) при ядровой норме и минимизации по α на каждый шаг; A/B на обучение не проводился |
 
-## не применимо (512)
+## не применимо (514)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1028,3 +1028,5 @@
 | RD-Opt Ternary (α*, Δ* из Rate–Distortion; замена BitNet AbsMean в BitLinear) | в коде отсутствует: AbsMean, BitLinear, BitNet — 0, 0, 0 в hagi/, scripts/; hagi/models/lm.py::ternary_quant относится к классу вне живого пути; живая модель кодируется hagi/models/optimal_lm.py::quantize_model (bits 4, Hadamard) |
 | TrueStorm: β*(η), η*, скорость C^−1/3, оптимальный батч B = 1, порог окупаемости C*(B) | в коде отсутствует: TrueStorm, cutkosky — 0, 0 в hagi/, scripts/ (21zz-S: в коде Heavy-ball, не STORM); автопереключателя AdamW↔STORM нет |
 | Стохастический PL: λ* = η·μ·σ²/(4B·μ·‖x*‖² − η·σ²), WD ∝ η/B на cooldown WSD | в коде отсутствует: cooldown и WSD-расписания в живом приёме нет; hagi/models/optimal_lm.py::HybridMuonAdamW.wd — константа из генома (0.000125); μ, σ², ‖x*‖ живого пути не известны |
+| StormStep nesterov_lr_compensation, nesterov_compensated_le_one (масштаб шага (1 − μ) ограничивает усиление момента) | в коде отсутствует: nesterov_lr_compensation, nesterov_compensated_le_one — 0, 0 в hagi/, scripts/; Lean-правка без просьб к коду |
+| risklim_optimum_log (стоимость сертификации EB A·r + B·ln(2/r), оптимум r* = B/A) | в коде отсутствует: risklim_optimum_log — 0 в hagi/, scripts/; Lean-правка без просьб к коду |
