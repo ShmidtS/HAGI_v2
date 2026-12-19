@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (359)
+## в коде (360)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -368,6 +368,7 @@
 | 21zz-T (P0): O83 устойчивость фон Неймана — обязателен гвар ⟨g, d⟩ > 0; O86 сертификация η Mirror-Hedge — автотюнер η ≤ 1/(2L) | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/models/optimal_lm.py::MUON_LR_THEOREM` (1), `hagi/models/optimal_lm.py::HEDGE_ETA` (0.05), `hagi/models/optimal_lm.py::HEDGE_CLIP` (10.0) | O83: при ⟨g, upd⟩ ≤ 0 считается upd_flip, шаг обнуляется клипом теоремы (lr ← max(c_eff, 0)/L̂): замер с ортогонализацией против градиента — max(abs(Δw)) = 0, lr_clipped 1; при HAGI_MUON_LR_THEOREM = 0 гвара нет. O86: HEDGE_ETA = 0.5/HEDGE_CLIP = 0.05, η·клип = 0.5; cert_check hedge.eta_clip_le_half, hedge.hbal_within_theorem; HAGI_OPT_HEDGE_ETA в коде: 0 вхождений |
 | O85 (ErankKantorovich): erank ≥ d·4Mm/(M+m)² для спектра в [m, M]; подтверждает 21zz-R | `hagi/models/optimal_lm.py::HagiOptimalLM.forward_hidden` | снимок _sandbox_cap, 40 живых доменов: d 328, erank скрытого состояния 2.46, min спектра 0 → граница 0 (тривиальна: информативна только при m > 0); emb — 24 живые оси из 328, erank emb 11.87 |
 | Потеря дальнего словаря живой книги 18.12–19.12 и защита от разрушительной записи | `hagi/selfdev/unified.py::Unified._write_dict`, `hagi/selfdev/unified.py::Unified.save`, `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_save`, `tests/test_save_keeps_bypass_l.py` | bypass_l.bin 2 576 839 записей (72 МБ) стал файлом 7 байт (n = 0); bypass_fail.bin остался от 18.12 11:07:15, self_trace_report 18.12 21:16 — l n = 0 у всех доменов. Проверено на копии: load → save 2 576 839 → 2 576 839 (файл побитно); ingest ns_1786 4232 с — 2 576 839 → 2 812 269, regression False; bypass_save с 235 000 cnt-0 записей — файл 2 576 839 live; снимок расширения живёт один приём, сохранения внутри ingest нет. Прежний код удалял файл до записи; теперь временный файл + os.replace, пустой дальний словарь не заменяет непустой файл. Восстановлен 19.12 07:04 из копии 18.12 00:18, load: 2 576 839 live |
+| 21zz-U (P0, O89): эффект живого момента Muon на хвосты — n = 3, нужен n ≥ 10 trunk-приёмов; до замера TAIL_WORST и REPAIR_TAIL_SHARE не менять | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/selfdev/unified.py::Unified.TAIL_WORST` (1), `hagi/selfdev/unified.py::Unified.REPAIR_TAIL_SHARE` (0.25) | просьба выполняется: цикл перезапущен 19.12 07:05 на 0df250d (момент + атомарная запись словарей), trunk-приёмы накапливаются (ns_1807, ns_1808, ns_1809 — на коде b521bac); TAIL_WORST и REPAIR_TAIL_SHARE не менялись; решение по HAGI_TAIL_SLACK (O76) — после n ≥ 10 |
 
 ## измерено — не принято (135)
 
@@ -509,7 +510,7 @@
 | HAGI_PROBE_GATE=1 + HAGI_WORST_MIN_KNOWLEDGE=0.3; HAGI_FIBER_TOP=20; HAGI_SURPRISE_KAPPA=0.35; HAGI_ETA_ARMIJO; HAGI_BYPASS_DROP_N1 — очередь ingest-A/B (`C:/HAGI_backups/_exp_book_scripts/_live/ab_ingest_run.ps1`) | `C:/HAGI_backups/_exp_book_scripts/_live/ab_journal.jsonl` | 31 запись; очередь остановлена 19.12 22:40 на 31 из 42: параллельно с циклом приём шёл 4493 с, после остановки 1257 с. ADMIT_FALLBACK on — CE нового 2.71–2.72 против 0.94–1.27 (дефолт 0); HAGI_PROBE_GATE и HAGI_WORST_MIN_KNOWLEDGE на момент прогона в коде отсутствовали |
 | 21zz-T O83: явный гвар ⟨g, upd⟩ > 0 (замена или пропуск шага матрицы) | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/models/optimal_lm.py::MUON_LR_THEOREM` (1) | не требуется при дефолте: шаг против градиента обнуляется клипом теоремы (max(abs(Δw)) = 0, upd_flip 1 в замере); явный гвард давал бы тот же результат только при HAGI_MUON_LR_THEOREM = 0; на живых данных upd_flip 0 из 5274 |
 
-## не применимо (504)
+## не применимо (507)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1017,3 +1018,6 @@
 | Paley hadamard12 (H12, q = 11), scaled_orthonormal_of_smul_transpose | в коде отсутствует: hadamard12, Paley — 0, 0 в hagi/, scripts/; просьб к коду нет |
 | BennettLogSumExp taylor_second_le, bennett_majorant_gronwall | в коде отсутствует: taylor_second_le, bennett_majorant_gronwall — 0, 0 в hagi/, scripts/; двойное интегрирование — работа теории (O84) |
 | ErankKantorovich (ядро-решённая лемма) | в коде отсутствует: ErankKantorovich — 0 в hagi/, scripts/; числа — в строке O85 таблицы «в коде» |
+| Hadamard diag_smear_of_unimodular (унимодулярная Q: диагональ Q^T diag(s) Q равна среднему) | в коде отсутствует: diag_smear_of_unimodular — 0 в hagi/, scripts/; просьб к коду нет |
+| Hadamard isotropic_cov_invariant (X^T X = σ² I ⟹ (XQ)^T(XQ) = σ² I для ортогональной Q) | в коде отсутствует: isotropic_cov_invariant — 0 в hagi/, scripts/; просьб к коду нет |
+| Hadamard DocLint (имя неповернутого варианта) | в коде отсутствует: правка документации Lean; к коду отношений нет |
