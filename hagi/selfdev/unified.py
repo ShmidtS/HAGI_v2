@@ -881,6 +881,9 @@ class Unified:
         if getattr(self, "_gpm_tail_last", None):  # потолок ранга отбросил энергию новых направлений хотя бы у одной матрицы
             entry["gpm_tail"] = self._gpm_tail_last; self._gpm_tail_last = None  # доля отброшенной энергии по именам весов (19g: усечение по убыванию S оптимально)
         entry["timing"] = {"ingest_sec": round(time.time() - self._INGEST_T0, 1) if getattr(self, "_INGEST_T0", None) else None, "save_sec": getattr(self, "last_save_sec", None)}  # длительность приёма и прошлого сохранения (прошлого — та же операция)
+        _prev = next((v.get("worst_name") for v in reversed(list(self.domains.values())) if isinstance(v, dict) and v is not entry and v.get("accept_via") == "trunk" and v.get("worst_name")), None)  # худший домен предыдущего trunk-приёма
+        _last = [v for v in list(self.domains.values())[-20:] if isinstance(v, dict) and v is not entry and "rolled_back" in v]  # последние приёмы книги
+        entry["ev"] = self._event_flags(entry, _prev, (sum(1 for v in _last if v.get("rolled_back")) / len(_last)) if _last else None)  # события структурных операций (21zz-D)
         self.save()  # сохранить веса и книгу
         if _t.cuda.is_available(): _t.cuda.empty_cache()  # вернуть аллокатору резерв после пиков гейтов (память активаций ограничена позициями — но кэш держал бы пик между доменами)
         return {  # итог ingest
@@ -3131,6 +3134,18 @@ class Unified:
         tmp = path.with_name(path.name + ".tmp")  # временный файл рядом (та же файловая система)
         writer(tmp)  # написать целиком
         os.replace(tmp, path)  # атомарная замена
+
+    @staticmethod  # без доступа к состоянию: флаги по записи приёма
+    def _event_flags(entry: dict, prev_worst: str | None, rolled_share: float | None) -> dict:  # события структурных операций приёма (21zz-D)
+        """Булевы флаги по итогам операций (рост, слияние, сокращение, адаптер, волокно, сброс опор,
+        новый худший домен, откат) и доля откатов в последних приёмах книги (regime): справочники
+        growth/merge/shrink — вложенные отчёты, по ним триггер режимов отката не найти."""
+        _st = lambda key: (entry.get(key) or {}).get("status") if isinstance(entry.get(key), dict) else None  # статус операции
+        _via = entry.get("accept_via")  # путь приёма
+        return {"ev_widen": _st("growth") == "GROW", "ev_merge": _st("merge") == "MERGE", "ev_shrink": _st("shrink") == "DROP",  # структура модели и книги
+                "ev_adapter_add": _via == "adapter", "ev_fiber_add": _via == "fiber", "ev_fiber_prune": _st("fiber_prune") == "RAN",  # волокна и адаптеры
+                "ev_anchor_reset": bool(entry.get("gate_anchor_reset")), "ev_guard_new": bool(prev_worst) and entry.get("worst_name") != prev_worst and entry.get("worst_name") is not None,  # опоры и худший домен
+                "ev_rollback": bool(entry.get("rolled_back")), "regime": (None if rolled_share is None else round(float(rolled_share), 3))}  # откат и режим
 
     def _live_backup(self) -> None:
         """Скопировать модель и книгу в <проект>/.omc/backup_live/ (два поколения: prev/ и текущее).
