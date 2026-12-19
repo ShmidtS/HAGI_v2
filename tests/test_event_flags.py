@@ -7,7 +7,7 @@ from hagi.selfdev import unified as U  # приём
 
 
 def _entry(**kw):  # запись приёма с итогами операций
-    e = {"growth": {"status": "GROW"},  # рост, пропуск слияния, сокращение, адаптер, сброс опор, чистка банка, худший ns_0640 "merge": {"status": "SKIP"}, "shrink": {"status": "DROP"}, "accept_via": "adapter", "gate_anchor_reset": True, "rolled_back": False, "fiber_prune": {"status": "RAN"}, "worst_name": "ns_0640"}
+    e = {"growth": {"status": "GROW"}, "merge": {"status": "SKIP"}, "shrink": {"status": "DROP"}, "accept_via": "adapter", "gate_anchor_reset": True, "rolled_back": False, "fiber_prune": {"status": "RAN"}, "worst_name": "ns_0640"}  # рост, пропуск слияния, сокращение, адаптер, сброс опор, чистка банка, худший ns_0640
     e.update(kw); return e  # запись с заменами
 
 
