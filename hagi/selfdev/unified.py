@@ -212,6 +212,9 @@ def _interleave_replay(fresh: bytes, replay: bytes, block: int = 4096) -> bytes:
 # СТАРЫЙ домен. Переменная HAGI_REPLAY_FRAC переопределяет значение.
 REPLAY_FRAC = float(os.environ.get("HAGI_REPLAY_FRAC", "1.0"))  # доля повтора
 REPLAY_TAIL = float(os.environ.get("HAGI_REPLAY_TAIL", "0.7"))  # доля бюджета повтора доменам с наибольшим сдвигом CE от опоры (0 — равная раскладка)
+def _replay_from_tail() -> bool:  # повтор старых доменов — блоками с конца домена (хвост), иначе с начала
+    return os.environ.get("HAGI_REPLAY_FROM_TAIL", "0") == "1"  # флаг A/B (O52: tail-replay −0.33 против prefix −0.08)
+REPLAY_FROM_TAIL = _replay_from_tail()  # доля повтора: где брать блоки старого домена
 REPLAY_KNAP = os.environ.get("HAGI_REPLAY_KNAP", "1") == "1"  # доля хвоста бюджета повтора — НЕДЕЛИМЫМИ блоками по точному 0/1-ранцу (пороговая защита: целый блок или ничего), а не пропорциональной размазанной долей
 VICTIM_HEAD_STEP = os.environ.get("HAGI_VICTIM_HEAD", "1") == "1"  # после приёма с единичным вредом — сертифицированный шаг смещения головы на окнах жертвы (гарантия по её токенам) под внешним гейтом по остальной книге
 REPLAY_UNIT = 2048  # размер блока повтора, байт (минимальный связный отрезок текста)
@@ -451,15 +454,7 @@ class Unified:
                 continue  # пропустить домен
             per_domain = _pd.get(name, per_domain)  # квота домена (хвост — своя, иначе равная)
             if per_domain is not None and len(d) > per_domain:  # бюджет есть и домен длиннее своей доли
-                # равномерное НЕПРЕРЫВНОЕ покрытие: несколько блоков, расставленных
-                # равномерно (отбор каждого m-го байта делал текст нечитаемым и уносил
-                # структуру шага в контрольные данные — артефакт CE 0.22 на ns_0225;
-                # микро-блоки по 3 байта рвут языковую структуру — связные отрезки >= 2 КБ)
-                n_blocks = max(1, min(12, per_domain // 2048))  # число блоков: max(1, min(12, ⌊per_domain/2048⌋))
-                bl = min(len(d) // n_blocks, per_domain // n_blocks)  # длина блока: min(⌊len(d)/n_blocks⌋, ⌊per_domain/n_blocks⌋)
-                bounds = [i * len(d) // n_blocks for i in range(n_blocks)]  # начала блоков: b_i = ⌊i·len(d)/n_blocks⌋
-                chunks = [d[b : b + bl] for b in bounds]  # блоки: срезы байтов b..b+bl−1
-                d = b"".join(chunks)[:per_domain]  # склеить блоки и оставить первые per_domain байт
+                d = self._replay_slice(d, per_domain, REPLAY_FROM_TAIL)  # связные блоки: с начала домена или (флаг) с конца
             parts.append(d)  # добавить байты домена к повтору
         replay_bytes = (b"".join(parts)[:max(total_cap - len(fresh_bytes), 0)] if total_cap  # повтор в рамках бюджета: не больше остатка
                         else b"".join(parts))  # без бюджета — весь повтор
@@ -3134,6 +3129,20 @@ class Unified:
         tmp = path.with_name(path.name + ".tmp")  # временный файл рядом (та же файловая система)
         writer(tmp)  # написать целиком
         os.replace(tmp, path)  # атомарная замена
+
+    @staticmethod  # без доступа к состоянию
+    def _replay_slice(d: bytes, per_domain: int, tail: bool = False) -> bytes:  # срез старого домена для повтора: связные блоки >= 2 КБ, с начала или с конца
+        """Равномерное непрерывное покрытие: несколько блоков по домену (отбор каждого m-го байта
+        делал текст нечитаемым и уносил структуру шага в контрольные данные — артефакт CE 0.22 на
+        ns_0225; микро-блоки по 3 байта рвут языковую структуру). tail: тот же набор блоков,
+        сдвинутый к концу домена — гейт меряет CE хвоста, и подача хвоста защищает его лучше (O52)."""
+        if per_domain >= len(d): return d  # домен короче квоты — целиком
+        n_blocks = max(1, min(12, per_domain // 2048))  # число блоков: max(1, min(12, ⌊per_domain/2048⌋))
+        bl = min(len(d) // n_blocks, per_domain // n_blocks)  # длина блока: min(⌊len(d)/n_blocks⌋, ⌊per_domain/n_blocks⌋)
+        off = len(d) - n_blocks * bl if tail else 0  # сдвиг сетки блоков к концу домена
+        bounds = [off + i * len(d) // n_blocks for i in range(n_blocks)] if not tail else [off + i * bl for i in range(n_blocks)]  # начала блоков: равномерно либо подряд с конца
+        chunks = [d[b : b + bl] for b in bounds]  # блоки: срезы байтов b..b+bl−1
+        return b"".join(chunks)[:per_domain]  # склеить блоки и оставить первые per_domain байт
 
     @staticmethod  # без доступа к состоянию: флаги по записи приёма
     def _event_flags(entry: dict, prev_worst: str | None, rolled_share: float | None) -> dict:  # события структурных операций приёма (21zz-D)

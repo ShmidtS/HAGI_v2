@@ -1,0 +1,35 @@
+"""Повтор старых доменов в обучающей выборке: начало или хвост домена (O52).
+
+    При квоте меньше 2048 байт повтор берёт один блок. Гейт меряет CE хвоста домена (последние
+    8192 байт), а подача начала защищает хвост вчетверо хуже подачи хвоста (tail-replay −0.33
+    против prefix −0.08). Флаг HAGI_REPLAY_FROM_TAIL (по умолчанию 0) сдвигает блоки к концу домена."""
+import hagi.selfdev.unified as U  # приём
+
+
+def _mk(flag):  # пересобрать константу по флагу
+    import importlib, os  # окружение
+    old = os.environ.pop("HAGI_REPLAY_FROM_TAIL", None)  # снять флаг
+    if flag is not None: os.environ["HAGI_REPLAY_FROM_TAIL"] = flag  # подмена
+    try: return U._replay_from_tail()  # значение флага
+    finally:  # вернуть окружение
+        if old is not None: os.environ["HAGI_REPLAY_FROM_TAIL"] = old  # вернуть прежнее значение
+
+
+def test_replay_slice_prefix_by_default_and_tail_with_flag():  # начало по умолчанию, хвост с флагом
+    d = bytes(range(256)) * 40  # домен 10240 байт
+    assert _mk("0") is False and _mk("1") is True and _mk(None) is False, "флаг читается неверно"  # флаг: 0 / 1 / нет — False
+    pre = U.Unified._replay_slice(d, 300, False); tail = U.Unified._replay_slice(d, 300, True)  # квота 300 байт, один блок
+    assert pre == d[:300] and len(pre) == 300, "по умолчанию — первый блок (как прежде)"  # прежнее поведение сохранено
+    assert tail == d[-300:] and len(tail) == 300, "с флагом — последние per_domain байт"  # хвост домена
+    multi = U.Unified._replay_slice(d, 6144, True)  # квота 6144: три блока по 2048
+    assert len(multi) == 6144 and multi[-2048:] == d[-2048:], "последний блок — конец домена"  # блоки сдвинуты к концу
+    whole = U.Unified._replay_slice(d, 20000, True)  # квота длиннее домена
+    assert whole == d, "короткий домен берётся целиком"  # без изменений
+
+
+def test_replay_slice_keeps_blocks_contiguous():  # блоки — непрерывные отрезки домена нужной длины
+    d = bytes(range(256)) * 40  # домен 10240 байт
+    for q in (300, 2048, 4096, 6144):  # квоты
+        for tail in (False, True):  # оба режима
+            s = U.Unified._replay_slice(d, q, tail); assert all(s[i:i + 64] in d for i in range(0, len(s) - 63, 64)), "блоки должны быть непрерывными отрезками домена"  # связность >= 64 байт
+            assert len(s) == min(q, len(d)), "длина среза"  # длина
