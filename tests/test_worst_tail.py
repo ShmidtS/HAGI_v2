@@ -59,7 +59,7 @@ def test_tail_ce_windows_mean_equals_tail_ce(monkeypatch):  # окна _tail_ce_
     class _M:  # модель-заглушка: logits — детерминированная функция окна
         ARCH = "optimal"; device = "cpu"; k = 64  # атрибуты
         def logits(self, X):  # логиты: линейны по первому байту
-            return (X[:, :1].float() / 256.0) * t.arange(256).float()[None]  # (N, 256)
+            return (X[:, :1].float() / 256.0) * t.arange(256).float()[None]  # форма (число окон, 256 байтов)
     u = _uni(monkeypatch, 1); u.model = _M(); u.domains = {"d": {}}  # состояние
     w = u._tail_ce_windows(data); s = u._tail_ce(data)  # вектор и скаляр
     assert w is not None and len(w) > 50 and abs(float(w.mean()) - float(s)) < 1e-3  # согласованы

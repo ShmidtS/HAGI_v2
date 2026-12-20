@@ -83,14 +83,16 @@ def nodes(tree, lines):
 
 def main(argv: list[str]) -> int:  # точка входа: argv — аргументы командной строки
     mod = argv[1]  # имя модуля — первый аргумент командной строки
-    path = f"hagi/{mod}.py"  # путь файла модуля
+    path = f"hagi/{mod}.py"  # путь файла модуля (модуль может лежать в пакете: core/neural -> hagi/core/neural.py)
+    if not os.path.isfile(path) and os.path.isfile(f"hagi/{mod}/__init__.py"):  # файла нет, но модуль — это пакет
+        path = f"hagi/{mod}/__init__.py"  # аудит тела пакета
     src = read(path)  # текст модуля
     tree = ast.parse(src)  # синтаксическое дерево модуля
     lines = src.splitlines()  # строки текста модуля
     tops = nodes(tree, lines)  # словарь узлов: имя -> текст
     funcs = {n.name: (n.lineno, n.end_lineno) for n in tree.body  # имя функции или класса -> (номер первой строки, номер последней строки)
              if isinstance(n, (ast.FunctionDef, ast.ClassDef))}  # только функции и классы верхнего уровня
-    corpus = list(sources(path))  # список всех прочих исходников проекта
+    corpus = [p for p in sources(path)]  # список всех прочих исходников проекта
     assert os.path.normpath(path) not in {os.path.normpath(p) for p in corpus}, \
         "module leaked into its own corpus"  # проверить, что модуль не попал в собственный корпус
     others = "\n".join(read(p) for p in corpus)  # весь текст прочих исходников, соединённый переводами строки

@@ -294,6 +294,11 @@ class Psi5Tracker:
         return rec  # запись
 
 
+def _bk_skip_rank(st: dict) -> int:
+    """Ранг биграммного скипа из чекпоинта: число столбцов B_u; нет B_u — 8 (прежнее значение по умолчанию)."""
+    _bu = st.get("B_u")  # сохранённая матрица скипа
+    return int(_bu.shape[1]) if _bu is not None and _bu.ndim == 2 else 8  # форма (256, ранг)
+
 class Unified:
     """ЕДИНАЯ развивающаяся модель: тело, книга доменов и банк адаптеров."""
     # HAGI_ARCH=hnet выбирает HNetByteLM (измерено: CE по целым файлам 1.54 против
@@ -3204,8 +3209,13 @@ class Unified:
         u.lm_mod = lm_mod  # запомнить модуль моделей
         st = _t.load(_unified_pt(), weights_only=False)  # прочитать сохранённый словарь
         u.k, u.dim, u.hidden = st["k"], st["dim"], st["hidden"]  # длина контекста, dim, hidden
-        u.model = lm_mod.make_lm(st.get("arch", "rope"), u.dim, u.hidden,  # создать модель архитектуры st["arch"] (по умолчанию rope) ...
-                                 theta0=st.get("theta0", 1.0), lam=st.get("lam", 0.05))  # ... с theta0 (по умолчанию 1.0) и lam (по умолчанию 0.05)
+        _sr_old = os.environ.get("HAGI_SKIP_RANK")  # прежнее значение переменной (может не быть)
+        os.environ["HAGI_SKIP_RANK"] = str(_bk_skip_rank(st))  # ранг скипа — из САМОЙ книги (форма B_u): модель строится под книгу, а не под отчёт аудита
+        try: u.model = lm_mod.make_lm(st.get("arch", "rope"), u.dim, u.hidden,  # создать модель архитектуры st["arch"] (по умолчанию rope) ...
+                                    theta0=st.get("theta0", 1.0), lam=st.get("lam", 0.05))  # ... с theta0 (по умолчанию 1.0) и lam (по умолчанию 0.05)
+        finally:  # переменную окружения — как было
+            if _sr_old is None: os.environ.pop("HAGI_SKIP_RANK", None)  # не было — убрать
+            else: os.environ["HAGI_SKIP_RANK"] = _sr_old  # было — вернуть
         if "adapter_bank" in st:  # в состоянии есть адаптеры
             from hagi.base.trunk_ops import AdapterBank  # класс банка адаптеров
             bank = u.adapter_bank = AdapterBank(  # создать банк ранга 2 размерности ...

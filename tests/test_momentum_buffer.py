@@ -23,14 +23,14 @@ def _opt(mu, seed=0):  # оптимизатор с одной матрицей �
 def test_momentum_buffer_updates_every_step():  # буфер накапливается; μ = 0.8 меняет траекторию относительно μ = 0
     A, Va, oa = _opt(0.8); B, Vb, ob = _opt(0.0); hist = []  # две копии с разным моментом
     for _ in range(4):  # одинаковые нелинейные цели
-        oa.zero_grad(); (A.pow(3).sum() + Va.sum()).backward(); oa.step(); hist.append(float(oa.m_buf[0].abs().sum()))  # μ = 0.8
-        ob.zero_grad(); (B.pow(3).sum() + Vb.sum()).backward(); ob.step()  # μ = 0
+        oa.zero_grad(); (A.pow(3).sum() + Va.sum()).backward(); oa.step(); hist.append(float(oa.m_buf[0].abs().sum()))  # момент 0.8
+        ob.zero_grad(); (B.pow(3).sum() + Vb.sum()).backward(); ob.step()  # момент выключен
     assert hist[0] > 0.0 and hist[1] > hist[0] * 1.3, f"буфер момента не накапливается: {hist}"  # μ·buf + g растёт
     assert not t.allclose(A, B, atol=1e-7), "траектории μ = 0.8 и μ = 0 совпадают — момент не работает"  # инерция есть
 
 
 def test_anticoherent_momentum_resets_and_keeps_pull():  # сброс: после него ⟨g, v⟩ ≥ κ‖g‖²
-    P, V, opt = _opt(0.9)  # μ = 0.9
+    P, V, opt = _opt(0.9)  # момент 0.9
     for _ in range(6):  # раскрутить момент в одном направлении
         opt.zero_grad(); (P.sum() + V.sum()).backward(); opt.step()  # постоянный градиент
     anti = -2.0 * t.ones(16, 16)  # против момента, сравним по норме: сброс при μ·⟨buf, g⟩ < −(1−κ)‖g‖² — слишком сильный g делает условие труднее  # градиент против момента, сильнее порога μ·⟨buf, g⟩ < −(1−κ)‖g‖²

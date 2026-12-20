@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ALGORITHMS §4.1 (Шаг 1): _rng_choice — взвешенная выборка без возвращения (Эфроимидис)."""
+"""Взвешенная выборка без возвращения (Эфроимидис, шаг 1 роста законов)."""
 import os, sys  # окружение и путь
 os.environ.setdefault("HAGI_DEVICE", "cpu")  # без GPU
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # корень проекта

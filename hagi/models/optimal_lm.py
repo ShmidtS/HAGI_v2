@@ -164,7 +164,9 @@ def swiglu(x: t.Tensor, W_gate: t.Tensor, W_up: t.Tensor, W_down: t.Tensor) -> t
 
 def _derived_skip_rank() -> int:  # DERIVED ранг скипа (TO-CODE 40: rank_select_exists): медиана min{r: tail_r <= eps} по книге из аудита
     import json  # отчёт аудита
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "checkpoints", "bigram_skip_audit.json")  # файл аудита
+    _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # корень проекта: models -> hagi -> корень
+    _dir = os.environ.get("HAGI_CKPT_DIR", "").strip() or os.path.join(_root, "checkpoints")  # каталог книги: HAGI_CKPT_DIR, иначе <корень>/checkpoints (прежде путь был жёстким: копия книги с иным рангом скипа не грузилась — ранг брался из чужого отчёта)
+    p = os.path.join(_dir, "bigram_skip_audit.json")  # файл аудита
     if not os.path.exists(p): return 8  # нет данных — прежний ранг
     try: r = int(json.load(open(p, encoding="utf-8")).get("rank_derived_median") or 8)  # медиана
     except Exception: return 8  # повреждён — прежний ранг

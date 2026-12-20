@@ -4,7 +4,6 @@
 Команды:
   python scripts/hagi_archive.py compress   IN OUT [--domain NAME]   # сжать файл
   python scripts/hagi_archive.py decompress IN OUT [--domain NAME]   # распаковать
-  python scripts/hagi_archive.py bench [N]                            # размер архива и скорость на последних N кусках
 
 Размер измеряется в битах на байт: b/B = 8·размер_архива / размер_исходника — это кросс-энтропия
 модели плюс константа контейнера. Архив раскодирует ТОЛЬКО та же модель: содержимое привязано к её весам.

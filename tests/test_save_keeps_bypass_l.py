@@ -31,7 +31,7 @@ def test_save_keeps_bypass_l_when_write_fails(tmp_path, monkeypatch):  # пад�
     def _boom(path, d=None, L=None): raise OSError("диск")  # запись падает
     monkeypatch.setattr(u.model, "bypass_save", _boom)  # подмена
     with pytest.raises(OSError):  # падение видно вызывающему (не гасится)
-        u.save()
+        u.save()  # сохранение книги не должно терять словари обхода
     assert (U.CKPT_DIR / "bypass_l.bin").read_bytes() == full, "прежний дальний словарь удалён до записи нового"  # файл прежний
 
 
