@@ -53,7 +53,10 @@ def test_bypass_l_formula_hits_target_and_roundtrip(tmp_path):  # формула
 def test_entropic_domains_are_noise_by_data():  # шумовой домен определяется по ДАННЫМ (перекрёстная энтропия порядка 1 между половинами), а не по CE модели
     import os, tempfile, numpy as np  # окружение
     from hagi.selfdev import unified as U  # цикл
-    old = os.environ.get("HAGI_CKPT_DIR"); os.environ["HAGI_CKPT_DIR"] = tempfile.mkdtemp()  # изолированный каталог
+    import pathlib  # пути
+    _tmp = pathlib.Path(tempfile.mkdtemp()); old_env = os.environ.get("HAGI_CKPT_DIR"); os.environ["HAGI_CKPT_DIR"] = str(_tmp)  # изолированный каталог
+    import hagi.base.util as _util  # единый каталог книги
+    old_u, old_bu = U.CKPT_DIR, _util.CKPT_DIR; U.CKPT_DIR = _util.CKPT_DIR = _tmp  # модуль уже импортирован: одной переменной окружения мало (тест писал в рабочую книгу)
     try:  # вернуть окружение
         u = U.Unified(); (U.CKPT_DIR / "domains").mkdir(parents=True, exist_ok=True)  # пустой цикл
         rs = np.random.RandomState(0)  # воспроизводимый шум
@@ -68,8 +71,9 @@ def test_entropic_domains_are_noise_by_data():  # шумовой домен оп
         assert e_noise["h1"] == h_noise, "кэш не записан"  # кэш
         assert u._h1("noise", e_noise) == h_noise, "повторное чтение должно брать кэш"  # кэш
     finally:  # вернуть
-        if old is None: os.environ.pop("HAGI_CKPT_DIR", None)  # не было — убрать
-        else: os.environ["HAGI_CKPT_DIR"] = old  # прежнее
+        U.CKPT_DIR, _util.CKPT_DIR = old_u, old_bu  # вернуть каталог книги
+        if old_env is None: os.environ.pop("HAGI_CKPT_DIR", None)  # не было — убрать
+        else: os.environ["HAGI_CKPT_DIR"] = old_env  # прежний
 
 
 def test_plateau_stop_never_trains_longer():  # плато-стоп безопасен: с ним шагов не больше, чем без него, лучший снимок — тот же контроль
