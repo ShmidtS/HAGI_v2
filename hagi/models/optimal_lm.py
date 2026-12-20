@@ -127,11 +127,12 @@ def loss_spectrum(va: np.ndarray, pos_ce: np.ndarray, top: int = 3) -> dict:  # 
     ac = float((dev ** 2).sum()); dc = float(n * ell.mean() ** 2)  # энергии переменной и постоянной составляющих
     mi = lag_mi(va, max_lag=min(64, max(3, n // 8)))  # информация целых лагов по байтам того же отрезка
     picks: list = []  # сильнейшие гармоники — только кандидаты (решение по информации лага, не по амплитуде)
-    for k in np.argsort(spec[1:])[::-1] + 1:  # по убыванию энергии, без постоянной составляющей
+    spec_sum = float(spec[1:].sum())  # суммарная энергия гармоник: 0 при постоянной потере (шумовой поток с нулевой дисперсией)
+    for k in (np.argsort(spec[1:])[::-1] + 1 if spec_sum > 0.0 else []):  # по убыванию энергии, без постоянной составляющей; нет энергии — нет пиков
         P = n / k  # период и его погрешность P²/N
         if any(abs(k - kk) <= 2 for kk, *_ in picks): continue  # соседняя гармоника того же пика
         lag = min(mi, key=lambda q: abs(q - P))  # целый лаг, ближайший к периоду
-        picks.append((round(float(P), 2), round(float(P * P / n), 2), round(float(spec[k] / spec[1:].sum()), 4), int(lag), round(mi[lag], 4)))  # период, погрешность, доля энергии, лаг, Î_MM
+        picks.append((round(float(P), 2), round(float(P * P / n), 2), round(float(spec[k] / spec_sum), 4), int(lag), round(mi[lag], 4)))  # период, погрешность, доля энергии, лаг, Î_MM
         if len(picks) >= top: break  # достаточно
     lags = sorted((q for q in mi if q >= 3), key=lambda q: -mi[q])[:top]  # лаги вне окна в 2 байта с наибольшей информацией
     ac = float(((ell - ell.mean()) ** 2).sum()); dc = float(n * ell.mean() ** 2)  # энергии переменной и постоянной составляющих
