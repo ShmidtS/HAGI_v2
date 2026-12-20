@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (381)
+## в коде (382)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -390,8 +390,9 @@
 | Veto роста блоков мерит всех старых доменов (GROW_ANCHOR_DOMAINS, по умолчанию 0), а не 24 | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/selfdev/unified.py::Unified.GROW_ANCHOR_DOMAINS`, `hagi/selfdev/unified.py::Unified.OLD_GATE_DOMAINS`, `tests/test_growth_anchor_domains.py` | копия 19.12, приём ns_1786 240 КБ: по 24 доменам anchor_worst 0.18 <= 0.25 — GROW, после train_optimal p90 +0.330, p99 +1.060, count>0.3 196, >0.5 111, worst +1.512, CE нового 0.428; по всем — anchor_worst 0.2567, HOLD_ANCHOR, после train_optimal 6748 шага вектор старых равен опоре (0, 0, 0), CE нового 0.427 |
 | Сжатие не снимает блок, нужный хвосту: кандидату нужно gain > 0 и наихудший домен без блока в допуске WORST_TOL | `hagi/selfdev/unified.py::Unified._maybe_shrink`, `hagi/selfdev/unified.py::Unified.WORST_TOL`, `tests/test_shrink_worst.py` | копия 19.12, приём ns_1786: прежний отбор по среднему снимал блок 8 (mean_d 0.0061, MDL-цена 0.0303, gain 0.0229; параметры 1557674 -> 1510442), после сжатия p90 +0.214, p99 +0.617, count>0.3 117, >0.5 46, worst +1.046 (ns_0207). С условием — HOLD (9 блоков); после всех фаз приёма и prune вектор старых равен опоре (0, 0, 0), regression False. Вредимые без блока 8 домены: worst_d по остальным блокам 289.6, 40.9, 13.7 |
 | Разбор фаз приёма полным вектором (1784 старых): вред старым создают две фазы — рост блоков и сжатие; обучение, адаптер, ремонт, приём через волокно и слияние вектор не меняют | `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified._repair_forgetting`, `hagi/selfdev/unified.py::Unified._accept_via_adapter`, `hagi/selfdev/unified.py::Unified._merge_small_domains` | копия 19.12, ns_1786, приём 5305 с: _maybe_widen ROLLBACK (0), _maybe_grow HOLD_ANCHOR (0), train_optimal (0), _fit_domain_adapter (0), _repair_forgetting (0), _accept_via_adapter (0), _merge_small_domains (0), _maybe_shrink HOLD (0), _prune_fiber_bank (0); regression False |
+| Рост блоков на свежем домене в приёме выключен по умолчанию (GROW_FRESH, HAGI_GROW_FRESH = 0) | `hagi/selfdev/unified.py::Unified.GROW_FRESH`, `hagi/selfdev/unified.py::Unified.ingest`, `tests/test_grow_fresh_off.py` | копия 19.12, приём ns_1783 240 КБ, 4779 с: _maybe_widen ROLLBACK, train_optimal, адаптер, ремонт, приём через волокно, слияние, _maybe_shrink HOLD, prune — вектор 1784 старых равен опоре (0, 0, 0), regression False; прежде на том же домене рост блока давал 158 / 79 / worst +1.089. Прогрев блока: m.grow() — тождество (max(abs(Δlogit)) = 0), после 2 сертифицированных шагов worst +0.283, veto роста по полному вектору видит 0.18–0.26, опора worst-гейта замеряется после роста |
 
-## измерено — не принято (142)
+## измерено — не принято (143)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -537,6 +538,7 @@
 | A/B оптимизатора и повтора на живом приёме (μ, POLAR_STEPS, REPLAY_FRAC, повтор хвостом) по вектору CE старых после train_optimal; режимы HAGI_BYPASS_CONFLICT (off, dead2, trust3) и no_fail | `hagi/models/optimal_lm.py::muon_orth`, `hagi/selfdev/unified.py::Unified._replay_slice`, `hagi/models/optimal_lm.py::_bypass_conflict` | не принято: все ветки дают побитно один вектор (196 / 111 / +1.512), потому что вектор после train_optimal — это вред _maybe_grow, одинаковый во всех ветках; на словари обхода режимы конфликта не влияют |
 | GDN_BETA_MAX = 2.0 вместо 1.9 (21zz-AC: точное отражение без затухания, нерастяжимость на [0, 2]) и symA2 вместо 3mm при m > n/2 (21zz-AC, теорема стоимости) | `hagi/models/optimal_lm.py::GDN_BETA_MAX` (1.9), `hagi/models/optimal_lm.py::muon_orth`, `hagi/base/trunk_ops.py::POLAR_EXPRESS` | symA2 — не принято: на реальных матрицах книги тождественно 3mm (max(abs(Δ)) ≤ 1.9e-15), время на GPU: квадратные 328×328 медиана 1.01× (разброс 0.64–1.57), широкие 48×328, 8×328 — в 2–3 раза медленнее; теорема стоимости не описывает cuBLAS. GDN_BETA_MAX — A/B не проведён (нужен GPU-прогон после bypass_fit, память занята); в коде жёсткий потолок min(env, 1.999) с комментарием о нестационарности при β → 2 |
 | Блок роста как обязательная фаза приёма (ёмкость для нового домена) | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/models/optimal_lm.py::HagiOptimalLM.grow` | не принято как безусловный шаг: копия 19.12, ns_1786 — выигрыш блока до основного обучения 0.092 ната (CE нового 2.8407 -> 2.7487), после train_optimal CE нового 0.428 с блоком против 0.427 без; вред старым от блока 196 / 111 / worst +1.512. Блок допускается только безвредным для всех старых |
+| Качество живой книги на 20.12 (save 09:05): 697 принятых доменов с CE | `hagi/selfdev/unified.py::Unified._old_domains_ce_vec`, `scripts/live_chat.py` | измерено: путь гейта median 0.47, p90 5.35, 245 доменов (35 %) хуже 3 нат; путь чата (ствол и словарь обхода) на hagi/models/optimal_lm.py 3.37, README.md 3.39 (ствол без словаря 4.00 и 4.13, равномерно 5.55); CE книги 0.01 у ns_1659 даёт дальний словарь (путь гейта 0.07, ствол 3.53); ns_1675 0.06 -> 3.83, ns_1096 0.07 -> 3.39 (утеряно); жадная генерация повторяет последний токен. Откатано 1112 из 1826 доменов |
 
 ## не применимо (532)
 
