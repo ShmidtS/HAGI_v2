@@ -1571,7 +1571,9 @@ class Unified:
         MDL-цена параметров блока: ARCH_LAMBDA nat на каждые 10% параметров (= λ_M·m/M, та же цена,
         что при приёме блока: ADMIT_MEM_COST). Принимается блок
         с max gain = price - mean(d) - m, если gain > 0 (экономия доказанно окупает проигрыш);
-        тогда drop_block (физическое удаление, перенумерация GPM). Иначе — веса восстановлены."""
+        тогда drop_block (физическое удаление, перенумерация GPM). Иначе — веса восстановлены.
+        Блок нужен хвосту (наихудший домен без него хуже WORST_TOL) — не снимается: по одному среднему
+        блок снимался при mean_d 0.0061, а 46 старых доменов теряли больше 0.5 ната."""
         from hagi.selfdev.evolve import ARCH_LAMBDA  # цена параметра (нат на 10%)
         from hagi.base.trunk_ops import paired_margin_eb_clipped  # парный радиус
         m = self.model; blocks = list(getattr(m, "blocks", []))  # блоки роста
@@ -1593,14 +1595,15 @@ class Unified:
             Wd.data.copy_(saved)  # восстановить
             if vi is None or len(vi) != len(v0):  # раскладка изменилась
                 continue  # не сравнивать
-            d = (vi - v0).astype(np.float64); d = np.clip(d, -1.0, 1.0)  # разность (клип как в worst_growth)
+            d_raw = (vi - v0).astype(np.float64); d = np.clip(d_raw, -1.0, 1.0)  # разность и её клип (клип как в worst_growth)
             rad = float(paired_margin_eb_clipped(d, 1.0)[0])  # радиус (кортеж: радиус, ...)
             md = float(d.mean())  # средний проигрыш
             n_blk = sum(q.numel() for q in blocks[i])  # параметры блока
             price = ARCH_LAMBDA * ((n_blk / n_total) / 0.10) if n_total else 0.0  # MDL-цена
             gain = price - md - rad  # выигрыш
-            tried.append({"i": i, "mean_d": round(md, 4), "radius": round(rad, 4), "price": round(price, 4), "gain": round(gain, 4)})  # журнал
-            if gain > 0 and (best is None or gain > best[0]):  # окупается и лучше
+            worst_d = float(d_raw.max()) if len(d_raw) else 0.0  # наихудший рост домена без выключенного блока
+            tried.append({"i": i, "mean_d": round(md, 4), "worst_d": round(worst_d, 4), "radius": round(rad, 4), "price": round(price, 4), "gain": round(gain, 4)})  # журнал
+            if gain > 0 and worst_d <= self.WORST_TOL and (best is None or gain > best[0]):  # окупается, наихудший домен в допуске (как veto роста) и лучше
                 best = (gain, i)  # кандидат
         if best is None:  # ни один блок не окупается
             return {"status": "HOLD", "tried": tried}  # размер оставить
