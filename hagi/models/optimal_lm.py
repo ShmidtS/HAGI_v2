@@ -220,6 +220,7 @@ STAGE2_ROWS = int(os.environ.get("HAGI_STAGE2_ROWS", "4"))  # строк вто�
 F16_SCALES = os.environ.get("HAGI_F16_SCALES", "1") == "1"  # построчные шкалы квантования в половинной точности (PROPOSAL 41): в узкой модели (24 веса в строке) шкалы float32 — 47% экспорта; f16 даёт -24% объёма за +0.0001 ната (10 мантиссных бит: относительная ошибка оптимальной шкалы <= 5e-4 против ошибки уровней ~ шаг/sqrt(12))
 GDN_BETA_MAX = min(float(os.environ.get("HAGI_GDN_BETA_MAX", "1.9")), 1.999)  # снизу — env, сверху жёстко < 2: нестационарность забывания ||(I − βkkᵀ)y|| <= ||y|| доказана только для β ∈ [0, 2] (gdn2_forget_nonexpansive, TO-CODE 14e); при β = 2 — отражение Хаусхолдера, состояние не забывается, стационарной границы нет;  # потолок β (2.0 — выключен): по TO-CODE 32 β_max=1.9 даёт сжатие >= 0.1, но на весах, обученных с β -> 2, A/B ns_0761: worst 0.09 -> 4.5, old CE 1.88 -> 2.49 (сжатие разрушает выученную динамику); защита — клип логитов и счётчик
 LOGIT_CLIP = float(os.environ.get("HAGI_LOGIT_CLIP", "30"))  # потолок ЗАЗОРА логита до максимума строки (нат): −log p(верного) <= клип — защита от катастрофической CE без искажения softmax (абсолютный клип ломал вывод при смещениях b_out до −270)
+TRAIN_BATCH = int(os.environ.get("HAGI_TRAIN_BATCH", "64"))  # пакет сертифицированного обучения (потоков по seq_len позиций): цена шага почти не зависит от пакета (30 шагов: 4 — 760 мс, 64 — 379 мс), поэтому эволюционный batch = 4 давал в 16 раз больше шагов; приём 240 КБ: 6748 шагов за 1957–2528 с против 420 шагов за 119 с при том же CE нового 0.427
 GROW_EPS = float(os.environ.get("HAGI_GROW_EPS", "1e-3"))  # ε-старт W_down нового блока: d = ε ≠ 0 (Lu–Shin–Su 2020; GaugeBalance.asym_step_output_quad: градиент W_up = −ε·x·y ненулевой, вывод меняется на O(ε²); при d = 0 градиент W_up тождественно нуль — dead_loss_const); 1e-3 ≈ 1 % типичной нормы
 _cp_table: dict = {}  # кэш Clopper–Pearson по (k, n, δ)
 
@@ -476,7 +477,7 @@ class HybridMuonAdamW:
                         self._chi_hist.setdefault(idx, []).append(chi_spec(_ca[0] / _ca[2], _ca[1] / _ca[2], min(p.shape[0], p.shape[1]))); del self._chi_hist[idx][:-8]  # хранить до 8 окон
                 _fo = None  # ортогонализация только полная: ветка «в свободном подпространстве GPM» удалена (d6c8284, приёма не было); проекция шага _proj_out ниже остаётся
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
-                self._ns_flops = int(getattr(self, "_ns_flops", 0)) + int(10 * self.ns_iters * float(_v.shape[0]) * float(_v.shape[1]) * min(_v.shape[0], _v.shape[1]))  # FLOPs Ньютон–Шульца: ≈ 10·m·n·r на итерацию (5 matmul, ×2) — ось IdealModel4 (TO-CODE §70)
+                self._ns_flops = int(getattr(self, "_ns_flops", 0)) + int(10 * self.ns_iters * float(_v.shape[0]) * float(_v.shape[1]) * min(_v.shape[0], _v.shape[1]))  # FLOPs Ньютон–Шульца: ≈ 10·m·n·r на итерацию (5 matmul, ×2) — ось вычислений IdealModel4
                 if CAUTIOUS: upd = t.where(upd * g < 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B)
                 self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
                 r, c = p.shape  # размеры
@@ -760,8 +761,7 @@ class HagiOptimalLM:
                         log_every: int = 0, holdout_seed: int | None = None, lr: float | None = None, start_mask: np.ndarray | None = None, uncovered_only: bool = False, no_fail: bool = False) -> dict:  # (имена аргументов как у HNetByteLM)
         """Сертифицированное обучение: train_optimal + лучшее по контролю; GPM-базисы берутся из self.gpm_left, если заданы."""
         if batch is None:  # пакет не задан
-            from hagi.selfdev.evolve import current as _evb  # принятые эволюцией параметры
-            batch = int(_evb()["batch"])  # пакет из эволюции (batch=0 тоже значит «не задан»)
+            batch = TRAIN_BATCH  # пакет по умолчанию; эволюционный batch больше не подставляется (его значение 4 — причина лишних шагов)
         self._bypass_replay_mode = no_fail; self._in_train = True  # реплей: словари пополняются только успехами
         try: r = self.train_optimal(data, epochs=max(1, epochs), batch=batch, seq_len=self.k, seed=holdout_seed or 7, log_every=log_every, holdout=holdout, start_mask=start_mask, uncovered_only=uncovered_only)  # обучение (режим реплея снимается в finally)
         finally: self._bypass_replay_mode = False; self._in_train = False  # снять режим  # обучить (GPM — из self.gpm_left; маска — только непокрытые словарём окна)
@@ -1435,7 +1435,7 @@ class HagiOptimalLM:
                 bx = t.as_tensor(np.stack([tr_arr[s: s + seq_len] for s in starts]), dtype=t.long, device=self.device)  # входы
                 by = t.as_tensor(np.stack([tr_arr[s + 1: s + 1 + seq_len] for s in starts]), dtype=t.long, device=self.device)  # цели
                 opt.zero_grad()  # сброс
-                opt._tok = int(getattr(opt, "_tok", 0)) + int(bx.numel())  # токены обучения — для оценки FLOPs (TO-CODE §70)
+                opt._tok = int(getattr(opt, "_tok", 0)) + int(bx.numel())  # токены обучения — для оценки FLOPs (ось вычислений IdealModel4)
                 _tmK = int(getattr(self, "trunk_mask_k", TRUNK_MASK_K)); self._trunk_mask = bool(_tmK > 0 and (step + 1) % _tmK == 0); self.trunk_mask_steps = int(getattr(self, "trunk_mask_steps", 0)) + int(self._trunk_mask)  # счётчик маскированных шагов (журнал раунда ремонта, 21zz add.44) K — из self.trunk_mask_k (trunk_stalled) или константа  # маскированный проход ствола (TO-CODE 51 / AlternatingJoint): каждые K совместных шагов один шаг без словаря — структурное поле ствола сертифицируется отдельно (KL(p‖q_trunk) не влечётся совместной моделью); 0 — выключено
                 loss = mixed_loss(self.forward_seq(bx, state=state), by, starts)  # потеря по всем T позициям (смесь с символьной частью при HAGI_MIX_W < 1)
                 self._trunk_mask = False  # совместный режим восстановлен
