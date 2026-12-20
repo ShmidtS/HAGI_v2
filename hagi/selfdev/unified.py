@@ -159,7 +159,7 @@ USE_GPM = os.environ.get("HAGI_GPM", "1") == "1"  # защита GPM от заб
 TAIL_MEAN_SLACK = float(os.environ.get("HAGI_TAIL_SLACK", "inf"))  # допуск роста средней CE на хвостах книги (в натах); inf — гейт выключен. Замер на книге 4 доменов: со срабатыванием (0.02) лучший итог 0.804, без него 0.766 — гейт не принят
 FIBER_MIN_GAIN = 0.01  # минимальный выигрыш волокна на отложенной части домена, ноль и меньше — отказ
 FIBER_ON_ROLLBACK = os.environ.get("HAGI_FIBER_ON_ROLLBACK", "1") == "1"  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
-GROW_PROPENSITY = int(os.environ.get("HAGI_GROW_PROPENSITY", "0"))  # каждые столько шагов прогрева батч набирается по q ∝ ‖g_b‖ (ALGORITHMS §4.1); 0 — равномерно (живой путь)
+GROW_PROPENSITY = int(os.environ.get("HAGI_GROW_PROPENSITY", "0"))  # каждые столько шагов прогрева батч набирается по q ∝ ‖g_b‖ (взвешивание обратной склонностью); 0 — равномерно (живой путь)
 def _rng_choice(q, size, rng):  # выбор без возвращения по весам q (взвешенная выборка Эфроимидиса: ключ u^(1/w), u ~ U(0,1))
     u = rng.random(len(q))  # равномерные числа от генератора шага
     key = np.where(q > 0, u ** np.where(q > 0, 1.0 / np.maximum(q, 1e-300), 0.0), 0.0)  # u^(1/w): больше — вероятнее
@@ -1200,6 +1200,7 @@ class Unified:
     TAIL_WORST_RECENT = int(os.environ.get("HAGI_TAIL_WORST_RECENT", "60"))  # сколько последних живых trunk-доменов мерить всегда (забываются активнее)
     TAIL_WORST_TOL = float(os.environ.get("HAGI_TAIL_WORST_TOL", "0.5"))  # допуск вреда хвосту (nat): _tail_ce — среднее по ~250 окнам, шум выше, чем у гейтового домена
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
+    GROW_ANCHOR_DOMAINS = int(os.environ.get("HAGI_GROW_ANCHOR_DOMAINS", "0"))  # сколько старых доменов мерит veto роста блоков (_maybe_grow): 0 — все, как гейт приёма; прежде 24 — блок проходил по выборке, а приём откатывался по всей книге (копия 19.12: anchor_worst 0.18 <= 0.25 против 196 доменов хуже на 0.3 ната на полном векторе)
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     ADMIT_FALLBACK = os.environ.get("HAGI_ADMIT_FALLBACK", "0") == "1"  # допуск ствола по сравнению с fallback (O21; 0 — выключен, A/B против контроля)
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
@@ -1785,7 +1786,7 @@ class Unified:
         # расширение — пока фактическое убывание положительно. Число шагов, lr и эпох НЕТ:
         # остановка — когда прирост лучшего holdout-выигрыша за шаг не превышает свою границу Бернштейна.
         _lv_save = (getattr(self, "_last_vec", None), getattr(self, "_vec_names", None), getattr(self, "_vec_bounds", None))  # одноразовый кэш ingest не портить: замер veto ниже пишет те же атрибуты
-        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=24)))  # CE старых доменов (до 24) ДО прогрева: кэш ingest того же домена либо свежий замер; None — старых нет
+        _anchor_names, _anchor_pre = ((list(getattr(self, "_vec_names", [])), self._last_vec[2]) if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[2] is not None) else (lambda _r: (_r if (isinstance(_r, tuple) and _r[1] is not None) else ([], None)))(self._old_domains_ce_vec(exclude=source, max_domains=self.GROW_ANCHOR_DOMAINS)))  # CE старых доменов (по GROW_ANCHOR_DOMAINS) ДО прогрева: кэш ingest того же домена либо свежий замер; None — старых нет
         _anchor_b_pre = list(getattr(self, "_vec_bounds", []))  # границы доменов в векторе «до»: атрибуты _vec_* сейчас соответствуют _anchor_pre (кэш ingest либо свежий замер); прежде границы «до» брались из _lv_save[2] — границ ingest'а, которых нет при отсутствии кэша, и все домены пропускались (veto «несравнимо»)  # CE старых доменов (до 24) ДО прогрева; None — старых нет: anchor veto — блок стартует с тождества, старые не должны пострадать (FunctionPreservingGrowth.WarmUp)
         _sigma_old = (float(_np.std(_np.asarray(_anchor_pre, dtype=float))) if (_anchor_pre is not None and len(_anchor_pre) > 1) else None)  # σ окна CE старых доменов ДО роста (TO-CODE 21zg: замер шума якоря — единственное непроверенное допущение «шум не объясняет HOLD_ANCHOR»)
         from hagi.base.trunk_ops import paired_margin_eb_clipped  # доказуемая граница парного выигрыша с априорным клипом (PairedGain.admit_false_le_clipped)
@@ -1809,7 +1810,7 @@ class Unified:
             _warm_steps += 1  # шаг прогона
             _blk_before = [q.detach().clone() for q in blk_params]  # состояние блока до шага (точка отсчёта множителя)
             sel = rng.choice(tr, min(64, len(tr)), replace=False)  # до 64 различных начал
-            if GROW_PROPENSITY and _warm_steps % GROW_PROPENSITY == 0 and len(tr) >= 1024:  # supported inverse-propensity (ALGORITHMS §4.1, Шаг 1): начала — по нормам градиентов примеров
+            if GROW_PROPENSITY and _warm_steps % GROW_PROPENSITY == 0 and len(tr) >= 1024:  # supported inverse-propensity (взвешивание обратной склонностью, шаг 1): начала — по нормам градиентов примеров
                 _pool = rng.choice(tr, min(256, len(tr)), replace=False)  # пул кандидатов
                 _Xp, _yp = batch(_pool)  # батч пула
                 _lb = _t.nn.functional.cross_entropy(m.logits(_Xp), _yp, reduction="none")  # потери по примерам
@@ -1892,7 +1893,7 @@ class Unified:
         if not (gain > margin + mem_cost):  # holdout уже отверг блок: вердикт — конъюнкция holdout и якоря (admit_two_conditions_false_le), якорный проход вердикт не изменит (TO-CODE 21zr); при смеси прогрева якорь меряется всегда — предмет A/B
             self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — снять блок
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": None, "anchor_skipped": True, "blocks": len(getattr(m, "blocks", [])), **_diag}  # якорь не мерился — помечено, чтобы не смешивать с «несравнимо»
-        _r_post = self._old_domains_ce_vec(exclude=source, max_domains=24, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
+        _r_post = self._old_domains_ce_vec(exclude=source, max_domains=self.GROW_ANCHOR_DOMAINS, extra=list(getattr(self, "_recent_worst", []))); _anchor_post = (None if _r_post is None else _r_post[1])  # CE старых доменов ПОСЛЕ прогрева (те же окна: rng(11)); None — старых нет
         _pn_post, _pb_post = ((list(_r_post[0]), list(getattr(self, "_vec_bounds", []))) if (_r_post is not None and _r_post[0] is not None and _r_post[1] is not None) else ([], []))  # имена/границы ПОСЛЕ — из замера роста: ниже атрибуты возвращаются ingest'у, и self._vec_names перестаёт соответствовать _anchor_post (42 из 175 HOLD_ANCHOR живой книги — veto «несравнимо» без замера: имена 0 против вектора из 24 доменов)
         for _nm, _vl in zip(("_last_vec", "_vec_names", "_vec_bounds"), _lv_save):  # вернуть атрибуты ingest как были (отсутствовавшие — удалить)
             (setattr(self, _nm, _vl) if _vl is not None else (delattr(self, _nm) if hasattr(self, _nm) else None))  # восстановить либо снять
@@ -2541,7 +2542,7 @@ class Unified:
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке): априорный клип c=1 здесь НЕПРИМЕНИМ — аддитивный член 2·c·L/n = 0.40 нат при 64 окнах и 0.22 при 117 (больше допуска 0.25) даёт ложные откаты на шуме 300/300 и слепоту к разбросу окон до 24 нат (tests/test_anchor_gate.py)
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
-                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус (b — по выборке; априорный клип неприменим — см. ветку ANCHOR_RADIUS выше)
+                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус (b — по выборке; априорный клип неприменим — ветка ANCHOR_RADIUS выше)
                     _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_ps, -1.0, 1.0).mean()), 4)}  # диагностика катастрофы
                     if _sq_a - bernoulli_excess_radius(_sq_a, len(_ps), _n_st, self.ANCHOR_ALPHA) > self.WORST_CAT_FRAC and float(np.clip(_ps, -1.0, 1.0).mean()) > 0.0: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём и средний вред положителен
             else:  # прежний запас
