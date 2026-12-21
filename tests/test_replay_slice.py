@@ -2,7 +2,7 @@
 
     При квоте меньше 2048 байт повтор берёт один блок. Гейт меряет CE хвоста домена (последние
     8192 байт), а подача начала защищает хвост вчетверо хуже подачи хвоста (tail-replay −0.33
-    против prefix −0.08). Флаг HAGI_REPLAY_FROM_TAIL (по умолчанию 0) сдвигает блоки к концу домена."""
+    против prefix −0.08). По умолчанию хвост (A/B 21.12: чистый лист — приём стволом с CE 1.58 вместо волокна с CE 2.97, старые лучше на 0.356); HAGI_REPLAY_FROM_TAIL=0 — блоки с начала домена."""
 import hagi.selfdev.unified as U  # приём
 
 
@@ -15,11 +15,11 @@ def _mk(flag):  # пересобрать константу по флагу
         if old is not None: os.environ["HAGI_REPLAY_FROM_TAIL"] = old  # вернуть прежнее значение
 
 
-def test_replay_slice_prefix_by_default_and_tail_with_flag():  # начало по умолчанию, хвост с флагом
+def test_replay_slice_tail_by_default_and_prefix_with_flag_off():  # хвост по умолчанию (O52), начало при флаге 0
     d = bytes(range(256)) * 40  # домен 10240 байт
-    assert _mk("0") is False and _mk("1") is True and _mk(None) is False, "флаг читается неверно"  # флаг: 0 / 1 / нет — False
+    assert _mk("0") is False and _mk("1") is True and _mk(None) is True, "флаг читается неверно"  # флаг: 0 — начало, 1 и нет значения — хвост
     pre = U.Unified._replay_slice(d, 300, False); tail = U.Unified._replay_slice(d, 300, True)  # квота 300 байт, один блок
-    assert pre == d[:300] and len(pre) == 300, "по умолчанию — первый блок (как прежде)"  # прежнее поведение сохранено
+    assert pre == d[:300] and len(pre) == 300, "с флагом 0 — первый блок (как прежде)"  # прежнее поведение доступно
     assert tail == d[-300:] and len(tail) == 300, "с флагом — последние per_domain байт"  # хвост домена
     multi = U.Unified._replay_slice(d, 6144, True)  # квота 6144: три блока по 2048
     assert len(multi) == 6144 and multi[-2048:] == d[-2048:], "последний блок — конец домена"  # блоки сдвинуты к концу
