@@ -2396,6 +2396,7 @@ cert_check(GDN_BETA_MAX <= 2.0, "gdn_nonexpansive", "GDN_BETA_MAX=%.3f: с но�
 
 CONJ_SCAN = int(os.environ.get("HAGI_CONJ_SCAN", "0"))  # 1 — в loss_spectrum искать XOR-зависимости цели от сопряжения лагов при нулевой парной информации (conjugate_lag_reveals; диагностика, A/B)
 _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
+_CERT_RHO_CENTERED = int(os.environ.get("HAGI_CERT_RHO_CENTERED", "0"))  # остаток сертификата шага: 1 — односторонняя центрированная ошибка, коэффициент 1 при ρ (доказано: ceOneHot_line_majorize_of_remainder_at_endpoint_centered); 0 (по умолчанию) — прежняя суп-норма с коэффициентом 2. Замер 21.12 (300 шагов последнего блока, книга 1832): η median 0.0217 против 0.0220, убывание CE −0.1070 против −0.1082, парно лучше 139 / хуже 161 — в шуме: ρ-член не лимитирует шаг на этой книге; нарушений границы 0 в обоих режимах; ветка Bennett-mix при 1 использует ρ_c с коэффициентом 2 (консервативно)
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
 _STEP_EXTEND = int(os.environ.get("HAGI_STEP_EXTEND", "0"))  # пробное удлинение шага правее η_cert (noisy_armijo_accept, TO-CODE 21u): 0 — выключено, 1 — пробовать α из {3, 2}; по умолчанию выключено — A/B на обучении обязателен
@@ -2477,8 +2478,12 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         # измерен в ОДНОЙ точке η₀ (посылка монотонности ρ вдоль луча — эмпирическая). η_cert = A/C,
         # A = −Σa, C = ΣR²/8 + 2ρ·Σ‖D‖²; η_cert = A/(2C), a-priori gain = A²/(4C) (контроль: ρ = 0 ⇒ η_cert = η₀).
         # Если η_cert < η₀ — шаг переставляется на η_cert (клип, как η* → η_root в Bennett).
-        rho = float((lg1 - lg0 - eta * JD).abs().max()) / max(1e-30, eta * eta * D_sq)  # ρ в точке η₀ — sup-норма (13j, ce_remainder_perturb: ‖rem‖_∞ ≤ ρ·η²·‖u‖²); прежде Σrem²/(η²D²) — RMS, занижал в √(NV) раз и завышал η_cert
-        C = R2_sum / 8.0 + 2.0 * rho * D_sq; A_pos = -a_sum  # C и A
+        _rem = lg1 - lg0 - eta * JD  # остаток логитов вдоль луча в точке η₀, (B, V)
+        if _CERT_RHO_CENTERED:  # сдвиг-инвариантный остаток: достаточно односторонней ЦЕНТРИРОВАННОЙ ошибки e_v − e_y ≤ ρ(η‖d‖)², коэффициент при ρ — 1, а не 2 (ceOneHot_line_majorize_of_remainder_at_endpoint_centered); общий дрейф логитов даёт 0
+            rho = float((_rem - _rem.gather(1, y[:, None])).max()) / max(1e-30, eta * eta * D_sq); rho_centered = True  # ρ_c = max по образцам и логитам (e_bv − e_by) / (η²‖d‖²)
+        else:  # прежняя форма: двусторонняя суп-норма, коэффициент 2 (13j, ce_remainder_perturb)
+            rho = float(_rem.abs().max()) / max(1e-30, eta * eta * D_sq); rho_centered = False  # ‖rem‖_∞ / (η²‖d‖²); прежде Σrem²/(η²D²) — RMS, занижал в √(NV) раз
+        C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; A_pos = -a_sum  # C и A: теорема даёт R²/8 + ρ_c·‖d‖²; прежняя (двусторонняя) форма — R²/8 + 2ρ‖d‖²
         _okC = cert_check(C > 0, "certified_step.C_pos", f"C={C}")  # посылка A²/(4C): C > 0 (иначе HOLD: шаг по прежней эвристике)
         eta_cert = A_pos / (2.0 * C) if _okC else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if _okC else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
         if eta_cert < eta:  # нелинейный остаток требует более короткого шага
