@@ -836,6 +836,7 @@ class Unified:
                     self.REPAIR_CONSOLIDATE_SEC = time.perf_counter() - _t0c  # время консолидации последнего защищённого домена (для c_w в отчёте ремонта)
                 if _protected: self.model.sync_device(); print("    GPM protect: " + ", ".join(_protected), flush=True)  # перенос базисов на устройство и печать
         entry["regression"] = bool(regression)  # записать флаг регрессии
+        if getattr(self, "_last_mean_harm", None) is not None: entry["mean_harm"] = dict(self._last_mean_harm)  # средний сдвиг старых, радиус и допуск — в книгу
         entry.update(worst_info)  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт — в книгу
         if (_trunk_rolled or accept_ad is not None) and not entry.get("reused_negative"):  # ствол доказал отрицательное (откат или приём через волокно; спасение волокном при откате — 21zz — сертификат ствола не отменяет)локно): запомнить, чтобы не повторять train при тех же данных
             _neg = _neg_load()  # свежий реестр (мог измениться)
@@ -908,7 +909,7 @@ class Unified:
             "repair": repair,  # итог ремонта забывания
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
             "regression": entry.get("regression", False),  # была ли регрессия
-            "mean_harm": getattr(self, "_last_mean_harm", None),  # средний сдвиг старых за приём, радиус и допуск
+            "mean_harm": entry.get("mean_harm"),  # средний сдвиг старых за приём, радиус и допуск
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
             "j3": entry.get("j3"),  # три валюты цели в явном виде (диагностика, без свёртки)
             "phases": {**_ph, "repair": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, ремонт)
