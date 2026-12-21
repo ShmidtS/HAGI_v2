@@ -46,3 +46,28 @@ def test_block_harmless_to_every_domain_is_dropped(tmp_path, monkeypatch) -> Non
     monkeypatch.setattr(u, "_old_domains_ce_vec", vec)  # подмена замера
     r = u._maybe_shrink("new")  # сжатие
     assert r["status"] == "DROP" and r["block"] == 1, r  # блок 1 снят: всем безразличен, цена окупается
+
+
+def test_screen_skips_block_that_clearly_hurts_domains(tmp_path, monkeypatch) -> None:  # скрининг: блок, явно нужный кому-то, полным вектором не меряется
+    u = _u_with_blocks(tmp_path, monkeypatch)  # модель
+    calls = []  # журнал (бюджет, выключенные блоки)
+    def vec(exclude=None, max_domains=None, *a, **k):  # заглушка по состоянию модели
+        off = [i for i, b in enumerate(u.model.blocks) if float(b[2].detach().abs().sum()) == 0.0 and i >= 1]  # выключенные блоки роста  # выключенные блоки роста
+        calls.append((max_domains, tuple(off)))  # журнал: бюджет и выключенные блоки
+        return list("abcdefghij" * 5), (np.zeros(50) if not off else np.full(50, 3.0)).copy()  # опора либо вектор: блок вредит всем на 3 ната
+    monkeypatch.setattr(u, "_old_domains_ce_vec", vec); monkeypatch.setattr(U.Unified, "SHRINK_SCREEN_DOMAINS", 64)  # скрининг включён
+    r = u._maybe_shrink("new")  # сжатие
+    assert r["status"] == "HOLD" and r["tried"] == [] and r["screened"][0]["i"] == 1, r  # блок нужен: HOLD без полного замера
+    assert not any(c[0] is None and c[1] == (1,) for c in calls), "полный вектор с выключенным блоком не вызывался"  # экономия
+
+
+def test_screen_lets_harmless_block_to_full_measure(tmp_path, monkeypatch) -> None:  # скрининг не мешает снятию безвредного блока
+    u = _u_with_blocks(tmp_path, monkeypatch)  # модель
+    calls = []  # журнал
+    def vec(exclude=None, max_domains=None, *a, **k):  # заглушка
+        off = [i for i, b in enumerate(u.model.blocks) if float(b[2].detach().abs().sum()) == 0.0 and i >= 1]  # выключенные блоки роста
+        calls.append((max_domains, tuple(off)))  # журнал: бюджет и выключенные блоки
+        return list("abcdefghij" * 5), (np.zeros(50) if not off else np.full(50, 0.01)).copy()  # всем +0.01
+    monkeypatch.setattr(u, "_old_domains_ce_vec", vec); monkeypatch.setattr(U.Unified, "SHRINK_SCREEN_DOMAINS", 64)  # скрининг включён
+    r = u._maybe_shrink("new")  # сжатие
+    assert r["status"] == "DROP" and r["block"] == 1 and any(c[0] is None and c[1] == (1,) for c in calls), r  # снят по полному вектору

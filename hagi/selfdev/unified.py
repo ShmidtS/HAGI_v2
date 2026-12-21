@@ -1208,6 +1208,9 @@ class Unified:
     GROW_FRESH = os.environ.get("HAGI_GROW_FRESH", "0") == "1"  # рост блоков на свежем домене (_maybe_grow) в приёме: по умолчанию выключен — прогрев нового блока сдвигает CE старых (копия 19.12: наихудший домен +1.089…+1.512, 158–196 доменов хуже на 0.3 ната), а CE нового после основного обучения тот же (0.428 с блоком против 0.427 без)
     GROW_ANCHOR_DOMAINS = int(os.environ.get("HAGI_GROW_ANCHOR_DOMAINS", "0"))  # сколько старых доменов мерит veto роста блоков (_maybe_grow): 0 — все, как гейт приёма; прежде 24 — блок проходил по выборке, а приём откатывался по всей книге (копия 19.12: anchor_worst 0.18 <= 0.25 против 196 доменов хуже на 0.3 ната на полном векторе)
     OLD_GATE_WINDOWS = int(os.environ.get("HAGI_OLD_GATE_WINDOWS", "282600"))  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
+    SHRINK_SCREEN_DOMAINS = int(os.environ.get("HAGI_SHRINK_SCREEN_DOMAINS", "64"))  # скрининг сжатия: столько доменов в пробном векторе (0 — выключен, все блоки меряются полностью)
+    SHRINK_SCREEN_TOL = float(os.environ.get("HAGI_SHRINK_SCREEN_TOL", "1.0"))  # порог скрина в натах на окно: больше WORST_TOL 0.25 в четыре раза (скрин отсекает только явно нужные блоки, снятие — всегда по полному вектору)
+    SHRINK_SCREEN_WINDOWS = int(os.environ.get("HAGI_SHRINK_SCREEN_WINDOWS", "16384"))  # бюджет окон пробного вектора: 15 блоков на книге 1833 домена — 271 с против 1005 с при 282600 и ~75 минут без скрина  # блок не меряется полностью, если на скрине какое-то окно теряет больше стольких нат (WORST_TOL 0.25 с запасом x4: скрин отсекает только явно нужные блоки, приём — всегда по полному вектору)  # бюджет окон на все старые домены: ~1385 на домен при 201. Замер цены одного замера на книге: 32 тыс. 2.3 с, 164 тыс. 3.0 с, 283 тыс. 4.2 с, 410 тыс. 11.4 с, 819 тыс. 19.1 с (после ~1400 окон на домен цена модели растёт скачком); порог чувствительности гейта по опоре: 2.71 / 0.87 / 0.65 / 0.55 / 0.43 ната. Бюджет 819200 замедлял приём на 79% (245 -> 439 с); 282600 держит цену близкой к прежней
     ADMIT_FALLBACK = os.environ.get("HAGI_ADMIT_FALLBACK", "0") == "1"  # допуск ствола по сравнению с fallback (O21; 0 — выключен, A/B против контроля)
     WORST_GATE = os.environ.get("HAGI_WORST_GATE", "1") == "1"  # гейт отката по наихудшему старому домену
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
@@ -1592,7 +1595,29 @@ class Unified:
             return {"status": "SKIP", "reason": "no_vec"}  # отказ
         best = None  # лучший кандидат (gain, i, mean_d, radius)
         tried = []  # журнал проб
-        for i in range(1, len(blocks)):  # кандидаты — блоки 1..n-1
+        cand = list(range(1, len(blocks)))  # кандидаты на снятие — блоки 1..n-1
+        screened = []  # журнал проб, отсечённых скринингом
+        _bw = self.OLD_GATE_WINDOWS  # бюджет окон полного вектора
+        if self.SHRINK_SCREEN_DOMAINS > 0:  # скрининг малым бюджетом окон: полный вектор по книге из 1833 доменов и 15 блоков стоил ~75 минут на приём (20–21.12), а наихудший домен без любого блока терял >= 1.15 ната при любом бюджете (64 / 256 / все домена)
+            _saved_all = [(blk[2], blk[2].detach().clone()) for blk in blocks[1:]]  # копии выходов всех блоков роста: восстановление при любом исходе
+            try:  # блоки и бюджет — вернуть всегда
+                self.OLD_GATE_WINDOWS = self.SHRINK_SCREEN_WINDOWS; self._last_vec = None  # на время скрина — пробный бюджет; кэш полного вектора недействителен
+                _n0, vs0 = self._old_domains_ce_vec(exclude=source, max_domains=self.SHRINK_SCREEN_DOMAINS)  # опора скрина (та же модель)
+                if vs0 is not None:  # есть замер
+                    for i in list(cand):  # по кандидатам
+                        m.t.zero_(blocks[i][2].data); self._last_vec = None  # выключить блок (вклад 0)
+                        _ni, vsi = self._old_domains_ce_vec(exclude=source, max_domains=self.SHRINK_SCREEN_DOMAINS)  # вектор скрина
+                        blocks[i][2].data.copy_(_saved_all[i - 1][1])  # восстановить блок
+                        if vsi is None or len(vsi) != len(vs0):  # раскладка изменилась — мерить полностью
+                            continue  # раскладка изменилась — мерить полностью
+                        worst_s = float((vsi - vs0).max()) if len(vs0) else 0.0  # наихудший рост CE на окнах скрина
+                        screened.append({"i": i, "worst_screen": round(worst_s, 4)})  # журнал
+                        if worst_s > self.SHRINK_SCREEN_TOL:  # блок нужен кому-то и на малом бюджете — полный вектор не изменит вердикт
+                            cand.remove(i)  # снять с полного замера
+            finally:  # всегда
+                for _w, _sv in _saved_all: _w.data.copy_(_sv)  # блоки — как были  # блоки роста — как были
+                self.OLD_GATE_WINDOWS = _bw; self._last_vec = None  # бюджет полного вектора и кэш (окна другого бюджета)
+        for i in cand:  # оставшиеся после скрининга блоки — полный вектор, решение по нему
             Wd = blocks[i][2]  # выход блока
             saved = Wd.detach().clone()  # копия
             m.t.zero_(Wd.data)  # выключить блок (вклад 0)
@@ -1612,11 +1637,11 @@ class Unified:
             if gain > 0 and worst_d <= self.WORST_TOL and (best is None or gain > best[0]):  # окупается, наихудший домен в допуске (как veto роста) и лучше
                 best = (gain, i)  # кандидат
         if best is None:  # ни один блок не окупается
-            return {"status": "HOLD", "tried": tried}  # размер оставить
+            return {"status": "HOLD", "tried": tried, "screened": screened}  # размер оставить (+ журнал отсечённых скринингом)
         from hagi.models.optimal_lm import drop_block  # физическое удаление
         i = best[1]; n_before = n_total  # до
         _ok = drop_block(m, i)  # удалить блок
-        return {"status": "DROP", "block": i, "gain": round(best[0], 4), "params": [n_before, sum(q.numel() for q in m.params())], "tried": tried}  # итог
+        return {"status": "DROP", "block": i, "gain": round(best[0], 4), "params": [n_before, sum(q.numel() for q in m.params())], "tried": tried, "screened": screened}  # итог (+ журнал отсечённых скринингом)
 
     def _rho_free(self, data: bytes):  # (доля, насыщенный вес): доля градиента свежего домена вне защиты GPM (GPMFreeRatio): rho_free = ||P_perp g||² / ||g||²; компонент потенциала V̂ (TO-CODE 54)
         """Замер по пробному батчу 128 окон (зерно 13) на свежем домене; None — защиты или данных нет. Вынесен из _maybe_widen, чтобы логироваться всегда (порог потолка не должен скрывать потенциал)."""
