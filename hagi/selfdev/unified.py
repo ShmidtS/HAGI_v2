@@ -602,7 +602,8 @@ class Unified:
         regression = _nonfinite or bool(entry.get("reused_negative")) or bool(  # доказанный отрицательный сертификат: откат без повторного обучения; иначе — регрессия есть, если ...
             old_ce_pre is not None and old_ce_post is not None  # ... обе CE измерены ...
             and (old_ce_post > old_ce_pre * 1.25  # ... и CE_после > 1.25·CE_до (среднее) ...
-                 or self._worst_exceeds(pre_layout, source, _post_vec)))  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)
+                 or self._worst_exceeds(pre_layout, source, _post_vec)  # ... либо один старый домен вырос больше WORST_TOL_ROLLBACK (тот же вектор)
+                 or self._mean_harm_exceeds(old_vec_pre, ((self._last_vec[2] if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source) else None)))))  # ... либо средний сдвиг всех старых доказуемо выше MEAN_HARM_TOL (21zz-AB: полный вектор)
         self._fiber_prefit = None  # волокно этого домена ещё не подогнано (сброс на приём)
         _cb = entry.get("ce_before"); _ca = ce if (reps and (reps[-1] or {}).get("best_holdout_ce", 99) != 99) else None; self._admit_gain = (None if (_cb is None or _ca is None) else float(_cb) - float(_ca))  # выигрыш ствола над fallback (O21)
         repair = self._repair_forgetting(source, old_ce_pre, incumbent_state, old_vec_pre)  # ремонт забывания переучиванием старых байт (со скаляром и вектором CE до обучения)
@@ -612,7 +613,8 @@ class Unified:
             regression = bool(entry.get("reused_negative")) or bool(  # сертификат остаётся в силе; иначе — по тому же правилу
                 old_ce_pre is not None and old_ce_post is not None  # обе CE измерены
                 and (old_ce_post > old_ce_pre * 1.25  # CE_после > 1.25·CE_до
-                     or self._worst_exceeds(pre_layout, source, _post_vec)))  # либо наихудший домен выше допуска (тот же вектор)
+                     or self._worst_exceeds(pre_layout, source, _post_vec)  # либо наихудший домен выше допуска (тот же вектор)
+                     or self._mean_harm_exceeds(old_vec_pre, ((self._last_vec[2] if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source) else None)))))  # либо средний сдвиг старых выше MEAN_HARM_TOL
         regression = bool(regression)  # откат по гейтам вреда старым
         if self.ADMIT_FALLBACK and getattr(self, "_two_pass", None) is not None:  # 21zz-K второй проход: точный gF — CE ствола ⊕ сертифицированное волокно (fallback)
             _tp = self._two_pass; self._two_pass = None  # снять зону
@@ -906,6 +908,7 @@ class Unified:
             "repair": repair,  # итог ремонта забывания
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
             "regression": entry.get("regression", False),  # была ли регрессия
+            "mean_harm": getattr(self, "_last_mean_harm", None),  # средний сдвиг старых за приём, радиус и допуск
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
             "j3": entry.get("j3"),  # три валюты цели в явном виде (диагностика, без свёртки)
             "phases": {**_ph, "repair": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, ремонт)
@@ -1143,6 +1146,7 @@ class Unified:
     WIDEN_MAX_DIM = int(os.environ.get("HAGI_WIDEN_MAX", "0"))  # потолок ширины ствола; 0 — БЕЗ потолка (модель росла 32 -> 64 и упёрлась: 719 откатов из 1275 доменов при old_ce 3.7; решает гейт rho_free: расти, пока расширение поднимает свободную долю, иначе откат)
     WIDEN_MIN_RHO = float(os.environ.get("HAGI_WIDEN_MIN_RHO", "0.025"))  # рост ширины принят, только если после него rho_free >= 0.1·WIDEN_RHO (иначе расширение не выводит из насыщения: замер 64 -> 72 -> 80 — rho 0.0096 -> 0.0004, GPM-базис занимает 41 из 80 измерений, каждый домен даёт +8 параметров впустую); FREE — кандидат на теорию (цена параметров против выигрыша потенциала)
     FORGET_TOL = 0.0  # допуск забывания: 0, то есть любое ухудшение CE старых доменов считается забыванием
+    MEAN_HARM_TOL = float(os.environ.get("HAGI_MEAN_HARM_TOL", "0.05"))  # допуск среднего вреда старым за приём (нат на окно): доказанный парной границей сдвиг больше этого — откат; <= 0 — выключено. Прежнее правило допускало рост средней CE старых на 25 % (порог 4.05 при опоре 3.24): приём ns_1867 21.12 сдвинул все 1821 старый домен (среднее +0.318, p99 +1.28, 881 домен хуже 0.3) и был принят
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
     REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
@@ -2700,6 +2704,20 @@ class Unified:
             if proven > _bp: _bp = proven; best = {"harm": harm, "radius": float(r), "beyond": bool(proven > self.TAIL_WORST_TOL), "name": nm, "n": len(d)}  # наихудший по доказанному вреду
         best["median"] = float(np.median(dm)) if dm else None; best["n_dom"] = len(dm)  # медиана по доменам и число судимых
         return best  # словарь решения
+
+    def _mean_harm_exceeds(self, v_pre, v_post) -> bool:
+        """True, если средний прирост CE старых доменов за приём доказуемо больше MEAN_HARM_TOL.
+
+            Парная граница эмпирического Бернстайна на разности «после − до» на ОДНИХ окнах
+            (та же раскладка): mean(d) − radius > tol. Векторов нет или разной длины — False (не блокирует)."""
+        if self.MEAN_HARM_TOL <= 0.0 or v_pre is None or v_post is None:  # выключено либо нет замера
+            return False  # не блокирует
+        if len(v_post) != len(v_pre) or len(v_post) < 256:  # раскладка изменилась либо окон мало — сравнение неверно
+            return False  # не блокирует
+        _np = np; _d = _np.asarray(v_post, dtype=_np.float64) - _np.asarray(v_pre, dtype=_np.float64)  # парные разности по окнам
+        _r = float(paired_margin_eb(_d, n_states=1, delta=self.ANCHOR_ALPHA))  # радиус шума среднего
+        self._last_mean_harm = {"mean": round(float(_d.mean()), 4), "radius": round(_r, 4), "tol": self.MEAN_HARM_TOL}  # диагностика (в журнал приёма)
+        return bool(float(_d.mean()) - _r > self.MEAN_HARM_TOL)  # доказанный средний вред выше допуска
 
     def _worst_exceeds(self, pre_layout, source: str, v_post=None) -> bool:
         """True, если гейт по наихудшему домену включён и какой-то старый домен вырос
