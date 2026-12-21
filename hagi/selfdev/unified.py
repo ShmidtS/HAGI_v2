@@ -2396,7 +2396,7 @@ class Unified:
             return None  # прочие архитектуры — без неё
         import numpy as _np  # массивы
         import torch as _t  # тензоры
-        k = self.k; step = max(1, k // 2)  # контекст и шаг окон — как в _tail_ce
+        k = self.k; step = k  # контекст и шаг окон: без перекрытия (замер 21.12, книга 08:15: шаг k/2 — 3.3420 за 485 с, шаг k — 3.3370 за 237 с, 2k — 3.3347 за 141 с; гейт сравнивает до/после на одном шаге)
         dev = getattr(self.model, "device", "cpu")  # устройство
         vals: list[float] = []  # средняя CE по доменам
         batch: list = []  # домены текущего батча: (X, y)
