@@ -1311,12 +1311,13 @@ class HagiOptimalLM:
         steps_ep = steps_data if max_steps_per_epoch is None else min(max_steps_per_epoch, max(8, steps_data))  # без потолка — из данных; с потолком — не больше бюджета
         total_steps = max(1, epochs * steps_ep)  # всего шагов
         from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
-        _ev = _evolved() if any(v is None for v in (lr_muon, lr_adam, momentum, warmup_frac, beta2)) else {}  # читать только если что-то не задано явно
-        _lm = float(lr_muon if lr_muon is not None else _ev["lr_muon"]); _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
+        _ev = _evolved() if any(v is None for v in (lr_adam, momentum, warmup_frac)) else {}  # эволюционируют только аналитически не выводимые: шаг Adam, момент, разогрев  # читать только если что-то не задано явно
+        _lm = float(lr_muon if lr_muon is not None else MUON_LR_START)  # шаг Muon — константа: длину шага задаёт теорема (клип η·L̂ ≤ c_eff в HybridMuonAdamW.step, 97 % шагов), не эволюция; _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # момент: явный аргумент > флаг HAGI_MOMENTUM > геном
+        _la = float(lr_adam if lr_adam is not None else _ev["lr_adam"]); _mo = float(momentum if momentum is not None else (MOMENTUM_OVERRIDE if MOMENTUM_OVERRIDE is not None else _ev["momentum"]))  # шаг Adam и момент: явный аргумент > флаг HAGI_MOMENTUM > геном (эволюционируют только они и разогрев)
         _sq0 = _sqrt_t_scale(total_steps)  # масштаб 1/√T (нужен для затухания — до оптимизатора)
         _wd = float(wd) if wd is not None else WD_RHO / max(1e-12, _la * _sq0) / max(1, int(total_steps))  # затухание по теореме (WeightDecayLeak.decay_lambda_ge): усадка веса на долю ρ за горизонт T требует λ ≥ ρ/(η·T), η — шаг Adam; при λ = ρ/(η·T) масштаб 1/√T получается сам (η = η_ref/√T ⇒ λ = ρ/(η_ref·√T)); из эволюции больше не читается
         _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else (0.0 if LR_DECAY == "linear" else float(os.environ.get("HAGI_MIN_SCALE", "0.05")))  # нижний предел масштаба: линейный отжиг — к 0 (TO-CODE 18b: worse-case оптимум), cosine — прежний 0.05; из эволюции исключён (выводим)
-        _b2 = float(beta2 if beta2 is not None else _ev["beta2"])  # второй момент AdamW (пока из эволюции; TO-CODE 18i закрывает формулой — ниже)
+        _b2 = float(beta2 if beta2 is not None else _beta2_theory(getattr(self, "_beff_last", None)))  # второй момент AdamW — формула TO-CODE 18i (MuonRmsMatch.beta2Min): β₂ = max(0.9, 1 − 2/B_eff), B_eff — оценка прошлого обучения
         _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
         self._last_opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
         opt = self._last_opt  # оптимизатор этого вызова (диагностика β₂ в конце обучения)
@@ -1557,10 +1558,12 @@ class HagiOptimalLM:
         _mu = float(getattr(_o, "momentum", 0.0))  # момент Muon: эффективный батч момента B_eff ≈ B·(1+μ)/(1−μ) (TO-CODE 18a: Var(m) = σ²(1−μ)/(1+μ)) — учитывать в critical batch size
         if _bh:  # прямая оценка по половинам есть (в рабочем цикле приём = 5–10 шагов, замер один на шаг 0)
             _bc = sorted(_bh)[len(_bh) // 2]; _be = float(batch) if math.isinf(_bc) else float(batch) * _bc / max(1e-12, float(batch) + _bc)  # медиана B_crit, B_eff = B·B_crit/(B+B_crit); +∞ ⇒ B_eff = B
+            self._beff_last = _be  # эффективный пакет этого обучения — для β₂ следующего (формула 18i)
             _bt = {"bcrit": (None if math.isinf(_bc) else _bc), "bcrit_inf": bool(math.isinf(_bc)), "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "beff_mom": float(batch) * (1.0 + _mu) / max(1e-12, 1.0 - _mu), "mu": _mu, "src": "split"}  # β₂ по теории (TO-CODE 18i), фактический и эффективный батч момента (18a)
             _o._bn_hist = []  # окно прямых оценок сбрасывается: оно = один вызов train_optimal
         elif _sg and _n2 > 0 and getattr(_o, "_g2_sum", 0.0) > 0.0:  # иначе — по парам с малым Δθ (σ̂) и энергии градиента (запасной путь)
             _bn0 = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _bc = bcrit_from_halves(float(batch), float(batch) / max(1e-300, _bn0), batch) if _bn0 > float(batch) else math.inf; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # наивная B_crit = σ̂²·B/‖ḡ‖² = s/q, затем поправка 18k: s/(q − s/B); B_eff = B·B_crit/(B+B_crit)
+            self._beff_last = _be  # эффективный пакет этого обучения — для β₂ следующего (формула 18i)
             _bt = {"bcrit": (None if math.isinf(_bc) else _bc), "bcrit_inf": bool(math.isinf(_bc)), "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "beff_mom": float(batch) * (1.0 + _mu) / max(1e-12, 1.0 - _mu), "mu": _mu, "src": "pairs"}  # сравнение с эволюционным
         _o._g2_sum = 0.0; _o._g2_n = 0  # сброс: окно = один вызов train_optimal
         _ch = {i: list(v) for i, v in (getattr(_o, "_chi_hist", None) or {}).items()}  # χ по матрицам (TO-CODE 17z): заполненные окна
@@ -2396,6 +2399,16 @@ cert_check(GDN_BETA_MAX <= 2.0, "gdn_nonexpansive", "GDN_BETA_MAX=%.3f: с но�
 
 CONJ_SCAN = int(os.environ.get("HAGI_CONJ_SCAN", "0"))  # 1 — в loss_spectrum искать XOR-зависимости цели от сопряжения лагов при нулевой парной информации (conjugate_lag_reveals; диагностика, A/B)
 _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки аргмина min-мажоранты на [0, η_cert] (MixMajorantTwoMinima, TO-CODE 21v): сетка по значению + бисекция в ячейке
+MUON_LR_START = float(os.environ.get("HAGI_MUON_LR_START", "0.01"))  # номинальный шаг Muon до первой оценки L̂ (далее клип теоремы η·L̂ ≤ c_eff задаёт длину шага — замер 21.12: 97 % шагов клипуются при 0.01 / 0.03 / 0.1). A/B 21.12: 0.03 на неклипуемых шагах двигает старых (regression), 0.01 — нет
+
+
+def _beta2_theory(beff: float | None, batch: int | None = None) -> float:
+    """Второй момент AdamW по теории (TO-CODE 18i, MuonRmsMatch.beta2Min): β₂ = max(0.9, 1 − 2/B_eff).
+
+        B_eff — эффективный пакет прошлого обучения (B·B_crit/(B + B_crit)); нет оценки — по пакету (B_crit = ∞)."""
+    b = float(beff) if (beff is not None and beff > 0.0) else float(batch or TRAIN_BATCH)  # эффективный пакет
+    return max(0.9, 1.0 - 2.0 / max(1e-12, b))  # нижняя граница 0.9 (β₂_min при малом шуме)
+
 _CERT_RHO_CENTERED = int(os.environ.get("HAGI_CERT_RHO_CENTERED", "0"))  # остаток сертификата шага: 1 — односторонняя центрированная ошибка, коэффициент 1 при ρ (доказано: ceOneHot_line_majorize_of_remainder_at_endpoint_centered); 0 (по умолчанию) — прежняя суп-норма с коэффициентом 2. Замер 21.12 (300 шагов последнего блока, книга 1832): η median 0.0217 против 0.0220, убывание CE −0.1070 против −0.1082, парно лучше 139 / хуже 161 — в шуме: ρ-член не лимитирует шаг на этой книге; нарушений границы 0 в обоих режимах; ветка Bennett-mix при 1 использует ρ_c с коэффициентом 2 (консервативно)
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip

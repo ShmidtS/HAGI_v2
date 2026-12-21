@@ -15,7 +15,7 @@ def test_fitness_counts_retention_of_old_material():  # удержание ст�
     new, old = text(1), text(2)  # новый и старый материал
     m = HagiOptimalLM(dim=24, hidden=16, n_heads=2, seed=3)  # небольшая модель
     for _ in range(3): m.train_optimal(old, epochs=1, batch=32, seq_len=m.k, seed=7, lr_muon=0.02, lr_adam=0.004, momentum=0.8, max_steps_per_epoch=60, gpm_left={}, log_every=0)  # выучить старое
-    gentle = {"batch": 32, "lr_muon": 0.02, "lr_adam": 0.004, "momentum": 0.8}  # аккуратный геном: учиться новому — забывать старое
+    gentle = {"lr_adam": 0.004, "momentum": 0.8, "warmup_frac": 1 / 15}  # аккуратный геном (в эволюции только аналитически не выводимые: шаг Adam, момент, разогрев)
     f_new, f_ret = E.fitness(m, gentle, new), E.fitness(m, gentle, new, old)  # фитнес без удержания и с удержанием
     assert f_ret > f_new + 1e-6  # слагаемое удержания вошло и штрафует (ствол забыл часть старого)
     assert E.RETAIN_W > 0.0 and np.isfinite(f_ret) and np.isfinite(E._ce_on(m, new))  # вес удержания включён, замеры конечны

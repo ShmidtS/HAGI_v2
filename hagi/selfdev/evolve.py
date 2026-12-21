@@ -24,23 +24,21 @@ from typing import Any  # типы
 # оси. Диапазоны широкие (шаги — в 100 раз, пакет — в 16 раз): границы задают только физический
 # смысл, а не мнение автора; внутри мутация не ограничена никакой сеткой значений.
 SPACE: dict[str, tuple[float, float, str, float]] = {  # пространство
-    "lr_muon": (1e-4, 1.0, "log", 0.01),  # шаг Muon (матрицы); дефолт 0.01 — A/B 21.12 на живом приёме (книга 1832 домена, домен 142 КБ, TRAIN_BATCH 64): 0.03 — regression и откат ствола (worst +1.45…+6.23, старые +0.17…+0.26), домен спасается волокном или адаптером (CE 2.76 / 4.84); 0.01 — приём стволом без regression (CE 1.58, старые +0.007 / −0.003). Прежний старт 0.03 найден эволюцией при пакете 4
+    # lr_muon НЕ эволюционирует: длину шага задаёт теорема (клип η·L̂ ≤ c_eff в HybridMuonAdamW.step — замер 21.12: 97 % шагов клипуются при lr 0.01 / 0.03 / 0.1); константа MUON_LR_START 0.01 — шаг до первой оценки L̂
     "lr_adam": (1e-5, 0.3, "log", 5e-3),  # шаг AdamW (таблицы и векторы)
-    "batch": (4, 128, "lin", 16),  # размер пакета (число потоков при переносе состояния)
+    # batch НЕ эволюционирует: пакет задаёт TRAIN_BATCH (цена шага на GPU почти не зависит от пакета, df229c4); эволюционный пакет больше не подставлялся
+    # beta2 НЕ эволюционирует: β₂ = max(0.9, 1 − 2/B_eff) по B_eff прошлого обучения (TO-CODE 18i, MuonRmsMatch.beta2Min; train_optimal)
     "momentum": (0.0, 0.99, "lin", 0.9),  # момент Muon
     # wd НЕ эволюционирует: затухание выведено аналитически (WeightDecayLeak.decay_lambda_ge: λ ≥ ρ/(η·T) для усадки на долю ρ за горизонт T;
     # train_optimal считает его формулой, HAGI_WD_RHO); независимая мутация λ нарушала бы связь с η и T
     "warmup_frac": (0.02, 0.5, "lin", 1 / 15),  # доля шагов разогрева
     # min_scale НЕ эволюционирует: при линейном отжиге (TO-CODE 18b) масштаб шага идёт к 0 — нижний предел выводим (= 0)
-    "beta2": (0.9, 0.9999, "lin", 0.999),  # второй момент AdamW
 }
 DEFAULTS: dict[str, float] = {k: v[3] for k, v in SPACE.items()}  # исходные значения (как у автора кода)
 POP_SIZE = int(_os.environ.get("HAGI_EVOLVE_POP", "4"))  # размер популяции
 PERIOD = int(_os.environ.get("HAGI_EVOLVE_EVERY", "8"))  # раз в столько чанков — одно поколение
 BUDGET_STEPS = int(_os.environ.get("HAGI_EVOLVE_STEPS", "40"))  # шагов обучения на оценку фитнеса
 SIGMA = float(_os.environ.get("HAGI_EVOLVE_SIGMA", "0.25"))  # исходная относительная ширина мутации
-COST_LAMBDA = float(_os.environ.get("HAGI_EVOLVE_COST", "0.03"))  # цена вычислений: наты штрафа за удвоение числа примеров на шаг (batch); 0 — качество любой ценой
-COST_REF = 16.0  # опорный пакет (его цена — ноль)
 RETAIN_W = float(_os.environ.get("HAGI_EVOLVE_RETAIN", "0.5"))  # вес удержания старого материала в фитнесе эволюции: CE на более старом чанке после шага обучения (0 — выключено)
 
 
@@ -77,9 +75,9 @@ def _crossover(a: dict[str, float], b: dict[str, float], rng: random.Random, alp
     return out  # потомок
 
 
-def _round(g: dict[str, float]) -> dict[str, Any]:  # пакет — целое
-    return {**g, "batch": int(max(4, round(g["batch"])))}  # целое число потоков
+def _round(g: dict[str, float]) -> dict[str, float]:  # округление не нужно: целочисленных генов нет
 
+    return dict(g)  # копия генома
 
 def _state_path():  # путь к журналу эволюции
     from hagi.base.util import CKPT_DIR  # каталог чекпойнтов
@@ -124,10 +122,10 @@ def fitness(model, genome: dict[str, Any], data: bytes, retain: bytes | None = N
     без этого слагаемого эволюция выбирает самый дешёвый пакет по цене вычислений, а вред старым не видит)."""
     m = _clone(model)  # снимок ствола (ствол вызывающего не трогается)
     m.active_fiber = None; m.active_adapter = None  # без волокон и адаптеров — оцениваем ствол
-    r = m.train_optimal(data, epochs=1, batch=int(genome["batch"]), seq_len=m.k, seed=7,  # обучение
-                        lr_muon=float(genome["lr_muon"]), lr_adam=float(genome["lr_adam"]), momentum=float(genome["momentum"]),  # шаги, момент и пакет претендента
+    r = m.train_optimal(data, epochs=1, seq_len=m.k, seed=7,  # обучение (пакет — TRAIN_BATCH по умолчанию)
+                        lr_adam=float(genome["lr_adam"]), momentum=float(genome["momentum"]), warmup_frac=float(genome["warmup_frac"]),  # шаг Adam, момент и разогрев претендента
                         max_steps_per_epoch=BUDGET_STEPS, gpm_left={}, log_every=0)  # без GPM: сравниваем оптимизатор, а не защиту
-    f = float(r["val_ce_after"]) + COST_LAMBDA * math.log2(max(1.0, float(genome["batch"])) / COST_REF)  # контроль после обучения плюс цена вычислений на шаг
+    f = float(r["val_ce_after"])  # фитнес — контрольная CE после обучения (цена пакета ушла вместе с геном batch)
     if RETAIN_W > 0.0 and retain is not None: f += RETAIN_W * _ce_on(m, retain)  # удержание старого материала после шага
     return f  # фитнес (меньше — лучше)
 
