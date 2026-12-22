@@ -33,3 +33,9 @@ def test_replay_slice_keeps_blocks_contiguous():  # блоки — непрер�
         for tail in (False, True):  # оба режима
             s = U.Unified._replay_slice(d, q, tail); assert all(s[i:i + 64] in d for i in range(0, len(s) - 63, 64)), "блоки должны быть непрерывными отрезками домена"  # связность >= 64 байт
             assert len(s) == min(q, len(d)), "длина среза"  # длина
+
+
+def test_replay_frac_default_grows_with_the_book():  # объём повтора по умолчанию — 8 длин нового домена (книга из десятков доменов)
+    """A/B 22.12 на копии живой книги (79 живых): 2.0 — оба приёма отклонены, средний вред старых +0.07 / +0.09;
+    8.0 — три прогона из трёх стволом, вред −0.0095 / +0.0056, время то же."""
+    assert U.Unified.REPLAY_FRAC == 8.0, U.Unified.REPLAY_FRAC  # повтор растёт вместе с книгой
