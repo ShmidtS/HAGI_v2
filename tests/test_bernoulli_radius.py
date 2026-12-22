@@ -3,7 +3,7 @@
 строгая монотонность KL, граница корня, событие ошибки точного корня).
 
 Гейт доказывает превышение доли катастрофических окон: p ≥ a − R. Радиус — точный корень
-уравнения klBern(a, b) = c при c = ln((n+1)·m/δ)/n, минимум с Хефдингом √(c/2) и с a."""
+уравнения klBern(a, b) = c при c = ln(m/δ)/n (точная Чернова, kl_tail_upper), минимум с Хефдингом √(c/2) и с a."""
 import math  # логарифм и корень
 
 import numpy as np  # сетка долей
@@ -20,7 +20,7 @@ def _kl(p, q):  # расхождение Кульбака–Лейблера Б�
 
 
 def _c(n, m, delta=0.05):  # бюджет значимости на одно наблюдение
-    return math.log((n + 1.0) * m / delta) / n  # метод типов: множитель n+1
+    return math.log(m / delta) / n  # точная Чернова P(доля >= a) <= e^(−n·c) (kl_tail_upper), без множителя n+1
 
 
 def test_radius_is_the_kl_root():  # радиус — корень уравнения klBern(a, a − R) = c
@@ -31,10 +31,10 @@ def test_radius_is_the_kl_root():  # радиус — корень уравне�
             assert abs(_kl(a, a - r) - c) < 1e-9  # уравнение выполнено
 
 
-def test_budget_matches_method_of_types():  # бюджет значимости: (n+1)·e^(−n·c)·m = δ
+def test_budget_matches_chernoff_bound():  # бюджет значимости: e^(−n·c)·m = δ
     n, m = 282, 1694  # окна и домены
     c = _c(n, m)  # бюджет
-    assert abs((n + 1.0) * math.exp(-n * c) * m - 0.05) < 1e-9  # ровно δ на домен
+    assert abs(math.exp(-n * c) * m - 0.05) < 1e-9  # ровно δ на домен
 
 
 def test_not_weaker_than_hoeffding():  # минимум не слабее Хефдинга при любой доле
@@ -44,7 +44,7 @@ def test_not_weaker_than_hoeffding():  # минимум не слабее Хеф
 
 def test_stronger_than_hoeffding_at_gate_thresholds():  # порог гейта вдвое ниже
     thr = lambda n: next(a / 10000 for a in range(1, 10000) if a / 10000 - bernoulli_excess_radius(a / 10000, n, M) > 0.02)  # порог по наблюдаемой доле
-    assert abs(thr(141) - 0.114) < 0.002 and abs(thr(282) - 0.083) < 0.002  # как в TO-CODE 21t (доп. 2)
+    assert abs(thr(141) - 0.094) < 0.002 and abs(thr(282) - 0.069) < 0.002  # точная Чернова (TO-CODE 21zz-CN): прежде по методу типов 0.114 / 0.083
     assert thr(141) < 0.55 * (0.02 + math.sqrt(math.log(2 * M / 0.05) / (2 * 141)))  # вдвое лучше прежнего Хефдинга
 
 
@@ -60,7 +60,7 @@ def test_monotone_in_sample_and_alpha():  # больше наблюдений и
 
 def test_edge_all_windows_catastrophic():  # край a = 1: наивная формула даёт NaN (0·ln 0), радиус обязан быть конечным
     r = bernoulli_excess_radius(1.0, N, M)  # все окна — катастрофа
-    assert abs(r - 0.1034) < 1e-3 and 1.0 - r > 0.89  # сертификат p ≥ 0.8966, а не p ≥ 1 (TO-CODE 21t, сверка патча)
+    assert abs(r - 0.0713) < 1e-3 and 1.0 - r > 0.92  # сертификат p ≥ 0.9287, а не p ≥ 1 (TO-CODE 21zz-CN: точная Чернова; по методу типов было 0.1034)
     assert 0.0 < r < math.sqrt(_c(N, M) / 2.0) + 1e-12  # радиус — корень, не Хефдинг и не ноль
 
 
