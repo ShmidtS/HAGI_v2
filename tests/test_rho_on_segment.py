@@ -64,3 +64,30 @@ def test_rho_covers_step_end_in_one_scale():  # отчётная ρ не мен�
             assert r["rho"] >= rho_end * 0.9, (seed, r["rho"], rho_end)  # отчётная ρ учитывает конец шага
             checked += 1  # проверено
     assert checked > 0  # что-то проверено
+
+
+def test_pointwise_rho_counts_every_sample():  # остаток по образцам: Σ_b ρ_b вместо ρ_max без множителя B — обещанное убывание выполняется
+    """CEJacobianMajorizer.batch_line_majorize_remainder_endpoint_pointwise: C = Σ_b R_b²/8 + 2·Σ_b ρ_b·‖d‖²;
+    прежний код брал ρ_max по образцам БЕЗ множителя B (теорема с максимумом: 2·B·ρ_max·‖d‖²) — край η_cert уходил вправо,
+    шаг удерживала лишь обрезка по аргмину; поточечная сумма ставит край по теореме (TO-CODE 21zz-CN).
+    Оба режима — на ОДНОМ состоянии модели (после шага с иной ρ состояния расходятся)."""
+    ratios = []  # отношения Σ_b ρ_b / (B·ρ_max)
+    for seed in range(3):  # случаи
+        m, X, y, blk = _case(seed)  # случай (детерминирован зерном)
+        for _ in range(3): M.certified_step(m, m.logits, blk, X, y)  # прогрев до сравниваемого состояния
+        snap = [p.detach().clone() for p in m.params()]  # снимок состояния
+        out = {}  # результат по режиму
+        for flag in (1, 0):  # поточечно, затем прежний максимум
+            with t.no_grad():  # вернуть состояние
+                for p_, s_ in zip(m.params(), snap): p_.copy_(s_)  # вернуть параметр (снимок до шага)
+            M._CERT_VIOLATIONS.clear(); M._CERT_SOFT.clear()  # журналы шага
+            old = M._CERT_RHO_POINTWISE; M._CERT_RHO_POINTWISE = bool(flag)  # режим остатка
+            try: out[flag] = M.certified_step(m, m.logits, blk, X, y)  # шаг
+            finally: M._CERT_RHO_POINTWISE = old  # вернуть
+        B = X.shape[0]; rho_pw, eta_pw = out[1]["rho"], out[1]["eta"]; rho_mx, eta_mx = out[0]["rho"], out[0]["eta"]  # ρ и шаг по режимам
+        assert rho_mx <= rho_pw <= rho_mx * B + 1e-9, (seed, rho_pw, rho_mx)  # сумма по образцам: не меньше максимума и не больше B·максимума
+        for flag in (0, 1):  # оба режима: обещанное убывание выполнено фактически
+            assert out[flag]["gain"] >= out[flag]["gain_pred"] - 1e-9, (seed, flag, out[flag]["gain"], out[flag]["gain_pred"])  # фактическое убывание не меньше обещанного мажорантой
+        assert eta_pw <= eta_mx + 1e-12, (seed, eta_pw, eta_mx)  # шаг не длиннее прежнего (мажоранта честнее)
+        ratios.append(rho_pw / max(1e-30, rho_mx))  # во сколько раз сумма больше максимума
+    assert min(ratios) > 1.5, ratios  # у большинства образцов остаток одного порядка с максимумом — иначе проверка не отличает формы

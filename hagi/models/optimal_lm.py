@@ -2409,7 +2409,8 @@ def _beta2_theory(beff: float | None, batch: int | None = None) -> float:
     b = float(beff) if (beff is not None and beff > 0.0) else float(batch or TRAIN_BATCH)  # эффективный пакет
     return max(0.9, 1.0 - 2.0 / max(1e-12, b))  # нижняя граница 0.9 (β₂_min при малом шуме)
 
-_CERT_RHO_CENTERED = int(os.environ.get("HAGI_CERT_RHO_CENTERED", "0"))  # остаток сертификата шага: 1 — односторонняя центрированная ошибка, коэффициент 1 при ρ (доказано: ceOneHot_line_majorize_of_remainder_at_endpoint_centered); 0 (по умолчанию) — прежняя суп-норма с коэффициентом 2. Замер 21.12 (300 шагов последнего блока, книга 1832): η median 0.0217 против 0.0220, убывание CE −0.1070 против −0.1082, парно лучше 139 / хуже 161 — в шуме: ρ-член не лимитирует шаг на этой книге; нарушений границы 0 в обоих режимах; ветка Bennett-mix при 1 использует ρ_c с коэффициентом 2 (консервативно)
+_CERT_RHO_CENTERED = int(os.environ.get("HAGI_CERT_RHO_CENTERED", "0"))  # остаток сертификата шага: 1 — односторонняя центрированная ошибка, коэффициент 1 при ρ (доказано: ceOneHot_line_majorize_of_remainder_at_endpoint_centered); 0 (по умолчанию) — прежняя суп-норма с коэффициентом 2. Замер 21.12 (300 шагов последнего блока, книга 1832): η median 0.0217 против 0.0220, убывание CE −0.1070 против −0.1082, парно лучше 139 / хуже 161 — в шуме: ρ-член не лимитирует шаг на этой книге; нарушений границы 0 в обоих режимах; ветка Bennett-mix при 1 использует ρ_c с коэффициентом 2 (консервативно)
+_CERT_RHO_POINTWISE = os.environ.get("HAGI_CERT_RHO_POINTWISE", "1") == "1"  # остаток якобиана в certified_step — по образцам: C = Σ_b R_b²/8 + k·Σ_b ρ_b·‖d‖² (CEJacobianMajorizer.batch_line_majorize_remainder_endpoint_pointwise, TO-CODE 21zz-CN); 0 — прежний максимум ρ_max по образцам и логитам без множителя B
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
 _STEP_EXTEND = int(os.environ.get("HAGI_STEP_EXTEND", "0"))  # пробное удлинение шага правее η_cert (noisy_armijo_accept, TO-CODE 21u): 0 — выключено, 1 — пробовать α из {3, 2}; по умолчанию выключено — A/B на обучении обязателен
@@ -2493,10 +2494,10 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         # Если η_cert < η₀ — шаг переставляется на η_cert (клип, как η* → η_root в Bennett).
         _rem = lg1 - lg0 - eta * JD  # остаток логитов вдоль луча в точке η₀, (B, V)
         if _CERT_RHO_CENTERED:  # сдвиг-инвариантный остаток: достаточно односторонней ЦЕНТРИРОВАННОЙ ошибки e_v − e_y ≤ ρ(η‖d‖)², коэффициент при ρ — 1, а не 2 (ceOneHot_line_majorize_of_remainder_at_endpoint_centered); общий дрейф логитов даёт 0
-            rho = float((_rem - _rem.gather(1, y[:, None])).max()) / max(1e-30, eta * eta * D_sq); rho_centered = True  # ρ_c = max по образцам и логитам (e_bv − e_by) / (η²‖d‖²)
+            rho = float(((_rem - _rem.gather(1, y[:, None])).amax(dim=1)).sum()) / max(1e-30, eta * eta * D_sq) if _CERT_RHO_POINTWISE else float((_rem - _rem.gather(1, y[:, None])).max()) / max(1e-30, eta * eta * D_sq); rho_centered = True  # ρ_c = max по образцам и логитам (e_bv − e_by) / (η²‖d‖²)
         else:  # прежняя форма: двусторонняя суп-норма, коэффициент 2 (13j, ce_remainder_perturb)
-            rho = float(_rem.abs().max()) / max(1e-30, eta * eta * D_sq); rho_centered = False  # ‖rem‖_∞ / (η²‖d‖²); прежде Σrem²/(η²D²) — RMS, занижал в √(NV) раз
-        C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; A_pos = -a_sum  # C и A: теорема даёт R²/8 + ρ_c·‖d‖²; прежняя (двусторонняя) форма — R²/8 + 2ρ‖d‖²
+            rho = float(_rem.abs().amax(dim=1).sum()) / max(1e-30, eta * eta * D_sq) if _CERT_RHO_POINTWISE else float(_rem.abs().max()) / max(1e-30, eta * eta * D_sq); rho_centered = False  # ‖rem‖_∞ / (η²‖d‖²); прежде Σrem²/(η²D²) — RMS, занижал в √(NV) раз
+        C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; A_pos = -a_sum  # при _CERT_RHO_POINTWISE rho — сумма по образцам Σ_b ρ_b (batch_line_majorize_remainder_endpoint_pointwise: остаток Σ_b R_b²/8 + 2·Σ_b ρ_b·‖d‖²; прежний максимум без множителя B уводил край η_cert вправо); C и A: теорема даёт R²/8 + ρ_c·‖d‖²; прежняя (двусторонняя) форма — R²/8 + 2ρ‖d‖²
         _okC = cert_check(C > 0, "certified_step.C_pos", f"C={C}")  # посылка A²/(4C): C > 0 (иначе HOLD: шаг по прежней эвристике)
         eta_cert = A_pos / (2.0 * C) if _okC else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if _okC else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
         if eta_cert < eta:  # нелинейный остаток требует более короткого шага
@@ -2561,16 +2562,16 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                 _rho_new = _rho_mid = rho; _rho_nonmono = False  # ρ на отрезке: η₀, середина, η*
                 if eta > 0:  # шаг ненулевой — мерить
                     with t.no_grad():  # замер без графа
-                        _lg2 = logits_fn(X); _rho_end = float((_lg2 - lg0 - eta * JD).abs().max()) / max(1e-30, eta * eta * D_sq)  # ρ(η*) — та же шкала, что ρ(η₀)
+                        _lg2 = logits_fn(X); _rho_end = (float((_lg2 - lg0 - eta * JD).abs().amax(dim=1).sum()) if _CERT_RHO_POINTWISE else float((_lg2 - lg0 - eta * JD).abs().max())) / max(1e-30, eta * eta * D_sq)  # ρ(η*) — та же шкала, что ρ(η₀)
                     _rho_mid = _rho_end  # шаг не длиннее η₀: середина и конец внутри измеренного
                     if eta > eta0 + 1e-12:  # шаг ПРАВЕЕ точки измерения ρ — середина отрезка [η₀, η*] обязательна
                         _eta_m = 0.5 * (eta0 + eta); _lgm = logits_fn(X)  # середина отрезка
-                        _rho_mid = float((_lgm - lg0 - _eta_m * JD).abs().max()) / max(1e-30, _eta_m * _eta_m * D_sq)  # ρ в середине
+                        _rho_mid = (float((_lgm - lg0 - _eta_m * JD).abs().amax(dim=1).sum()) if _CERT_RHO_POINTWISE else float((_lgm - lg0 - _eta_m * JD).abs().max())) / max(1e-30, _eta_m * _eta_m * D_sq)  # ρ в середине
                         _rho_nonmono = _rho_mid > max(rho, _rho_end) * (1.0 + 1e-6)  # горб: середина выше обоих концов
                         cert_check(not _rho_nonmono, "certified_step.rho_nonmonotone", f"rho0={rho:.4g} rho_mid={_rho_mid:.4g} rho_end={_rho_end:.4g} eta={eta:.4g} eta0={eta0:.4g}")  # посылка монотонности ρ на отрезке шага
                 _rho_new = max(rho, _rho_mid)  # допуск по наибольшей ρ на отрезке
                 if _rho_new > rho * (1.0 + 1e-6):  # остаток на отрезке больше измеренного в η₀ — мажоранта с прежней ρ недействительна
-                    C = R2_sum / 8.0 + 2.0 * _rho_new * D_sq; rho = _rho_new; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
+                    C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * _rho_new * D_sq; rho = _rho_new; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
                     # шаг — аргмин min-мажоранты с НОВОЙ ρ (не параболы: её аргмин длиннее и гарантии не даёт); убывание гарантировано
                     # только левее аргмина (g(η) ≤ g(argmin) < 0), поэтому шаг принимается равным min(фактический, аргмин)
                     _gp = lambda _e: bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq)  # производная мажоранты с новой ρ
