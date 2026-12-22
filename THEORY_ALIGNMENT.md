@@ -5,10 +5,11 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (403)
+## в коде (404)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| Unified.StormCompose.adamwGpmStep / wd_leak_in_protected: decoupled WD до проекции сжимает защищённую компоненту в (1 − λη) за шаг; «WD надо отключать не только у GPM-строк, но и в проекции» | `hagi/models/optimal_lm.py::HybridMuonAdamW.step` (delta = upd + wd·W, затем _proj_out) | в коде проекция применяется к СУММЕ шага и затухания: W′ = W − η·P(upd + wd·W), ⟨ΔW, u⟩ = 0, защищённая компонента не сжимается (wd_proj_preserves) — сверка по строкам 493–494; storm_gpm_rate_bound_l2 (проекция не ухудшает STORM-границу в ℓ₂) — в HAGI_v2 STORM-шага нет, не к чему применять |
 | PairedGain.forget_gate_false_le (шаг принимается ⇔ измеренный прирост CE на старых ≤ ε − radius; adoptMDL: gain − λc − r > g₀) | `hagi/selfdev/unified.py::Unified._mean_harm_exceeds` (mean(d) − r > MEAN_HARM_TOL, EB на парной разности), `hagi/selfdev/unified.py::_accept_via_adapter` (_lcb > ADAPTER_MIN_GAIN) | гейт забывания — та же форма; в ADOPT-гейте адаптера MDL-цена байтов λ·c заменена политикой ADAPTER_MIN_GAIN = 0.005 (цена вечных байт на горизонте двух приёмов вместо 2.6·10⁻⁵ по MDL) |
 | Runtime/UTF8Automaton (leadExpect: 0xC2..DF → 1, 0xE0..EF → 2, 0xF0..F4 → 3; isCont: 0x80..0xBF; правило: lead — до проверки текущего байта), 5b72556 | `hagi/models/archiver.py::_Utf8Automaton`, `hagi/models/archiver.py::_utf8_mask`, `hagi/models/archiver.py::UTF8_MASK` (HAGI_UTF8_MASK) | архиватор: маска недопустимых следующих байтов, 0 параметров; только для валидного UTF-8 потока, флаг в заголовке (HAGI7); кодер и декодер — один автомат, без потерь |
 | Step/GPM.orthonormal_append, joint_gpm_protects (объединённый базис ортонормирован и защищает оба домена) | `hagi/models/optimal_lm.py::_merge_keep_old`, `hagi/models/optimal_lm.py::_orthonormal_check` | новые направления ортонормируются, проецируются на дополнение старого, SVD остатка — взаимная ортогональность по построению; `_orthonormal_check` проверяет UᵀU = I |
