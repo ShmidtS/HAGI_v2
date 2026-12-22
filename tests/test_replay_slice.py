@@ -38,4 +38,4 @@ def test_replay_slice_keeps_blocks_contiguous():  # блоки — непрер�
 def test_replay_frac_default_grows_with_the_book():  # объём повтора по умолчанию — 8 длин нового домена (книга из десятков доменов)
     """A/B 22.12 на копии живой книги (79 живых): 2.0 — оба приёма отклонены, средний вред старых +0.07 / +0.09;
     8.0 — три прогона из трёх стволом, вред −0.0095 / +0.0056, время то же."""
-    assert U.Unified.REPLAY_FRAC == 8.0, U.Unified.REPLAY_FRAC  # повтор растёт вместе с книгой
+    assert U.REPLAY_FRAC == 8.0, U.REPLAY_FRAC  # повтор растёт вместе с книгой
