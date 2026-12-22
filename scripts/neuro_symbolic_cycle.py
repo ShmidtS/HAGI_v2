@@ -53,6 +53,7 @@ def main() -> None:
     max_minutes = ( float(sys.argv[1]) if len(sys.argv) > 1 else 480.0 )  # предел времени в минутах: аргумент или 480
     deadline = ( time.time() + max_minutes * 60 )  # момент окончания: сейчас + минуты·60 секунд
   # загрузить модель, если файл есть, иначе создать новую
+    if not unified.Unified.exists() and ( unified.CKPT_DIR / "bigram_skip_audit.json" ).exists(): ( unified.CKPT_DIR / "bigram_skip_audit.json" ).unlink()  # чистый лист: аудит ранга скипа от ПРЕЖНЕЙ книги не должен задавать ранг новой — ДО построения модели (22.12: ранг 32 от книги из 171 домена дал 34 538 параметров вместо 22 250)
     u = ( unified.Unified.load() if unified.Unified.exists() else unified.Unified() )  # ...иначе новая
     st = load_state()  # состояние просмотра диска
     TEXT_ONLY = ( __import__("os").environ.get("HAGI_TEXT_ONLY", "1") == "1" )  # текстовая диета: HAGI_TEXT_ONLY=1 — только печатные файлы без дублей
