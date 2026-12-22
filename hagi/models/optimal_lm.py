@@ -168,7 +168,7 @@ def _derived_skip_rank() -> int:  # DERIVED ранг скипа (TO-CODE 40: ran
     _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # корень проекта: models -> hagi -> корень
     _dir = os.environ.get("HAGI_CKPT_DIR", "").strip() or os.path.join(_root, "checkpoints")  # каталог книги: HAGI_CKPT_DIR, иначе <корень>/checkpoints (прежде путь был жёстким: копия книги с иным рангом скипа не грузилась — ранг брался из чужого отчёта)
     p = os.path.join(_dir, "bigram_skip_audit.json")  # файл аудита
-    if not os.path.exists(p): return 8  # нет данных — прежний ранг
+    if not os.path.exists(p) or not os.path.exists(os.path.join(_dir, "unified_ledger.json")): return 8  # нет данных — прежний ранг; аудит без книги не считается: чистый лист наследовал ранг 32 от прежней книги из 171 домена (22.12), хотя стартовать должен с 8
     try: r = int(json.load(open(p, encoding="utf-8")).get("rank_derived_median") or 8)  # медиана
     except Exception: return 8  # повреждён — прежний ранг
     return max(8, min(32, r))  # границы {8..32}: load с паддингом нулями (тождественный скип)

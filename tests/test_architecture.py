@@ -227,3 +227,20 @@ def test_gdn_beta_max_is_two_reflection_allowed():  # потолок β запи
     import hagi.models.optimal_lm as M  # модель
     assert M.GDN_BETA_MAX == 2.0, M.GDN_BETA_MAX  # режим отражения достижим
     assert M.GDN_BETA_MAX <= 2.0  # посылка не-расширения (gdn2_forget_nonexpansive)
+
+
+def test_skip_rank_is_not_inherited_by_a_fresh_book():  # чистый лист стартует с рангом скипа 8, даже если остался аудит прежней книги
+    """22.12: после удаления книги в checkpoints остался bigram_skip_audit.json с рангом 32 от книги из 171 домена —  # имена
+    новый чистый лист стартовал с 34 538 параметров вместо 22 250 (два фактора вместо одного в сравнении)."""  # прежний каталог окружения и временный каталог книги
+    import json, os, tempfile  # файлы
+    import hagi.models.optimal_lm as M  # модель
+    old = os.environ.get("HAGI_CKPT_DIR"); d = tempfile.mkdtemp()  # свой каталог книги
+    os.environ["HAGI_CKPT_DIR"] = d  # шаг
+    try:  # сценарий
+        json.dump({"rank_derived_median": 32}, open(os.path.join(d, "bigram_skip_audit.json"), "w"))  # аудит без книги
+        assert M._derived_skip_rank() == 8, "аудит без книги не должен задавать ранг"  # нет данных — прежний ранг
+        open(os.path.join(d, "unified_ledger.json"), "w").write("{}")  # книга есть
+        assert M._derived_skip_rank() == 32  # аудит при книге действует
+    finally:  # шаг
+        if old is None: os.environ.pop("HAGI_CKPT_DIR", None)  # шаг
+        else: os.environ["HAGI_CKPT_DIR"] = old  # шаг

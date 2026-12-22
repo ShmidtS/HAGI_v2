@@ -6,7 +6,7 @@
 Кодирование потоковое (по байту: предиктор обновляется только уже закодированным), на CUDA
 есть побитно равный пакетный прогон нейрони. Декодирование — тот же поток, поэтому симметричен.
 
-Контейнер HAGI6 | u32 n | u8 k | u16 eta | отпечаток модели 16 Б | sha256 данных 16 Б | u32 crc32 | поток.
+Контейнер HAGI7 | u32 n | u8 k | u16 eta | u8 utf8-маска (0/1) | отпечаток модели 16 Б | sha256 данных 16 Б | u32 crc32 | поток.
 Архив раскодирует только ТА ЖЕ модель: содержимое привязано к весам и k.
 
 Прежние кодеки (пакетный HAGI3 и потоковая смесь с таблицей контекстов HAGI4) удалены: на 6
@@ -18,12 +18,13 @@ import hashlib  # хеширование
 import struct  # упаковка и распаковка двоичных заголовков
 import zlib  # контрольная сумма потока
 
+import os  # окружение: флаг UTF-8-маски
 import numpy as np  # численные массивы
 from typing import TYPE_CHECKING  # импорты только для аннотаций
 if TYPE_CHECKING:  # только для средств проверки типов
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор (аннотация)
 
-MAGIC = b"HAGI6"  # сигнатура архива
+MAGIC = b"HAGI7"  # сигнатура архива
 TOP, HALF, Q1, Q3 = 0xFFFFFFFF, 0x80000000, 0x40000000, 0xC0000000  # константы кодера: 2^32−1, 2^31, 2^30, 3·2^30
 
 
@@ -205,7 +206,6 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
     ln K/η + η·(M−m)²/8 с оптимумом η* = √((M−m)²/(8·ln K)); прежняя оценка 2√(η·L̄·ln K) с запретом
     η·ℓ ≤ 1/2 следовала из устаревшей леммы mwu_potential_step (теперь есть безусловный
     mwu_potential_jensen и mwu_potential_hoeffding). η записывается в заголовок — архивы с разными η совместимы."""
-    import os  # окружение: шаг Хеджа
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if eta is None:  # шаг не задан явно
         from hagi.models.optimal_lm import HEDGE_ETA  # шаг по умолчанию
@@ -216,12 +216,15 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
     # Потоковый шаг на GPU стоит 4.5 мс (сотни запусков маленьких ядер на байт), на CPU — 0.77 мс: кодирование и
     # декодирование идут на CPU-копии модели (одинаковые байты на любой машине; GPU-цикл не блокируется).
     enc = ArithEncoder()  # арифметический кодер
+    utf8 = UTF8_MASK and _is_utf8(data)  # маска UTF-8: только для валидного UTF-8 потока (двоичные данные она бы ломала)
+    au = _Utf8Automaton()  # автомат кодера
     for s in data:  # по байтам
         q = np.maximum(pr.predict_probs().astype(np.float32), 1e-9); q /= q.sum()  # распределение следующего байта с полным носителем
+        if utf8: q = _utf8_mask(q, au.need)  # недопустимые байты — нулевая масса (автомат, 0 параметров)
         enc.encode_step(np.asarray([s], dtype=np.int64), q[None, :])  # закодировать
-        pr.update(s)  # обновить предиктор фактическим байтом
+        pr.update(s); au.step(s)  # обновить предиктор и автомат фактическим байтом
     payload = enc.finish()  # битовый поток
-    return (MAGIC + struct.pack(">IBH", len(data), model.k, eta_q) + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, отпечаток модели
+    return (MAGIC + struct.pack(">IBHB", len(data), model.k, eta_q, int(bool(utf8))) + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, флаг UTF-8, отпечаток модели
             + hashlib.sha256(data).digest()[:16] + struct.pack(">I", zlib.crc32(payload) & 0xFFFFFFFF) + payload)  # sha256 данных (16 Б), crc32 потока, тело
 
 
@@ -229,21 +232,22 @@ def decompress(model, payload: bytes) -> bytes:
     """Раскодировать архив compress; проверяет отпечаток модели, crc32 потока и sha256 данных."""
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if payload[: len(MAGIC)] != MAGIC:  # не тот формат
-        raise ValueError("not a HAGI6 archive")  # ошибка
-    n, k, eta_q = struct.unpack(">IBH", payload[5:12])  # число байтов, контекст, шаг Хеджа
-    fp, th = payload[12:28], payload[28:44]  # отпечаток модели и sha256 данных
-    (crc,) = struct.unpack(">I", payload[44:48])  # контрольная сумма потока
-    body = payload[48:]  # тело
+        raise ValueError("not a HAGI7 archive")  # ошибка
+    n, k, eta_q, utf8 = struct.unpack(">IBHB", payload[5:13])  # число байтов, контекст, шаг Хеджа, флаг UTF-8-маски
+    fp, th = payload[13:29], payload[29:45]  # отпечаток модели и sha256 данных
+    (crc,) = struct.unpack(">I", payload[45:49])  # контрольная сумма потока
+    body = payload[49:]  # тело
     if k != model.k or fp != model_fingerprint(model):  # контекст или модель другие
         raise ValueError("model context length or fingerprint mismatch")  # ошибка: распакует только та же модель
     if (zlib.crc32(body) & 0xFFFFFFFF) != crc:  # поток повреждён
         raise ValueError("payload corrupt")  # ошибка
     pr = _make_predictor(model, eta_q / 65535.0); model = pr.model  # предиктор с тем же η (тот же путь, что compress)
-    dec = ArithDecoder(body); out = bytearray()  # декодер и результат
+    dec = ArithDecoder(body); out = bytearray(); au = _Utf8Automaton()  # декодер, результат и автомат (тот же, что у кодера)
     for _ in range(n):  # n байтов
         q = np.maximum(pr.predict_probs().astype(np.float32), 1e-9); q /= q.sum()  # то же распределение, что у кодера
+        if utf8: q = _utf8_mask(q, au.need)  # та же маска, что у кодера (без потерь: декодер повторяет кодер)
         s = int(dec.decode_step(q[None, :])[0])  # раскодировать байт
-        out.append(s); pr.update(s)  # та же история, что у кодера
+        out.append(s); pr.update(s); au.step(s)  # та же история, что у кодера
     if hashlib.sha256(bytes(out)).digest()[:16] != th:  # контрольная сумма не сошлась
         raise ValueError("decoded bytes do not match the archive checksum")  # ошибка
     return bytes(out)  # исходные байты
@@ -255,6 +259,31 @@ def _with_adapter(u, domain, fn, *args):  # выполнить fn с адапт�
         return fn(*args)  # кодирование или раскодирование
     finally:  # всегда после
         u.model.domain_adapter = None  # отключить адаптер домена
+
+
+UTF8_MASK = os.environ.get("HAGI_UTF8_MASK", "1") == "1"  # маска допустимых следующих байтов по автомату UTF-8 (0 параметров): lead-байт задаёт число continuation
+_LEAD_EXPECT = tuple((1 if 0xC2 <= b <= 0xDF else 2 if b <= 0xEF else 3 if b <= 0xF4 else 0) for b in range(256))  # leadExpect: 0xC2..DF -> 1, 0xE0..EF -> 2, 0xF0..F4 -> 3 (UTF8Automaton.leadExpect_classify); прочее -> 0
+
+
+class _Utf8Automaton:  # автомат валидного UTF-8 (lead-байт задаёт число continuation), 0 параметров
+    """need — сколько continuation-байтов (0x80..0xBF) обязан быть следующий байт; valid — поток остаётся валидным.
+    Правило кода: состояние обновляется ПОСЛЕ каждого фактического байта (lead задаёт ожидание)."""
+
+    def __init__(self) -> None:  # начать
+        self.need = 0; self.valid = True  # ничего не ждём; поток валиден
+
+    def step(self, b: int) -> None:  # фактический байт получен
+        if self.need > 0:  # ждали continuation
+            if 0x80 <= b <= 0xBF: self.need -= 1  # isCont — получили
+            else: self.valid = False  # нарушение: маску больше не применяем
+        else: self.need = _LEAD_EXPECT[b]  # lead-байт задаёт число continuation (0 — обычный ASCII / продолжение свободно)
+
+
+def _utf8_mask(q: "np.ndarray", need: int) -> "np.ndarray":  # обнулить недопустимые байты и перенормировать
+    q = q.copy()  # не портить исходное распределение
+    if need > 0: q[:0x80] = 0.0; q[0xC0:] = 0.0  # только continuation 0x80..0xBF
+    elif need == 0: q[0x80:0xC0] = 0.0  # continuation без lead недопустим
+    return q / q.sum()  # перенормировка (масса на допустимых байтах не нулевая: 256 или 64 позиции с полом 1e-9)
 
 
 def _read(x) -> bytes:  # байты из bytes, текста (utf-8) или пути к файлу
@@ -285,3 +314,8 @@ def decompress_bytes(u, payload, domain: str | None = None, out_path: str | None
         import pathlib  # работа с путями
         pathlib.Path(out_path).write_bytes(data)  # записать раскодированные байты
     return data  # исходные байты
+
+
+def _is_utf8(data: bytes) -> bool:  # валидный ли UTF-8 поток (иначе автомат неприменим)
+    try: data.decode("utf-8"); return True  # декодируется без ошибок
+    except UnicodeDecodeError: return False  # двоичные или битые байты
