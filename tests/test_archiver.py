@@ -146,3 +146,17 @@ def test_grow_width_preserves_logits_and_adapters(tmp_path, monkeypatch):
     assert u.adapter_bank.d == mm.dim and info["d"][1] == mm.dim  # ширина банка = dim модели; записанная новая dim = dim модели
     with t.no_grad():  # без записи градиентов
         assert float((mm.logits(X) - b).abs().max()) < 1e-4  # logits с адаптером сохранны: расхождение < 1e-4
+
+
+def test_utf8_automaton_matches_lead_expect():  # таблица lead-байтов и автомат — по UTF8Automaton.leadExpect / isCont
+    """22.12: таблица с вложенными тернарниками без нижней границы давала 0x41 -> 2, 0xBF -> 2, 0xC0 -> 2 —
+    маска резала ASCII и архив раздувался в 16 раз (47 732 -> 782 897 Б на шести доменах)."""
+    import numpy as np  # массивы
+    from hagi.models import archiver as A  # архиватор
+    exp = np.zeros(256, dtype=int); exp[0xC2:0xE0] = 1; exp[0xE0:0xF0] = 2; exp[0xF0:0xF5] = 3  # таблица lead-байтов: 1, 2 или 3 continuation
+    assert tuple(int(x) for x in exp) == A._LEAD_EXPECT  # таблица совпадает с теоремой
+    au = A._Utf8Automaton(); needs = []  # автомат и журнал ожиданий
+    for b in "привет мир, ".encode("utf-8")[:24]: needs.append(au.need); au.step(b)  # русский UTF-8
+    assert needs == [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0] and au.valid  # перед каждым continuation ждём его
+    bad = A._Utf8Automaton(); bad.step(0xD0); bad.step(0x41)  # ASCII после lead-байта
+    assert not bad.valid  # нарушение замечено

@@ -262,8 +262,7 @@ def _with_adapter(u, domain, fn, *args):  # выполнить fn с адапт�
 
 
 UTF8_MASK = os.environ.get("HAGI_UTF8_MASK", "1") == "1"  # маска допустимых следующих байтов по автомату UTF-8 (0 параметров): lead-байт задаёт число continuation
-_LEAD_EXPECT = tuple((1 if 0xC2 <= b <= 0xDF else 2 if b <= 0xEF else 3 if b <= 0xF4 else 0) for b in range(256))  # leadExpect: 0xC2..DF -> 1, 0xE0..EF -> 2, 0xF0..F4 -> 3 (UTF8Automaton.leadExpect_classify); прочее -> 0
-
+_LEAD_EXPECT = tuple((1 if 0xC2 <= b <= 0xDF else 2 if 0xE0 <= b <= 0xEF else 3 if 0xF0 <= b <= 0xF4 else 0) for b in range(256))  # leadExpect_classify: 0xC2..DF -> 1, 0xE0..EF -> 2, 0xF0..F4 -> 3 continuation; прочее (ASCII, continuation, 0xC0..C1, >= 0xF5) -> 0
 
 class _Utf8Automaton:  # автомат валидного UTF-8 (lead-байт задаёт число continuation), 0 параметров
     """need — сколько continuation-байтов (0x80..0xBF) обязан быть следующий байт; valid — поток остаётся валидным.
