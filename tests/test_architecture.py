@@ -218,3 +218,12 @@ def test_config_root_is_project_root() -> None:  # корень проекта �
     from hagi.base import util  # каталог чекпойнтов строится от корня
     assert (config.ROOT / "pyproject.toml").exists(), config.ROOT  # корень там, где pyproject.toml
     assert util.CKPT_DIR.parent == config.ROOT and util.CKPT_DIR.name == "checkpoints"  # чекпойнты — <корень>/checkpoints (после группировки base/ путь считался на уровень выше — цикл писал в hagi/checkpoints)
+
+
+def test_gdn_beta_max_is_two_reflection_allowed():  # потолок β записи GDN — 2.0 (режим отражения), а не 1.9
+    """Замер 22.12 на C-стенде (S₃, кристаллизация Cartan A₂, порог b > 1.94): β_max 2.0 — 32 % → 100 %,
+    β_max 1.9 с честным потолком в графе — кристаллизация не срабатывает, 32 % → 32 %. Посылка β·‖k‖² ≤ 2
+    нестрогая; α = 0.96·sigmoid < 1 исключает полюс (21zz-AD′)."""
+    import hagi.models.optimal_lm as M  # модель
+    assert M.GDN_BETA_MAX == 2.0, M.GDN_BETA_MAX  # режим отражения достижим
+    assert M.GDN_BETA_MAX <= 2.0  # посылка не-расширения (gdn2_forget_nonexpansive)
