@@ -49,6 +49,16 @@ def chi_spec(tr_m: float, tr_m2: float, rows: int) -> float:
     return float(min(float(rows), max(1.0, rows * tr_m2 / (tr_m * tr_m))))  # клип в [1, m] (численный)
 
 
+def bcrit_from_naive(b0: float, batch: float) -> float:
+    """B_crit из наивной оценки b₀ = σ̂²·B/‖ḡ_B‖² = s/q без половин батча.
+
+    Наивная оценка всегда меньше B (супремум B при G → 0: `bcrit_naive_lt_batch`),
+    поэтому поправка на шум — деление на относительный сигнал:
+    b₀/(1 − b₀/B) = (s/q)·B/(B − s/q) = s/(q − s/B) = s/G в точности
+    (`MuonRmsMatch.bcrit_corrected_from_naive`). При G ≤ 0 (b₀ ≥ B) — +∞."""
+    return (float(b0) / (1.0 - float(b0) / float(batch))) if 0.0 < float(b0) < float(batch) else math.inf  # сигнал положителен — поправка; иначе критический батч бесконечен
+
+
 def bcrit_from_halves(s: float, q: float, batch: int) -> float:
     """B_crit = tr Σ/‖g‖² по половинам батча с поправкой на шум (TO-CODE 18k).
 
@@ -1562,7 +1572,7 @@ class HagiOptimalLM:
             _bt = {"bcrit": (None if math.isinf(_bc) else _bc), "bcrit_inf": bool(math.isinf(_bc)), "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "beff_mom": float(batch) * (1.0 + _mu) / max(1e-12, 1.0 - _mu), "mu": _mu, "src": "split"}  # β₂ по теории (TO-CODE 18i), фактический и эффективный батч момента (18a)
             _o._bn_hist = []  # окно прямых оценок сбрасывается: оно = один вызов train_optimal
         elif _sg and _n2 > 0 and getattr(_o, "_g2_sum", 0.0) > 0.0:  # иначе — по парам с малым Δθ (σ̂) и энергии градиента (запасной путь)
-            _bn0 = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _bc = bcrit_from_halves(float(batch), float(batch) / max(1e-300, _bn0), batch) if _bn0 > float(batch) else math.inf; _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # наивная B_crit = σ̂²·B/‖ḡ‖² = s/q, затем поправка 18k: s/(q − s/B); B_eff = B·B_crit/(B+B_crit)
+            _bn0 = (sorted(_sg)[len(_sg) // 2] ** 2) * float(batch) / (getattr(_o, "_g2_sum") / _n2); _bc = bcrit_from_naive(_bn0, float(batch)); _be = float(batch) * _bc / max(1e-12, float(batch) + _bc)  # запасной путь B_crit (нет оценок по половинам): наивная оценка b₀ = σ̂²·B/‖ḡ‖² = s/q всегда < B, поэтому поправка на шум b₀/(1 − b₀/B) = s/G в точности (MuonRmsMatch.bcrit_corrected_from_naive); прежнее условие _bn0 > batch было недостижимо, а при срабатывании давало inf (bcrit_naive_lt_batch) = s/q, затем поправка 18k: s/(q − s/B); B_eff = B·B_crit/(B+B_crit)
             self._beff_last = _be  # эффективный пакет этого обучения — для β₂ следующего (формула 18i)
             _bt = {"bcrit": (None if math.isinf(_bc) else _bc), "bcrit_inf": bool(math.isinf(_bc)), "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "beff_mom": float(batch) * (1.0 + _mu) / max(1e-12, 1.0 - _mu), "mu": _mu, "src": "pairs"}  # сравнение с эволюционным
         _o._g2_sum = 0.0; _o._g2_n = 0  # сброс: окно = один вызов train_optimal

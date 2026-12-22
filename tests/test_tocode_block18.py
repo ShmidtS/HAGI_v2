@@ -294,3 +294,14 @@ def test_generate_mixture_beats_neuron_on_repetitive_text():  # выигрыш �
 
 
 
+
+
+def test_bcrit_from_naive_corrects_noise_exactly():  # запасной путь B_crit без половин: b₀/(1 − b₀/B) = s/G, прежнее условие было недостижимо
+    """MuonRmsMatch.bcrit_naive_lt_batch, bcrit_corrected_from_naive. Прежний код запускал ветку при _bn0 > batch
+    (недостижимо: s/q < B всегда) и внутри давал inf; на (G, s, B) = (1,4,16), (0.3,9,8), (2,2,4) истинный B_crit = 4, 30, 1."""
+    from hagi.models.optimal_lm import bcrit_from_naive  # запасной путь
+    for G, s, B in ((1.0, 4.0, 16), (0.3, 9.0, 8), (2.0, 2.0, 4)):  # сигнал, шум, пакет
+        q = G + s / B; b0 = s / q  # энергия батч-градиента и наивная оценка
+        assert b0 < B  # наивная оценка всегда меньше пакета — прежнее условие недостижимо
+        assert math.isclose(bcrit_from_naive(b0, B), s / G, rel_tol=1e-12), (G, s, B)  # точная поправка
+    assert math.isinf(bcrit_from_naive(16.0, 16.0)) and math.isinf(bcrit_from_naive(20.0, 16.0)) and math.isinf(bcrit_from_naive(0.0, 16.0))  # сигнала нет — бесконечность

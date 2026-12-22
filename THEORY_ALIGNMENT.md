@@ -5,10 +5,11 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (404)
+## в коде (405)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| Optimization/MuonRmsMatch.bcrit_naive_lt_batch, bcrit_corrected_from_naive (наивная B_crit = s/q всегда < B; b₀/(1 − b₀/B) = s/G в точности) | `hagi/models/optimal_lm.py::bcrit_from_naive` (запасной путь B_crit без половин) | ИСПРАВЛЕНО по указанию канала: прежняя ветка запускалась при _bn0 > batch (недостижимо) и давала inf → заниженная β₂ через B_eff при G ≤ 0. Теперь b₀/(1 − b₀/B), иначе inf. Основной путь по половинам (стр. 1469) корректен. ChiSpec (χ = m·tr M²/(tr M)²: 1 ≤ χ ≤ m) — в коде chi_spec, клип избыточен математически, защита от float32; χ — только диагностика |
 | Unified.StormCompose.adamwGpmStep / wd_leak_in_protected: decoupled WD до проекции сжимает защищённую компоненту в (1 − λη) за шаг; «WD надо отключать не только у GPM-строк, но и в проекции» | `hagi/models/optimal_lm.py::HybridMuonAdamW.step` (delta = upd + wd·W, затем _proj_out) | в коде проекция применяется к СУММЕ шага и затухания: W′ = W − η·P(upd + wd·W), ⟨ΔW, u⟩ = 0, защищённая компонента не сжимается (wd_proj_preserves) — сверка по строкам 493–494; storm_gpm_rate_bound_l2 (проекция не ухудшает STORM-границу в ℓ₂) — в HAGI_v2 STORM-шага нет, не к чему применять |
 | PairedGain.forget_gate_false_le (шаг принимается ⇔ измеренный прирост CE на старых ≤ ε − radius; adoptMDL: gain − λc − r > g₀) | `hagi/selfdev/unified.py::Unified._mean_harm_exceeds` (mean(d) − r > MEAN_HARM_TOL, EB на парной разности), `hagi/selfdev/unified.py::_accept_via_adapter` (_lcb > ADAPTER_MIN_GAIN) | гейт забывания — та же форма; в ADOPT-гейте адаптера MDL-цена байтов λ·c заменена политикой ADAPTER_MIN_GAIN = 0.005 (цена вечных байт на горизонте двух приёмов вместо 2.6·10⁻⁵ по MDL) |
 | Runtime/UTF8Automaton (leadExpect: 0xC2..DF → 1, 0xE0..EF → 2, 0xF0..F4 → 3; isCont: 0x80..0xBF; правило: lead — до проверки текущего байта), 5b72556 | `hagi/models/archiver.py::_Utf8Automaton`, `hagi/models/archiver.py::_utf8_mask`, `hagi/models/archiver.py::UTF8_MASK` (HAGI_UTF8_MASK) | архиватор: маска недопустимых следующих байтов, 0 параметров; только для валидного UTF-8 потока, флаг в заголовке (HAGI7); кодер и декодер — один автомат, без потерь |
