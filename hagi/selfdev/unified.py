@@ -1162,7 +1162,7 @@ class Unified:
     REPAIR_C_USED = 1.0  # c модели остатка Δ(1 − c√x): доли x_i = ((1 − r/Δ_i)/c)² от c не зависят (пропорции), Σ share = 1 задаёт r*; c_hat измеряется по отдаче (TO-CODE 52) — пока диагностика
     MIN_SCALE = float(os.environ.get("HAGI_MIN_SCALE", "0.0"))  # финишный пол шага: 0 (LastIterateConvex: O(1/√T) без ln T штрафа; положительный пол теряет Ω(ln T)); None — эволюционный
     REPAIR_SHARE = os.environ.get("HAGI_REPAIR_SHARE", "wf")  # доля байтов ремонта: "wf" — водонапорение, minimax-оптимум по max остатка (RepairShareOpt.share_is_minimax, TO-CODE 49; default), x_i ∝ (1 − r/Δ_i)₊², r* — точный уровень префикса; | "sqrt" (n_i ∝ √Δ_i, робаст при неизвестном Δ, cc1bdd1, но формально не minimax — sqrt_share_not_minimax)
-    REPAIR_MODE = "replay"   # "replay" (переучивать старые байты) | "block"
+    REPAIR_MODE = os.environ.get("HAGI_REPAIR_MODE", "off")  # "off" — ремонт забывания выключен (по умолчанию) | "replay" (переучивать старые байты) | "block" (блоки роста). По умолчанию off: на чистом листе 21–22.12 все 101 раунд отклонены (99 ROLLBACK с нулевым выигрышем, 2 RETRAIN, принятых нет), а доучивание старых байтов при любой скорости шага повышает CE старых (замер 22.12 на живой книге: средний сдвиг старых +0.01…+0.17, максимум +0.45…+0.92 при lr_muon 0.0003…0.01 и lr_adam 0.0003 / 0.003) — модель на старых уже в минимуме, шаг по ним только шумит; при этом раунды съедали ~120 шагов и 6 проходов вектора по книге на приём
     WORST_TOL = 0.25       # допуск забывания наихудшего домена (нат): ремонт продолжается, пока max_i (post_i − pre_i) > WORST_TOL
     WORST_CAT_D = float(os.environ.get("HAGI_WORST_CAT_D", "10.0"))  # вред окна (nat), считаемый катастрофическим (FREE; обычный приём: b до 8.7 nat, cat 7 % при пороге 3 — не катастрофа)
     WORST_CAT_FRAC = float(os.environ.get("HAGI_WORST_CAT_FRAC", "0.02"))  # доля катастрофических окон для отката (FREE; ns_0857: b 40 nat, sig2 54–109, прирост 1.5–2.0 — принято из-за клипа)
@@ -1247,6 +1247,8 @@ class Unified:
             эмпирического Бернштейна для попарных разностей post_vec − new_vec;
             иначе веса возвращаются к снимку и цикл стоп. Возвращает {"rounds": [...],
             "mode"/"why", "forgot": post − pre}."""
+        if self.REPAIR_MODE == "off":  # ремонт выключен: ни прохода по книге, ни шагов
+            return {"rounds": [], "mode": "off", "why": "off"}  # пустой итог
         self._last_vec = None  # модель меняется: кэш вектора CE недействителен
         import torch as _t  # локальный импорт torch
         import numpy as _np  # локальный импорт numpy

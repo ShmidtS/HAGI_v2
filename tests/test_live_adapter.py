@@ -168,6 +168,7 @@ def test_repair_block_is_frozen_in_general_training_and_persisted(tmp_path, monk
     import torch as t  # тензоры
     from hagi.selfdev import unified as U  # единая модель
     monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # контрольная точка := tmp_path
+    monkeypatch.setattr(U.Unified, "REPAIR_MODE", "replay")  # механизм ремонта тестируется в его режиме (по умолчанию off: tests/test_repair_off.py)
     monkeypatch.setenv("HAGI_ARCH", "rope")  # тест о Rope-механизмах (блоки W1/Wo, адаптеры A/B)
     monkeypatch.setattr(U.Unified, "ARCH", "rope")  # атрибут класса читается при создании
     u = U.Unified()  # новая единая модель
@@ -195,6 +196,7 @@ def test_repair_retrains_old_domains_until_forgetting_is_gone(tmp_path, monkeypa
     import torch as t  # тензоры
     from hagi.selfdev import unified as U  # единая модель
     monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # контрольная точка := tmp_path
+    monkeypatch.setattr(U.Unified, "REPAIR_MODE", "replay")  # механизм ремонта тестируется в его режиме (по умолчанию off: tests/test_repair_off.py)
     monkeypatch.setenv("HAGI_ARCH", "rope")  # тест о Rope-механизмах (блоки W1/Wo, адаптеры A/B)
     monkeypatch.setattr(U.Unified, "ARCH", "rope")  # атрибут класса читается при создании
     u = U.Unified()  # новая единая модель
@@ -223,6 +225,7 @@ def test_repair_continues_while_the_worst_domain_is_still_forgotten(tmp_path, mo
     (домен a — в норме, домен b — забыт; каждый раунд снижает CE домена b на 0.3)."""
     from hagi.selfdev import unified as U  # единая модель
     monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # контрольная точка := tmp_path
+    monkeypatch.setattr(U.Unified, "REPAIR_MODE", "replay")  # механизм ремонта тестируется в его режиме (по умолчанию off: tests/test_repair_off.py)
     monkeypatch.setenv("HAGI_ARCH", "rope")  # тест о Rope-механизмах (блоки W1/Wo, адаптеры A/B)
     monkeypatch.setattr(U.Unified, "ARCH", "rope")  # атрибут класса читается при создании
     u = U.Unified()  # новая единая модель
