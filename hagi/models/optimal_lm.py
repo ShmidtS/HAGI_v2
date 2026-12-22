@@ -241,8 +241,8 @@ _free_cache: dict = {}  # кэш ортонормированного допол
 
 POLAR_ADAPTIVE = int(os.environ.get("HAGI_POLAR_ADAPTIVE", "0"))  # адаптивный бюджет итераций NS по измеренному остатку (TO-CODE 66); A/B
 POLAR_ADAPTIVE_EPS = float(os.environ.get("HAGI_POLAR_ADAPTIVE_EPS", "0.05"))  # допуск остатка ортогональности e_s
-HEDGE_CLIP = float(os.environ.get("HAGI_HEDGE_CLIP", "10.0"))  # клип потерь экспертов Хеджа (нат); η = 1/(2·клип) — связаны формулой (MirrorHedgeMWU.mwu_sqrt_bound). Замер ns_0800: clip 4 ⇒ clip_rate 42 % (смещение вне теоремы) и архив 1170 Б; clip 10 ⇒ 3,2 % и 1158 Б — оставлен 10
-HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.environ.get("HAGI_HEDGE_CLIP", "10.0")))))  # шаг Хеджа: по умолчанию 1/(2·HEDGE_CLIP)
+HEDGE_CLIP = float(os.environ.get("HAGI_HEDGE_CLIP", "10.0"))  # клип потерь экспертов Хеджа (нат); η по умолчанию 1/(2·клип) — прежняя связь по устаревшей посылке η·ℓ ≤ ½ (mwu_sqrt_bound), сохранена как измеренное значение. Замер ns_0800: clip 4 ⇒ clip_rate 42 % (смещение вне теоремы) и архив 1170 Б; clip 10 ⇒ 3,2 % и 1158 Б — оставлен 10
+HEDGE_ETA = float(os.environ.get("HAGI_HEDGE_ETA", "%.6g" % (0.5 / float(os.environ.get("HAGI_HEDGE_CLIP", "10.0")))))  # шаг Хеджа: по умолчанию 1/(2·HEDGE_CLIP) — измеренное значение (clip 10: доля клипа 3,2 %, архив 1158 Б против clip 4 — 42 % и 1170 Б), а не теоретический оптимум: по причинному регрету (MirrorHedge.hedge_causal_regret: T·KL(ρ‖w₀) + n(M−m)²/(8T)) оптимум η* = √((M−m)²/(8·KL)), для потерь в [0, клип] и K экспертов — √(клип²/(8·ln K)): при K = 7 и клипе 10 это ≈ 1,55, т. е. прежний запрет η·клип ≤ ½ был лишь посылкой устаревшей леммы (TO-CODE 21zz-CN); большее η требует отдельного замера по архиву
 MUON_L_MIN_STEP = float(os.environ.get("HAGI_MUON_L_MIN_STEP", "1e-4"))  # минимальный ‖Δθ‖ для оценки секущей гладкости (меньше — шум float32)
 MUON_L_CAP = float(os.environ.get("HAGI_MUON_L_CAP", "1000.0"))  # потолок L̂ на секущую (‖g‖/‖Δθ‖ при малом шаге численно неограничен)
 MUON_KAPPA = float(os.environ.get("HAGI_MUON_KAPPA", "0.5"))  # порог сброса момента: μ⟨buf,g⟩ < −(1−κ)‖g‖²; κ=0.5 ⇒ несброшенный момент даёт gain ≥ ‖g‖²/2 (momentum_gain_kappa; прежний κ=1)
@@ -1357,7 +1357,7 @@ class HagiOptimalLM:
                 pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)
                 pq = np.stack([sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # PPM и LZP: вероятность верного байта
                 c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(HEDGE_CLIP, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
-                cert_check(HEDGE_ETA * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={HEDGE_ETA} clip={HEDGE_CLIP}")  # 13a/13h: η·клип потерь <= 1/2 (mwu_sqrt_bound)
+                cert_check(HEDGE_ETA > 0.0, "hedge.eta_pos", "η > 0")  # запрет η·клип ≤ ½ снят: причинный регрет hedge_causal_regret и безусловный Йенсен mwu_potential_jensen (TO-CODE 21zz-CN)
                 _hbal = float((HEDGE_ETA * c.mean(axis=0)).max()) if c.size else 0.0  # max по позициям η·L̄ (L̄ — средняя кумулятивная потеря экспертов): вторая посылка mwu_sqrt_bound (TO-CODE 21zc)
                 cert_check(_hbal <= math.log(pq.shape[0]) + 1e-12, "hedge.hbal_within_theorem", soft=True,  # мягкое: посылка mwu_sqrt_bound — шаговая потеря, в коде кумулятивная; за пределом действует безусловная mwu_double_upper
                         detail=f"η·L̄ = {_hbal:.3g} > ln K = {math.log(pq.shape[0]):.3g}: позиций в теореме {int(((HEDGE_ETA * c.mean(axis=0)) <= math.log(pq.shape[0]) + 1e-12).sum()) if c.size else 0} из {c.shape[1]}")  # 21zc: за пределом действует только безусловная часть mwu_double_upper (−ln W ≤ ln K + η·ℓ_min)
@@ -1874,8 +1874,8 @@ class MirrorHedgeStreamPredictor:
 
     def __init__(self, model: "HagiOptimalLM | None" = None, eta: float = HEDGE_ETA) -> None:  # создать
         self.model, self.eta = model, float(eta); self.clip_hits = 0; self.clip_n = 0  # модель и шаг; счётчик клипа (доля позиций с −log p > clip)
-        cert_check(self.eta * HEDGE_CLIP <= 0.5 + 1e-9, "hedge.eta_clip_le_half", f"η·клип = {self.eta * HEDGE_CLIP:.3f} > 1/2: regret-гарантия MWU (mwu_sqrt_bound) разорвана")  # инвариант Хеджа (TO-CODE 13a/13h): η·клип <= 1/2
-        cert_check(self.eta * HEDGE_CLIP <= 0.5 + 1e-12, "hedge.eta_clip_le_half", f"eta={self.eta} clip={HEDGE_CLIP}")  # посылка mwu_sqrt_bound: η·клип ≤ 1/2
+        cert_check(self.eta > 0.0, "hedge.eta_pos", "η > 0")  # запрет η·клип ≤ ½ снят: причинный регрет hedge_causal_regret (TO-CODE 21zz-CN) # инвариант Хеджа (TO-CODE 13a/13h): η·клип <= 1/2
+        cert_check(self.eta > 0.0, "hedge.eta_pos", "η > 0")  # запрет η·клип ≤ ½ снят (hedge_causal_regret)
         # веса: [модель, PPM, LZP] (без модели — [PPM, LZP])
         self.weights = np.array([0.60, 0.30, 0.10], dtype=np.float64) if model is not None else np.array([0.8, 0.2])  # веса
         self.uni = np.ones(256, dtype=np.float64)  # счётчик порядка 0

@@ -184,39 +184,27 @@ def model_fingerprint(model) -> bytes:
 
 
 def _make_predictor(model, eta: float) -> "MirrorHedgeStreamPredictor":
-    """Предиктор для кодера/декодера — ОДИН путь для обоих. На GPU (HAGI_ARCHIVE_GRAPH=1): StreamState со
-    статическими буферами и CUDA-graph (step_graphed побитно равен step: max|diff| 0.0 на 800 байтах;
-    ~3× быстрее eager-GPU). На CPU или HAGI_ARCHIVE_GRAPH=0: CPU-копия модели и прежний побайтовый шаг.
-    Шаг η квантуется одинаково (16 бит) и записывается в заголовок."""
-    import os  # окружение
+    """Предиктор для кодера/декодера — ОДИН путь для обоих, всегда на CPU-копии модели: архив побайтно
+    одинаков на любой машине и на любом устройстве исходной модели (контракт: кодер и декодер считают
+    одно и то же). Прежде на GPU шёл через CUDA-graph (step_graphed): логиты процессора и видеокарты
+    различаются на ~7·10⁻⁷ в float32, и архив, сжатый на видеокарте, НЕ распаковывался на процессоре
+    (контрольная сумма не сходилась); к тому же graph был медленнее процессора (замер 22.12, шесть
+    кусков по 64 КБ: graph 992 Б/с и 90 602 Б, процессор 1092 Б/с и 88 990 Б)."""
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
-    eta_q = min(65534, int(round(eta * 65535)))  # η квантованный
-    use_graph = (getattr(model, "device", "cpu") == "cuda") and os.environ.get("HAGI_ARCHIVE_GRAPH", "1") == "1"  # graph только на GPU
-    if not use_graph:  # прежний путь
-        model = _cpu_model(model)  # CPU-копия
-    pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор (step на CPU или graph на GPU)
-    if use_graph:  # GPU: состояние с graph
-        pr.st = _GraphState(model)  # шаги через step_graphed
+    eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно значение
+    model = _cpu_model(model)  # CPU-копия: одинаковые байты на любой машине
+    pr = MirrorHedgeStreamPredictor(model, eta=eta_q / 65535.0)  # предиктор (побайтовый шаг на процессоре)
     pr._eta_q = eta_q  # для заголовка
     return pr  # готовый предиктор
 
 
-class _GraphState(__import__('hagi.models.optimal_lm', fromlist=['StreamState']).StreamState):
-    """StreamState, чей step идёт через CUDA-graph (step_graphed): тот же результат, один запуск на байт."""
-
-    def __init__(self, model) -> None:  # создать
-        super().__init__(model)  # обычное состояние
-        self.init_static()  # статические буферы для graph
-
-    def step(self, b: int):  # тот же интерфейс, что StreamState.step
-        return self.step_graphed(self.m.t.as_tensor(int(b), device=self.s_e.device)).clone()  # шаг через graph (клон: s_lg один тензор на все шаги)
-
-
 def compress(model, data: bytes, eta: float | None = None) -> bytes:
-    """Сжать data под моделью. eta — шаг Хеджа; None — 1/(2·HAGI_HEDGE_CLIP) (клип 10 ⇒ η = 0,05): по MirrorHedgeMWU.mwu_sqrt_bound
-        regret ≤ 2√(η·L̄·ln K) растёт по η, поэтому оптимум — максимальное допустимое η = 1/(2·клип)
-        (посылка η·ℓ ≤ 1/2). Клип и η связаны формулой, не двумя константами; η записывается
-        в заголовок — архивы с разными η совместимы."""
+    """Сжать data под моделью. eta — шаг Хеджа; None — 1/(2·HAGI_HEDGE_CLIP) (клип 10 ⇒ η = 0,05): измеренное
+    значение (доля клипа 3,2 %), а не теоретический оптимум. Причинный регрет Хеджа
+    (MirrorHedge.hedge_causal_regret, TO-CODE 21zz-CN): T·KL(ρ‖w₀) + n(M−m)²/(8T), т. е. по η —
+    ln K/η + η·(M−m)²/8 с оптимумом η* = √((M−m)²/(8·ln K)); прежняя оценка 2√(η·L̄·ln K) с запретом
+    η·ℓ ≤ 1/2 следовала из устаревшей леммы mwu_potential_step (теперь есть безусловный
+    mwu_potential_jensen и mwu_potential_hoeffding). η записывается в заголовок — архивы с разными η совместимы."""
     import os  # окружение: шаг Хеджа
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if eta is None:  # шаг не задан явно
