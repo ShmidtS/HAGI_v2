@@ -393,3 +393,14 @@ def test_lone_harm_counts_duplicate_domains_once():  # дубли одного �
     ex = u._worst_exceeds((pre, np.array(bounds), names), "n"); info = u._worst_decision  # вердикт и решение
     assert info["harm_domains"] == 3, info  # три источника: две группы по имени и явная копия
     assert _dom_key({"dup_of": "z"}, "x_g12") == "z" and _dom_key({}, "x_g12") == "x"  # ключ: явный dup_of, иначе базовое имя
+
+
+def test_gpm_protect_keeps_wide_radius_domains():  # широкий радиус = «не измерен»: защита не снимается
+    """RepairLoop.gpmProtect_unbounded_unprotected: отбор по harm − radius > tol при любом tol допускает
+    сколь угодно большой истинный вред у домена с широким радиусом."""
+    from hagi.selfdev.unified import Unified  # класс книги
+    rad = {"wide": 0.60, "narrow": 0.05}  # радиусы наихудших
+    cert = {"wide": -0.10, "narrow": -0.10}; recent = ["wide", "narrow", "unmeasured"]  # сертифицированные приросты ниже допуска
+    keep = Unified._gpm_protect_candidates(recent, cert, 0.25, rad)  # отбор на защиту
+    assert "wide" in keep and "unmeasured" in keep, keep  # широкий радиус и отсутствие замера — защищаем
+    assert "narrow" not in keep, keep  # узкий радиус и вред ниже допуска — шумовой, пропускаем

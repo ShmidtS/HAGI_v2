@@ -666,6 +666,7 @@ class Unified:
                 _wc = {k: v for k, v in getattr(self, "_worst_cert", {}).items() if k != str(_wdg) and k in self._recent_worst}  # прежние записи — только по свежим наихудшим
                 _wc[str(_wdg)] = float(_wd["harm_clip"]) - float(_wd["radius_clip"])  # по имени: mean_r − radius_r (TO-CODE 17j)
                 self._worst_cert = _wc  # журнал сертифицированных приростов
+                self._worst_radius = {**{k: v for k, v in getattr(self, "_worst_radius", {}).items() if k in _wc}, str(_wdg): float(_wd["radius_clip"])}  # ширина радиуса наихудшего по имени (для отбора на защиту: широкий радиус = «не измерен», а не «безвреден»)
         if regression:  # регрессия на старых доменах недопустима
             # откат на месте: Unified.load() создал бы новый объект модели и потерял
             # состояние адаптеров и замыкание оптимизатора
@@ -827,7 +828,7 @@ class Unified:
             if regression and USE_GPM and getattr(self, "_recent_worst", None):  # приём откатан по старым: хрупкие домены (наихудшие последних приёмов) — в память GPM (Gradient Projection Memory: task добавляется при забывании; ранние домены защищены в старых осях, новые оси после widen — нет)
                 _protected = []  # защищённые этим шагом
                 _cert = getattr(self, "_worst_cert", {}) or {}  # сертифицированные приросты по именам (TO-CODE 17j: защищать только домены с mean_r − radius_r > tol, иначе ёмкость GPM уходит на шум)
-                _cand = self._gpm_protect_candidates(self._recent_worst[:3], _cert, self.WORST_TOL_ROLLBACK)  # без замера — как прежде (защищаем); с замером — только сертифицированный прирост
+                _cand = self._gpm_protect_candidates(self._recent_worst[:3], _cert, self.WORST_TOL_ROLLBACK, getattr(self, "_worst_radius", None))  # без замера — как прежде (защищаем); с замером — только сертифицированный прирост
                 if len(_cand) < min(3, len(self._recent_worst)): print("    GPM protect: пропущены как шумовые: " + ", ".join(f"{x} (серт. прирост {_cert[x]:.3f})" for x in self._recent_worst[:3] if x not in _cand), flush=True)  # видно в журнале, какие домены не защищены и почему
                 for _wn in _cand:  # до трёх наихудших
                     _wd = self._domain_bytes(_wn, self.domains.get(_wn, {})) if _wn in self.domains else None  # байты домена
@@ -1507,11 +1508,15 @@ class Unified:
         return _out  # замер
 
     @staticmethod  # статический метод (без self)
-    def _gpm_protect_candidates(recent: list[str], cert: dict[str, float], tol: float) -> list[str]:  # домены для защиты GPM при откате
+    def _gpm_protect_candidates(recent: list[str], cert: dict[str, float], tol: float, radius: dict[str, float] | None = None) -> list[str]:  # домены для защиты GPM при откате (radius — ширина радиуса по именам)
         """Кого защищать из наихудших последних приёмов (TO-CODE 17j): только домены с сертифицированным
         приростом mean_r − radius_r > tol; без замера (имени нет в cert) — защищаем, как прежде:
-        иначе шумовые домены съедают ранг GPM, а хрупкие остаются без защиты."""
-        return [x for x in recent if x not in cert or float(cert[x]) > float(tol)]  # порядок сохраняется
+        иначе шумовые домены съедают ранг GPM, а хрупкие остаются без защиты.
+        Домен с радиусом шире 2·tol защищается при любом приросте: отбор по нижней границе не даёт
+        верхней границы истинного вреда незащищённых (RepairLoop.gpmProtect_unbounded_unprotected) —
+        широкий радиус (мало окон, высокая дисперсия) отличает «не измерен» от «безвреден»."""
+        _rad = radius or {}  # ширина радиуса по именам (домена нет в журнале — считаем узким)
+        return [x for x in recent if x not in cert or float(cert[x]) > float(tol) or float(_rad.get(x, 0.0)) > 2.0 * float(tol)]  # порядок сохраняется; радиус шире 2·tol — защищаем при любом приросте
 
     def _merge_small_domains(self) -> dict:  # слияние мелких доменов — решение модели по сертификату
         """Модель сама решает, какие домены объединить. Кандидаты — домены не длиннее MERGE_MAX_BYTES, принятые
