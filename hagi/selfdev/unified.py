@@ -3196,7 +3196,7 @@ class Unified:
                        "shift": e.get("shift"),  # ... сдвиг ...
                        "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
                        "evidence": e.get("evidence", []),  # список свидетелей
-                       "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert")}  # счётчики подтверждений на новых данных и сертификаты
+                       "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "risk_rem": e.get("risk_rem"), "risk_rem_rule": e.get("risk_rem_rule")}  # счётчики подтверждений на новых данных и сертификаты
                       for e in v]  # по записям домена
                 for dom, v in reg.items()}  # по доменам реестра
         _guard_prod_write()  # проверить, что запись в рабочий каталог разрешена
@@ -3334,7 +3334,7 @@ class Unified:
                                     "shift": e.get("shift"),  # ... сдвиг ...
                                     "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
                                     "evidence": e.get("evidence", []),  # список свидетелей
-                                    "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert")})  # счётчики подтверждений, сертификаты повышения и опровержения
+                                    "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "risk_rem": e.get("risk_rem"), "risk_rem_rule": e.get("risk_rem_rule")})  # счётчики подтверждений, сертификаты повышения и опровержения
                 if entries:  # есть хоть одна запись
                     u.law_registry[dom] = entries  # добавить домен в реестр
         with _t.no_grad():  # без градиентов
@@ -3445,7 +3445,8 @@ class Unified:
                 return {"byte": b, "status": "HOLD",  # прогноз без заверения: статус HOLD ...
                         "source": f"law-candidate:{dom}:"  # ... источник "law-candidate:<домен>:<признак>" ...
                                   f"{entry['feature']}",  # продолжение имени источника: признак закона
-                        "certified": False}  # ответ не заверен: ... certified = False
+                        "certified": False,  # ответ не заверен
+                        "risk_rem": entry.get("risk_rem"), "risk_rem_rule": entry.get("risk_rem_rule")}  # явный остаток риска удержания (CertStepGen.riskRem) и правило его получения; None — на новых данных не измерен: ... certified = False
             except Exception:  # закон неприменим
                 continue  # попробовать следующий
         # 3) по умолчанию HOLD — без закона догадок нет
