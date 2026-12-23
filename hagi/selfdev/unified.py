@@ -741,7 +741,10 @@ class Unified:
             _dE = float(new_ce_before - entry["tail_ce"])  # измеренный выигрыш (нат)
             _thr = 2.0 * ADMIT_MEM_COST * widen.get("dparams", 0) / max(1, _P)  # порог: 2·λ_B·δB
             _dc = int(widen.get("dparams", 0) or 0) / max(1, _P)  # δC/C — прирост вычислений на окно (Ψ₆, widen_payback_cost_iff): matvec по новым осям ∝ доле новых параметров; λ_C в натах неизвестна — лог без порога
-            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr), "dparams": int(widen.get("dparams", 0) or 0), "dc_frac": round(_dc, 5), "mem_cost": round(float(ADMIT_MEM_COST) * float(widen.get("dparams", 0) or 0) / max(1, _P), 6)}  # итог оплаты роста; цена расширения λ_B·δB и его параметры — прежде в Ψ₅ попадали только блоки
+            _dE_old = ((None if (old_ce_pre is None or old_ce is None) else float(old_ce_pre) - float(old_ce)))  # выигрыш по СТАРЫМ доменам (до − после): отрицательный — забывание
+            _dE_tot = ((None if _dE_old is None else _dE + _dE_old))  # истинное снижение суммарной энергии: новый + старые
+            entry["widen_paid"] = {"dE": round(_dE, 4), "threshold": round(_thr, 4), "ok": bool(_dE >= _thr), "dE_old": (None if _dE_old is None else round(_dE_old, 4)), "dE_total": (None if _dE_tot is None else round(_dE_tot, 4)), "ok_total": (None if _dE_tot is None else bool(_dE_tot >= _thr)),  # оплата по СУММАРНОЙ энергии: прежний ok мерял только новый домен и проходил ложно, когда забывание |dE_old| превышало запас нового выигрыша над порогом (Psi4Composition.widen_paid_false_of_forgetting, widen_paid_sufficient)
+                                   "dparams": int(widen.get("dparams", 0) or 0), "dc_frac": round(_dc, 5), "mem_cost": round(float(ADMIT_MEM_COST) * float(widen.get("dparams", 0) or 0) / max(1, _P), 6)}  # итог оплаты роста; цена расширения λ_B·δB и его параметры — прежде в Ψ₅ попадали только блоки
             if _dE < _thr:  # рост не оплачен обучением
                 self._WIDEN_UNPAID = getattr(self, "_WIDEN_UNPAID", 0) + 1  # счётчик (откат widen необратим при RMSNorm: обнуление новых осей меняет rms старых — Net2Shrink 14l верен только для линейных слоёв)
         entry["old_ce"] = old_ce  # записать CE на старых доменах
