@@ -5,10 +5,11 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (416)
+## в коде (417)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| Unified.RepairLoop: gpmProtect_false_implies_measured, gpmProtect_unbounded_unprotected — отбор на защиту по нижней границе harm − radius > tol не даёт верхней границы истинного вреда незащищённых | `hagi/selfdev/unified.py::Unified._gpm_protect_candidates` (+ журнал `_worst_radius`) | ВНЕДРЕНО (5d937b6): домен с радиусом шире 2·tol защищается при любом приросте; гейт отката не меняет, ранг GPM — чуть. Тест красный→зелёный (старая логика снимала защиту с широкорадиусного домена) |
 | AlternatingJoint.masked_mix_stationary, masked_mix_harm: правило «ствол стоит» (три последних домена книги с ΔCE ствола ≥ 0 ⇒ маскировка ствола выключена) | `hagi/selfdev/unified.py::ingest` (trunk_div → stalled → trunk_mask_k) | СОГЛАСОВАНО. Канал отозвал свою запись о «мёртвом гейте»: `entry = self.domains.setdefault(source)` — запись trunk_div и чтение видят один контейнер. Мой ремонт 48e7aea был на той же ложной посылке (писателей искал по ключу, а не по контейнеру) — ОТМЕНЁН |
 | RecursiveSelfDevelopment.no_failed_iff_sound: пустой вызов certified_step (eta = 0) в знаменателе acc_rate — метрика не могла достичь 1 | `hagi/selfdev/unified.py::_maybe_grow` (`_cs`) | ИСПРАВЛЕНО: счёт среди применённых (eta > 0) |
 | OptEvent5, opt_event5_hR_iff (20cd): ε_K — прирост риска = дрейф + anytime; anytime платился дважды | `hagi/selfdev/unified.py::Psi5Tracker.record` | ИСПРАВЛЕНО: slack больше не зависит от дрейфа и anytime (тест красный→зелёный) |
