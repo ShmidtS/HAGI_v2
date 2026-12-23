@@ -1843,7 +1843,7 @@ def _fiber_fields(u_list: list[t.Tensor], h_adj: t.Tensor, bx: t.Tensor, v: t.Te
     rank = sum(1 for u in u_list if u is not None and u.shape[0] == h_adj.shape[-1])  # rank-компоненты — первые
     s = [t.einsum("btj,j->bt", h_adj, u_list[k]) for k in range(rank)] + [u_list[k][bx] for k in range(rank, len(u_list) - 1)]  # сигналы
     s.append(t.ones(bx.shape, dtype=h_adj.dtype, device=h_adj.device))  # смещение: s = 1
-    return t.stack(s)[:, :, :, None] * v[:, None, None, :]  # (K, B, T, V)
+    return t.stack(s)[:, :, :, None] * v[:, None, None, :]  # поля компонент (K, B, T, V)
 
 
 def _fiber_ce(lg: t.Tensor, by: t.Tensor) -> float:  # кросс-энтропия по всем позициям окон
@@ -1858,9 +1858,9 @@ def _fiber_joint_newton(zk: t.Tensor, lg_base: t.Tensor, by: t.Tensor, alpha: t.
     ce = _fiber_ce(lg_base + t.einsum("k,kbtv->btv", alpha, zk), by)  # текущая CE
     for _ in range(iters):  # итерации
         p = t.softmax(lg_base + t.einsum("k,kbtv->btv", alpha, zk), dim=-1)  # вероятности
-        Ez = t.einsum("btv,kbtv->k", p, zk)  # Σ E_p[z_k] (K,)
-        Ey = zk.gather(3, by[None, :, :, None].expand(K, -1, -1, 1)).reshape(K, -1).sum(-1)  # Σ z_k[y]
-        H = t.einsum("btv,ibtv,jbtv->ij", p, zk, zk) - t.ger(Ez, Ez)  # Σ Cov_p(z_i, z_j) ⪰ 0
+        Ez = t.einsum("btv,kbtv->k", p, zk)  # суммы ожиданий Σ E_p[z_k] (K,)
+        Ey = zk.gather(3, by[None, :, :, None].expand(K, -1, -1, 1)).reshape(K, -1).sum(-1)  # суммы на истине Σ z_k[y]
+        H = t.einsum("btv,ibtv,jbtv->ij", p, zk, zk) - t.ger(Ez, Ez)  # ковариации Σ Cov_p(z_i, z_j) ⪰ 0
         H = 0.5 * (H + H.T) + (1e-6 * t.diagonal(H).mean().clamp(min=1e-12) + 1e-9) * t.eye(K, dtype=zk.dtype, device=zk.device)  # симметрия + демпфирование
         step = t.linalg.solve(H, Ez - Ey)  # ньютоновский шаг
         step = step * min(1.0, 4.0 / max(float(step.norm()), 1e-12))  # ограничение длины
