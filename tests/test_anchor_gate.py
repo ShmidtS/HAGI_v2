@@ -143,3 +143,20 @@ def test_harmful_adapter_revoked_after_two_measures_and_domain_measured_by_trunk
     # вред не доказан (разница в пределах радиуса) — счётчик обнуляется, волокно остаётся
     u.adapter_bank._adapters["e"] = None; u.domains["e"] = _Dom(); rng = np.random.default_rng(0); tr = rng.normal(2.0, 0.3, 400); ad = tr + rng.normal(0.05, 0.3, 400); o = ad.copy()  # выигрыш волокна в шуме
     assert u._revoke_harmful_adapter("e", tr, ad, o) is False and o[0] == ad[0] and u.domains["e"]["adapter_harm_n"] == 0  # шум: без отзыва
+
+
+def test_catastrophe_share_is_not_masked_by_improvements():  # доля катастроф самостоятельна: улучшения остальных окон не отменяют откат
+    """EmpiricalBernstein.cat_masked: среднее клипнутого прироста = (|S| − |T|·|Y|)/n < 0 при |T|·|Y| > |S| при любой доле катастроф —
+    прежнее «if _h_c <= 0: _cat_c = −1» отменяло откат, даже когда доля доказана. 5 из 200 радиусом Бернулли не доказываются
+    (цена доказуемости: порог 2 % на 200 окнах фактически 5 %), поэтому в тесте 10 из 200."""
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс книги
+    U = Unified  # короткое имя
+    u = U.__new__(U); u.ANCHOR_STEP = True; u.ANCHOR_CAT_PROVEN = U.ANCHOR_CAT_PROVEN; u.ANCHOR_REANCHOR = 0; u.ANCHOR_CLIPPED = True; u.WORST_CAT_D = 10.0; u.WORST_CAT_FRAC = 0.02  # как в decides_by_step
+    u.ANCHOR_RADIUS = True; u.ANCHOR_ALPHA = U.ANCHOR_ALPHA; u.WORST_TOL_ROLLBACK = 0.25; u.WORST_GATE_BONF = 0; u.ANCHOR_MIN_WINDOWS = 16; u.WORST_LONE = False; u.WORST_SKIP_ENTROPIC = False; u.WORST_MIN_HARM_DOMAINS = 1  # без исключений
+    u._h1 = lambda nm, e: (4.0, False); u._domain_bytes = lambda nm, e: bytes(1024); u._gate_window_positions = lambda n, w, k: (list(range(w)), w); u.model = type("M", (), {"k": 8})()  # заглушки
+    pre = np.full(200, 2.0); post = pre - 0.05; post[:10] = pre[:10] + 50.0  # 10 катастроф по +50 nat (5 % — доказуемо на 200 окнах), 190 улучшений по −0.05
+    pre_v = np.concatenate([np.zeros(8), pre]); post_v = np.concatenate([np.zeros(8), post])  # вектор: короткий новый домен и старый с опорой
+    u.domains = {"a": {"gate_anchor": 2.0, "gate_anchor_vec": pre.copy()}}; u._vec_names = ["new", "a"]; u._vec_bounds = np.array([0, 8, 208])  # домен с парной опорой
+    hit, _, _ = u._anchor_exceeds(post_v.copy(), pre_v.copy())  # приём с катастрофой
+    assert hit, "катастрофа (5 окон по +50 nat) замаскирована улучшениями остальных окон"  # откат

@@ -491,7 +491,7 @@ class HybridMuonAdamW:
                 _fo = None  # ортогонализация только полная: ветка «в свободном подпространстве GPM» удалена (d6c8284, приёма не было); проекция шага _proj_out ниже остаётся
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
                 self._ns_flops = int(getattr(self, "_ns_flops", 0)) + int(10 * self.ns_iters * float(_v.shape[0]) * float(_v.shape[1]) * min(_v.shape[0], _v.shape[1]))  # FLOPs Ньютон–Шульца: ≈ 10·m·n·r на итерацию (5 matmul, ×2) — ось вычислений IdealModel4
-                if CAUTIOUS: upd = t.where(upd * g < 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B)
+                if CAUTIOUS: upd = t.where(upd * g <= 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B): зануление при u·g <= 0 по теореме (CautiousOptimizer.cautiousMask); прежде < 0 — при нулевом градиенте на координате (таблицы, ~70 % при разреженности 70 %) код делал шаг по моменту, теория — нет (cautiousMaskCode_dead)
                 self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
@@ -577,7 +577,7 @@ class HybridMuonAdamW:
                 mh = self.v_m[idx] / (1.0 - b1 ** ts)  # коррекция смещения
                 vh = self.v_v[idx] / (1.0 - b2 ** ts)  # коррекция смещения
                 upd_v = (lr_a * mh / (vh.sqrt() + eps)) if (Ul is None and Ur is None) else self._proj_out(lr_a * mh / (vh.sqrt() + eps), Ul, Ur)  # шаг AdamW (без вызова проекции, если защиты нет)
-                if CAUTIOUS: upd_v = t.where(upd_v * g < 0.0, t.zeros_like(upd_v), upd_v)  # осторожный шаг: компоненты против градиента зануляются (A/B)
+                if CAUTIOUS: upd_v = t.where(upd_v * g <= 0.0, t.zeros_like(upd_v), upd_v)  # осторожный шаг: компоненты против градиента зануляются (A/B)
                 self._accum_step(len(self.mats) + idx, p, p.float() - upd_v)  # записать через аккумулятор
                 if (idx & 7) == 0 and Ul is None and Ur is None:  # диагностика (не клип), каждая 8-я таблица: граница шага Adam по t; только без проекции GPM: после _proj_out поэлементный max|·| может вырасти (proj_step_norm_le — о квадрате нормы, не о координатах)
                     # Посылка adam_step_bound — m_t² ≤ v_t; она следует из weighted_cs_le_one лишь при β₁ = β₂ (общие веса). При β₁ ≠ β₂
@@ -1663,7 +1663,7 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
         if getattr(model, "sem_mem", None):  # память непуста
             model.sem_M = np.pad(model.sem_M.astype(np.float64), ((0, 0), (0, d1 - model.sem_M.shape[1]))) if model.sem_M is not None else None  # нулевой паддинг строк
         model.adapter_dim = d1  # адаптеры применяются к новой ширине
-        model.rms_eps = getattr(model, "rms_eps", 1e-6) * (d0 / d1)  # eps нормировки масштабируется как d0/d1 (точное равенство при малых активациях)
+        model.rms_eps = getattr(model, "rms_eps", 1e-6) * (d0 / d1)  # eps нормировки масштабируется как d0/d1: вместе с g·√(d0/d1) выход RMSNorm сохраняется ТОЧНО при любом eps (Unified.StormCompose.rmsNorm_widen_exact: Σx²/d1 + eps·r = r·(Σx²/d0 + eps)), а не только при малых активациях
     model.sync_device()  # расширенные параметры — на устройство модели
     return d1  # вернуть
 

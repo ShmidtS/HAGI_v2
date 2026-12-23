@@ -160,7 +160,7 @@ def paired_gain(before, after, z: float = 2.4):  # потери до и посл
 def paired_margin_eb_clipped(d, c: float, n_states: int = 1, delta: float = 0.05) -> tuple[float, float]:
     """Доказуемая односторонняя граница с клипом (PairedGain.admit_false_le_clipped, clip_lower_one_sided):
         clip_c(d) = min(c, max(−c, d));  |clip − mean| <= 2c  =>  b = 2c вместо max|d|;
-        radius' = √(2·sig2'·L/n) + 2·(2c)·L/n,  sig2' — дисперсия клиппированных разностей;
+        radius' = √(2·sig2'·L/n) + 14·(2c)·L/(3(n−1)) — Maurer–Pontil для выборочной дисперсии, sig2' — дисперсия клиппированных разностей;
         tail = mean((−c − d)₊) — только ОТРИЦАТЕЛЬНЫЙ хвост (clip_lower_one_sided: штраф за большие
         положительные d не берётся — clip_one_sided_le_sym: односторонний хвост <= симметричного).
     Возвращает (radius', tail): приём, если mean(clip_c(d)) − tail − radius' > g₀.
@@ -174,7 +174,7 @@ def paired_margin_eb_clipped(d, c: float, n_states: int = 1, delta: float = 0.05
     tail = float(_np.maximum(-c - d, 0.0).mean())  # отрицательный хвост: mean((−c − d)₊)
     L = _np.log(2.0 * max(1, n_states) / delta)  # логарифм: L = ln(2·n_states/delta)
     sig2 = float(cl.var(ddof=1))  # sig2' — дисперсия клиппированных
-    return float(_np.sqrt(2.0 * sig2 * L / n) + 2.0 * (2.0 * c) * L / n), tail  # (радиус с b = 2c, хвост)
+    return float(_np.sqrt(2.0 * sig2 * L / n) + 14.0 * (2.0 * c) * L / (3.0 * (n - 1))), tail  # радиус Maurer–Pontil 2009 (теорема 4) с b = 2c: свободный член 14bL/(3(n−1)); прежде 2bL/n — занижение в 7n/(3(n−1)) ≈ 2.33 раза (EmpiricalBernstein.code_radius_le_mp), гейт принимал шум за сигнал чаще заявленного δ
 
 
 def paired_gain_lcb(d, c: float = 1.0, n_states: int = 1, delta: float = 0.05) -> float:
@@ -185,6 +185,17 @@ def paired_gain_lcb(d, c: float = 1.0, n_states: int = 1, delta: float = 0.05) -
     поэтому в РЕШАЮЩИХ местах используется эта функция. Приём ⇔ результат > порог."""
     r, tail = paired_margin_eb_clipped(d, c, n_states, delta)  # радиус с априорным диапазоном и отрицательный хвост
     return float(_np.clip(_np.asarray(d, dtype=float), -c, c).mean()) - tail - r  # нижняя граница: клипнутый выигрыш минус хвост минус радиус
+
+
+def anytime_delta(t: int, delta: float = 0.05) -> float:
+    """Бюджет значимости на шаг t ПО ОСТАНОВКЕ ПО ДАННЫМ (anytime-правило): delta_t = δ/(t·(t+1)).
+
+    Поправка Бонферрони δ/t для правила, остановленного по данным, неверна: сумма δ/t расходится
+    (PairedGain.dyadic_block_lower: сумма 1/t по [2^k, 2^(k+1)) ≥ 1/2), а при δ = 0.05 уже
+    Σ_{t≤10} δ/t = 0.146 — трёхкратное превышение. Телескопическое δ/(t(t+1)) суммируется ровно
+    до δ/t₀ (telescoping_inv_succ)."""
+    t = max(1, int(t))  # нумерация с единицы
+    return float(delta) / float(t * (t + 1))  # суммируемый бюджет
 
 
 def bernoulli_excess_radius(a: float, n: int, m: int, delta: float = 0.05) -> float:
@@ -232,7 +243,7 @@ def paired_margin_eb(d, n_states: int = 1, delta: float = 0.05) -> float:  # d �
     L = _np.log(2.0 * max(1, n_states) / delta)  # логарифм: L = ln(2·max(1, n_states)/delta)
     sig2 = float(d.var(ddof=1))  # sig2 = выборочная дисперсия d
     b = float(_np.abs(d).max())  # максимум модуля: b = max|d|
-    return float(_np.sqrt(2.0 * sig2 * L / n) + 2.0 * b * L / n)  # граница: eps = √(2·sig2·L/n) + 2·b·L/n
+    return float(_np.sqrt(2.0 * sig2 * L / n) + 14.0 * b * L / (3.0 * (n - 1)))  # граница Maurer–Pontil 2009 (теорема 4) для ВЫБОРОЧНОЙ дисперсии: eps = √(2·σ̂²·L/n) + 14·b·L/(3(n−1)); корневой член тот же, свободный член прежде был 2bL/n — кодовый радиус был ≤ радиуса MP (EmpiricalBernstein.code_radius_le_mp), т. е. занижен на 34–69 % при n = 32…256
 
 
 # # ---- Polar-Express: три квинтических шага с рациональными коэффициентами.

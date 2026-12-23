@@ -41,7 +41,7 @@ from typing import Any  # тип значений словаря доменов
 # каждый модуль пишет контрольные точки только через него; HAGI_CKPT_DIR
 # перенаправляет все записи.
 from hagi.base.util import CKPT_DIR  # каталог контрольных точек
-from hagi.base.trunk_ops import paired_gain_lcb, paired_margin_eb, bernoulli_excess_radius  # доказанные границы: парный выигрыш с априорным клипом (крупные выборки — ремонт, прогрев) и с выборочным b (малые — адаптер, якорь), доля (катастрофа); TO-CODE 21zj, 21zh
+from hagi.base.trunk_ops import paired_gain_lcb, paired_margin_eb, bernoulli_excess_radius, anytime_delta  # доказанные границы: парный выигрыш с априорным клипом (крупные выборки — ремонт, прогрев) и с выборочным b (малые — адаптер, якорь), доля (катастрофа); TO-CODE 21zj, 21zh
 # Раньше пути к файлам были константами модуля, вычисленными при импорте.
 # Тесты подменяют CKPT_DIR (и эксперименты переопределяют его), но
 # save()/load()/exists() продолжали писать в рабочие файлы — так вызов u.save()
@@ -1521,7 +1521,7 @@ class Unified:
         (модель та же, меняется только раскладка окон). Опора составного домена — свежий вектор на его сетке.
         Адаптеры частей сохраняются в записи (merged_from); байты частей удаляются, .bak остаётся."""
         import numpy as _np  # массивы
-        from hagi.base.trunk_ops import paired_margin_eb  # радиус
+        from hagi.base.trunk_ops import paired_margin_eb  #радиус
         cands = [(n, e) for n, e in self.domains.items() if isinstance(e, dict) and not e.get("rolled_back") and 0 < int(e.get("bytes") or 0) <= self.MERGE_MAX_BYTES and e.get("ce") is not None and (CKPT_DIR / "domains" / f"{n}.bin").exists()]  # кандидаты
         if len(cands) < 2:  # нечего объединять
             return {"status": "SKIP", "reason": "few", "candidates": len(cands)}  # отказ
@@ -1896,11 +1896,12 @@ class Unified:
             # накопленного выигрыша (base_before − hold_vec), он в 9–11 раз шире, и остановка срабатывала на 3 шага раньше
             vec_now = hold_vec()  # CE отложенной выборки после шага
             _wd = prev_vec - vec_now; _wd_stats.append((float(_wd.std()), float(np.abs(_wd).max())))  # разброс прироста за шаг — рядом с margin (TO-CODE 21zo)
-            margin = float(_wd.mean()) - paired_gain_lcb(_wd, c=WARM_CLIP_C, n_states=n_eval)  # граница прироста в форме «gain − lcb» (TO-CODE 21zf, 21zj) (учитывает число оценённых состояний)
+            _adelta = anytime_delta(n_eval)  # бюджет шага: δ/(t(t+1)) — остановка по данным (stall) требует суммируемого бюджета, Σ δ/t расходится (PairedGain.dyadic_block_lower, telescoping_inv_succ)
+            margin = float(_wd.mean()) - paired_gain_lcb(_wd, c=WARM_CLIP_C, n_states=1, delta=_adelta)  # граница прироста в форме «gain − lcb»: бюджет шага уже делится на t(t+1), число проверок = 1 (прежнее n_states = n_eval давало δ/n_eval — трёхкратное завышение ложных срабатываний уже на 10 шагах)
             _crit = c  # критерий выбора лучшего: CE holdout
             _cand = None  # нижняя граница выигрыша минус цена памяти для текущего состояния
             if GROW_SELECT == "cand":  # отбор по тому, что решает приём (TO-CODE 21zv): радиус — по накопленному diff, n_eval и union bound прежние (best_of_K_false_select_le допускает любое правило выбора)
-                _d_now = base_before - vec_now; _r_now, _t_now = paired_margin_eb_clipped(_d_now, c=1.0, n_states=n_eval, delta=0.05)  # радиус по накопленной разности holdout (не по приросту соседних состояний)
+                _d_now = base_before - vec_now; _r_now, _t_now = paired_margin_eb_clipped(_d_now, c=1.0, n_states=1, delta=_adelta)  # радиус по накопленной разности holdout с бюджетом шага δ/(t(t+1)) (прежде n_states = n_eval, δ = 0.05: Σ δ/n_eval расходится; не по приросту соседних состояний)
                 _cand = float(np.clip(_d_now, -1.0, 1.0).mean()) - _t_now - _r_now - mem_cost  # нижняя граница выигрыша минус хвост, радиус и цена памяти
             if _crit < best_ce:  # улучшение критерия
                 best_ce = c  # новая лучшая
@@ -1952,7 +1953,9 @@ class Unified:
         _arho = [float(paired_margin_eb(np.asarray(_anchor_post[_pb[j]:_pb[j + 1]], dtype=float) - np.asarray(_anchor_pre[_anchor_b_pre[_anchor_names.index(_pn[j])]:_anchor_b_pre[_anchor_names.index(_pn[j]) + 1]], dtype=float), n_states=max(1, len(_common)), delta=self.ANCHOR_ALPHA)) for j in _common if (_anchor_b_pre is not None and len(_anchor_b_pre) > _anchor_names.index(_pn[j]) + 1 and _pb[j + 1] <= len(_anchor_post) and _anchor_b_pre[_anchor_names.index(_pn[j]) + 1] <= len(_anchor_pre))]  # ρ_d (TO-CODE 21zl, уточнение): радиус переноса «выборка → сетка» — парный EB разности «после − до» по окнам старого домена; max и медиана рядом с anchor_worst
         _anchor_worst = (max(_aw) if _aw else (0.0 if (_anchor_pre is None and _anchor_post is None) else float("inf")))  # наихудший рост (по средним доменов); несравнимо — veto
         _zn = self._growth_shift_diag(m, blk_params, _common, _aw, _pb, _anchor_post)  # sup_nrm и ‖h‖ худшего старшего домена (TO-CODE 21zn): линейный либо нелинейный режим вреда  # наихудший рост (по средним доменов); несравнимо — veto
-        if not (_anchor_worst <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
+        # veto — по доказанному росту: рост домена минус ЕГО парный радиус (PairedGain.admit_false_le_code_rule); прежнее условие по сырой разности средних давало ложный veto на шумных доменах (23 % при n = 256, sd = 4; с радиусом — 0 %), радиусы _arho вычислялись и шли только в журнал
+        _aw_proven = max((aw - rho for aw, rho in zip(_aw, _arho)), default=_anchor_worst)  # наихудший доказанный рост по доменам
+        if not (_aw_proven <= self.WORST_TOL):  # прогрев сдвинул старые домены сверх допуска: блок не function-preserving — veto (иначе приём откатится целиком по regression: 29/29 приёмов с живым ростом блоков)
             self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — снять блок
             return {"status": "HOLD_ANCHOR", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), **_zn, **_diag, "anchor_worst": round(float(_anchor_worst), 4), "anchor_rho_max": (round(max(_arho), 4) if _arho else None), "anchor_rho_median": (round(float(np.median(_arho)), 4) if _arho else None), **_zn}  # блок отклонён по старым
         if not (gain > margin + mem_cost):  # блок не перекрыл границу и цену памяти
@@ -2565,7 +2568,8 @@ class Unified:
                 _pd = np.asarray(seg, dtype=float) - np.asarray(_afull, dtype=float)[_pos]  # разность CE на ОДНИХ И ТЕХ ЖЕ окнах
                 drift = float(_pd.mean()); se = float(_pd.std() / len(_pd) ** 0.5)  # прирост — среднее парных разностей
                 _paired.append((nm, len(seg), drift, float(paired_margin_eb(_pd, n_states=_n_st, delta=self.ANCHOR_ALPHA)), float(_pd.std())))  # диагностика парного радиуса
-                scored = (drift if v_pre is None else float(np.mean(np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float)))) - _paired[-1][3]  # прирост (накопленный либо за приём) минус парный радиус: шум разности, а не разброс окон домена
+                _ps_dec = (_pd if v_pre is None else np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float))  # разность РЕШЕНИЯ: накопленная от опоры либо за приём — одна и та же для среднего и радиуса
+                scored = float(np.mean(_ps_dec)) - paired_margin_eb(_ps_dec, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус парный радиус ТОЙ ЖЕ разности: прежде среднее бралось за приём, а радиус — от накопленной от опоры (b = max|после − опора| вдвое-втрое больше) — с заниженным свободным членом EB это сходило, с радиусом Maurer–Pontil вред +2 ната на 64 окнах перестал блокироваться
                 if self.ANCHOR_CLIPPED:  # clipped-EB на парной разности (как в worst-гейте): при тяжёлом хвосте EB-радиус с b = max|d| слеп (замер: дрейф 2.1 при радиусе 1.12)
                     from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
                     _pd_c = (_pd if v_pre is None else np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float))  # разность для решения: накопленная от опоры либо за приём
@@ -2575,7 +2579,7 @@ class Unified:
                     if self.ANCHOR_CAT_PROVEN:  # доказанная доля: точный корень klBern (TO-CODE 21zh) с минимумом Хефдинга и a — та же функция, что в _worst_exceeds (21t); прежний Хефдинг был слеп к долям 0.06–0.19 при пороге 0.02
                         from hagi.base.trunk_ops import bernoulli_excess_radius as _ber_r_c  # радиус доли: доказуемая нижняя граница q ≥ a − R
                         _cat_c = _cat_c - _ber_r_c(_cat_c, len(_pd_c), _n_st, self.ANCHOR_ALPHA)  # нижняя граница доли катастрофических окон
-                    if _h_c <= 0.0: _cat_c = -1.0  # домен в среднем не пострадал за приём — катастрофой не считается
+                    # доля катастроф САМОСТОЯТЕЛЬНА: прежнее «if _h_c <= 0: _cat_c = −1» (домен в среднем не пострадал) маскировало катастрофу улучшениями остальных окон (EmpiricalBernstein.cat_masked: среднее клипнутого прироста = (|S| − |T|·|Y|)/n < 0 при |T|·|Y| > |S| при любой доле катастроф) — 5 окон по +50 nat и 195 по −0.05 (доля 2.5 % > 2 %, вред домену +240 nat) не откатывались
                     if _cat_c > self.WORST_CAT_FRAC:  # катастрофа — доказанная доля окон с приростом за приём больше WORST_CAT_D выше порога
                         _e_ = self.domains.get(nm) or {}; _e_["anchor_stuck"] = int(_e_.get("anchor_stuck", 0)) + 1  # счётчик катастроф от опоры на этом домене
                         if self.ANCHOR_REANCHOR and int(_e_["anchor_stuck"]) >= self.ANCHOR_REANCHOR and not _e_.get("gate_anchor_reanchored"):  # застрял надолго (повтор не возвращает) и ещё не пере-опирался
@@ -2588,7 +2592,7 @@ class Unified:
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
                     _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус (b — по выборке; априорный клип неприменим — ветка ANCHOR_RADIUS выше)
                     _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_ps, -1.0, 1.0).mean()), 4)}  # диагностика катастрофы
-                    if _sq_a - bernoulli_excess_radius(_sq_a, len(_ps), _n_st, self.ANCHOR_ALPHA) > self.WORST_CAT_FRAC and float(np.clip(_ps, -1.0, 1.0).mean()) > 0.0: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём и средний вред положителен
+                    if _sq_a - bernoulli_excess_radius(_sq_a, len(_ps), _n_st, self.ANCHOR_ALPHA) > self.WORST_CAT_FRAC: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём (радиус берётся): условие «средний вред положителен» снято — та же маскировка катастрофы улучшениями остальных окон
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
             _dd = seg - anchor  # разность CE окон «текущая − опора» этого домена (для диагностики Катони)

@@ -66,3 +66,14 @@ def test_edge_all_windows_catastrophic():  # край a = 1: наивная фо
 
 def test_degenerate_inputs():  # нет наблюдений или нулевая доля — превышение не доказано
     assert bernoulli_excess_radius(0.0, N, M) == 0.0 and bernoulli_excess_radius(0.3, 0, M) == 0.0  # нулевой радиус
+
+
+def test_eb_free_term_matches_maurer_pontil():  # свободный член EB-радиуса — 14bL/(3(n−1)), а не 2bL/n (радиус был занижен в 2.33 раза)
+    """EmpiricalBernstein.code_radius_le_mp: кодовый радиус ≤ радиуса Maurer–Pontil для выборочной дисперсии —
+    занижение на 34–69 % при n = 32…256, гейт принимал шум за сигнал чаще заявленного δ."""
+    from hagi.base.trunk_ops import paired_margin_eb as R  # радиус
+    d = np.zeros(64); d[0] = 1e-6  # почти нулевая дисперсия: свободный член доминирует
+    L = math.log(2.0 / 0.05); var = float(d.var(ddof=1))  # бюджет (n_states = 1) и выборочная дисперсия
+    mp = math.sqrt(2.0 * var * L / 64) + 14.0 * 1e-6 * L / (3.0 * 63)  # радиус Maurer–Pontil целиком
+    assert abs(R(d) - mp) < 1e-15, (R(d), mp)  # совпадает с теоремой
+    assert R(d) > math.sqrt(2.0 * var * L / 64) + 2.0 * 1e-6 * L / 64  # прежде свободный член 2bL/n был меньше
