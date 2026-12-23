@@ -1189,6 +1189,7 @@ class Unified:
     MERGE_TARGET_BYTES = int(os.environ.get("HAGI_MERGE_TARGET", "65536"))  # целевой размер составного домена
     MERGE_EVERY = int(os.environ.get("HAGI_MERGE_EVERY", "1"))  # период (приёмов); 0 — выключено
     DEDUP_EXACT = os.environ.get("HAGI_DEDUP_EXACT", "1") == "1"  # точный дубль живого домена (тот же отпечаток байтов) не принимается: без обучения, без записи, без роста параметров
+    FIBER_PRUNE_PER_INGEST = int(os.environ.get("HAGI_FIBER_PRUNE_PER_INGEST", "16"))  # сколько волокон банка перемеряется за приём (по кругу): каждое — раз в ceil(N/K) приёмов; 0 — все (прежде: все до 64 каждый приём — единственный источник линейного роста времени приёма, +8 с на волокно)
     FIBER_TOP = int(os.environ.get("HAGI_FIBER_TOP", "0"))  # O28/O31: сколько топ-жертв (по суммарному вреду) получить волокно без шага ствола — улучшение CE доменов (19/20, Σ 27 nat); 0 — выключен
     FIBER_RANK = int(os.environ.get("HAGI_FIBER_RANK", "1"))  # ранг новых волокон (O32, A/B 6/6: r1 Σ 10.54 vs r8 10.85, медиана отношения 0.97, все EB-нижние > 0; 3544 параметра против 12224)
     FIBER_TOP_EVERY = int(os.environ.get("HAGI_FIBER_TOP_EVERY", "20"))  # период (приёмов) прохода защиты
@@ -2901,7 +2902,14 @@ class Unified:
         fibs = getattr(self, "fibers", None) or {}  # банк
         names = [nm for nm in fibs if nm in self.domains and (self.domains[nm] or {}).get("accept_via") != "fiber"]  # волокна вне гейта отзыва
         names.sort(key=lambda nm: str((self.domains[nm] or {}).get("trained_at") or ""))  # старые первыми: вред растёт с возрастом
-        res = {"status": "RAN", "fibers_rechecked": 0, "fibers_removed": 0, "harm_median": None, "before": len(fibs)}; harms: list = []  # итог
+        _K = max(0, int(self.FIBER_PRUNE_PER_INGEST))  # лимит за приём
+        if _K > 0 and len(names) > _K:  # банка больше лимита: круг — старт сдвигается на лимит, каждое волокно меряется раз в ceil(N/K) приёмов
+            _off = int(getattr(self, "_prune_cursor", 0)) % len(names); self._prune_cursor = _off + _K  # курсор круга
+            names = (names[_off:] + names[:_off])[:_K]  # порция по кругу
+            res_notes = True  # порция по кругу
+        else:  # банка в пределах лимита
+            res_notes = False  # мера всех волокон
+        res = {"status": "RAN", "fibers_rechecked": 0, "fibers_removed": 0, "harm_median": None, "before": len(fibs), "partial": bool(res_notes)}; harms: list = []  # итог
         for nm in names[:max_fibers]:  # не более max_fibers за проход
             data = self._domain_bytes(nm, self.domains[nm])  # байты домена
             if len(data) < 8192:  # коротко
