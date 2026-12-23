@@ -1198,7 +1198,8 @@ class Unified:
     DEDUP_EXACT = os.environ.get("HAGI_DEDUP_EXACT", "1") == "1"  # точный дубль живого домена (тот же отпечаток байтов) не принимается: без обучения, без записи, без роста параметров
     FIBER_PRUNE_PER_INGEST = int(os.environ.get("HAGI_FIBER_PRUNE_PER_INGEST", "16"))  # сколько волокон банка перемеряется за приём (по кругу): каждое — раз в ceil(N/K) приёмов; 0 — все (прежде: все до 64 каждый приём — единственный источник линейного роста времени приёма, +8 с на волокно)
     FIBER_TOP = int(os.environ.get("HAGI_FIBER_TOP", "0"))  # O28/O31: сколько топ-жертв (по суммарному вреду) получить волокно без шага ствола — улучшение CE доменов (19/20, Σ 27 nat); 0 — выключен
-    FIBER_RANK = int(os.environ.get("HAGI_FIBER_RANK", "1"))  # ранг новых волокон (O32, A/B 6/6: r1 Σ 10.54 vs r8 10.85, медиана отношения 0.97, все EB-нижние > 0; 3544 параметра против 12224)
+    FIBER_RANK = int(os.environ.get("HAGI_FIBER_RANK", "1"))  # ранг волокна (O32: rank 1 — 97 % выигрыша rank 8 при 29 % параметров)
+    FIBER_STEPS = int(os.environ.get("HAGI_FIBER_STEPS", "120"))  # шаги Адама волокна (A/B: 120 — прежнее значение)  # ранг новых волокон (O32, A/B 6/6: r1 Σ 10.54 vs r8 10.85, медиана отношения 0.97, все EB-нижние > 0; 3544 параметра против 12224)
     FIBER_TOP_EVERY = int(os.environ.get("HAGI_FIBER_TOP_EVERY", "20"))  # период (приёмов) прохода защиты
     SHRINK_EVERY = int(os.environ.get("HAGI_SHRINK_EVERY", "8"))  # период проверки сокращения (приёмов)
     SHRINK = True  # самооптимизация размера: сокращение глубины по MDL-сертификату (всегда включено)
@@ -2364,7 +2365,7 @@ class Unified:
         sampled=True (откат): выборочная EB — член клипа 2cL/n ~ 0.27 при n = 625 больше выигрыша (21zz)."""
         from hagi.models.optimal_lm import fit_domain_fiber, eval_with_fiber  # обучение волокна и CE ствола с волокном и без
         cut_f = int(len(data) * 0.8)  # граница: 80% — обучение волокна, 20% — проверка
-        fib = fit_domain_fiber(self.model, data[:cut_f], rank=self.FIBER_RANK, seed=len(self.fibers))  # кандидат (ствол не меняется); ранг — O32: rank 1 даёт 97 % выигрыша rank 8 при 29 % параметров
+        fib = fit_domain_fiber(self.model, data[:cut_f], rank=self.FIBER_RANK, seed=len(self.fibers), steps=self.FIBER_STEPS)  # кандидат (ствол не меняется); ранг — O32: rank 1 даёт 97 % выигрыша rank 8 при 29 % параметров
         v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части
         d = v_wo - v_w  # парная разность (> 0 — волокно лучше)
         gain = float(d.mean())  # средний выигрыш
