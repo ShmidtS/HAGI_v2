@@ -326,7 +326,9 @@ def unified_ingest(u, source: str, data: bytes, epochs: int = 200,  # модел
     sym = ingest_symbolic(u, source, data, gap_buffer=gap_buffer)  # символьная половина
     try:  # повышение законов HOLD по правилу нуля отказов на НОВЫХ байтах этого домена (ZeroFailureCert.zero_failure_count)
         from hagi.data.law_critique import promote_hold_laws  # функция повышения
-        r["promote"] = promote_hold_laws(u, data)  # счётчики: сколько проверено, повышено, отказов
+        r["promote"] = promote_hold_laws(u, data)  # счётчики: сколько проверено, повышено, опровергнуто
+        import collections as _col  # счётчик статусов (локальный импорт)
+        print("    [promote] " + repr(r["promote"]) + " verify=" + repr(dict(_col.Counter(e.get("verify") for L in (getattr(u, "law_registry", {}) or {}).values() for e in L))), flush=True)  # итог повышения в журнал цикла
     except Exception as _pe:  # повышение не должно прерывать приём
         r["promote"] = {"status": "ERROR", "error": repr(_pe)}  # запись ошибки
     r["phases"]["symbolic"] = round(_time.perf_counter() - _t1, 1)  # длительность символьной половины, с
@@ -340,7 +342,7 @@ def unified_ingest(u, source: str, data: bytes, epochs: int = 200,  # модел
     registry_after = sum(len(v) for v in  # число законов в реестре после символьной фазы
                          (getattr(u, "law_registry", {}) or {}).values())  # по спискам реестра
     try:  # сохранение и самокритика не должны прерывать приём
-        if registry_after != registry_before or (r.get("promote") or {}).get("promoted"):  # число законов изменилось или закон повышен
+        if registry_after != registry_before or any((r.get("promote") or {}).get(k) for k in ("promoted", "refuted", "failed")):  # число законов изменилось, закон повышен, опровергнут или дал отказ — статус и счётчики должны пережить перезапуск
             u.save()  # сохранить модель с реестром
         from hagi.data.law_critique import run_law_self_critique  # самокритика законов (локальный импорт)
         r["self_critique"] = run_law_self_critique(u)  # оценить недавно принятые законы и записать итог

@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (436)
+## в коде (437)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -73,6 +73,7 @@
 | Step/LazyAdam: lazyDecay_exact | `hagi/models/optimal_lm.py::HybridMuonAdamW` | затухание весов только активных строк таблицы; lazyReplay_exact не реализован |
 | ZeroFailureCert.zero_failure_count (нулевые отказы: надёжность ≥ δ^(1/n)) | `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_rel`, `hagi/models/optimal_lm.py::BYPASS_DELTA` (0.05) | при f = 0 — Clopper–Pearson δ^(1/n), совпадает с теоремой; при f > 0 — _cp_lower_success |
 | ZeroFailureCert.zero_failure_count (применён к законам реестра) | `hagi/data/law_critique.py::promote_hold_laws` (вызов в `unified_ingest`): закон из HOLD повышается до PROVEN_EXACT, когда на НОВЫХ байтах накопит n ≥ ln(1/δ)/τ ≈ 2996 успехов без отказа; при точности на новых данных ниже пола HOLD (0.6, ≥ 200 наблюдений) — REFUTED и исключается из предсказания | внедрено; замер на живой книге: 45/45 законов PARTIAL_LAW (DICT из 2 записей) опровергнуты, точность на новых байтах максимум 0.38, медиана 0.17, повышено 0 — точных закономерностей в книге не было, HOLD был ложным |
+| Data/ValWindows.indep_threshold (EB-граница верна, только когда соседние окна не делят байты; перекрывающиеся окна занижают радиус) | `hagi/invent/invention_multi.py::_dict_candidate` (подгонка словаря 60/40 на перекрывающихся парах потока — поддержка завышена) → `hagi/data/law_critique.py::promote_hold_laws` (независимая проверка на новых байтах) → `Unified.predict_next_byte` (`PREDICT_MAX_RISK_REM = 0.5`: HOLD-закон отвечает только с измеренным остатком риска ≤ 0.5, иначе HOLD без догадки) | внедрено; живой цикл: 47/48 словарей REFUTED, единственный PARTIAL_LAW держит risk_rem 0.39 (нижняя Clopper–Pearson граница точности 0.61) и отвечает с ним; REFUTED и неизмеренный HOLD не отвечают |
 | копия модели для фитнеса эволюции без словарей обхода и базисов защиты | `hagi/selfdev/evolve.py::_clone` | клон без словарей обхода и базисов защиты; веса совпадают побитово |
 | точные дубли доменов на входе (тот же отпечаток байтов) | `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified.DEDUP_EXACT` (1), `hagi/selfdev/unified.py::Unified.DEGENERATE_TOP` (0.8), `hagi/selfdev/unified.py::Unified.DEGENERATE_H0` (1.6), `hagi/selfdev/unified.py::Unified.DEGENERATE_H2` (1.5) | дубль живого домена пропускается без обучения и записи; повтор откатанного не затронут; живой цикл 19.12: ns_1800 — «точный дубль живого домена — приём не выполнялся» |
 | train_certified rotating holdout_seed | `hagi/models/optimal_lm.py::train_certified` | holdout_seed вращается по шагам |
