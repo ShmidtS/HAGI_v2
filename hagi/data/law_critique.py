@@ -490,13 +490,13 @@ def promote_hold_laws(u: Any, data: bytes, max_positions: int = 40000) -> dict[s
                     fail += 1  # отказ
             pm["n"] += succ; pm["f"] += fail; pm["domains"] += 1  # накопить счётчики
             tot = pm["n"] + pm["f"]  # всего наблюдений на новых данных
-            # Явный остаток риска закона (CertStepGen.riskRem): нижняя Clopper–Pearson граница точности на новых данных;
+            # Остаток риска ЗАКОНА (статистическая граница, не бюджет шага processor.risk_rem): нижняя Clopper–Pearson граница точности на новых данных;
             # при нуле отказов — 1 − δ^(1/n) (ZeroFailureCert), при отказах — 1 − нижняя граница успеха. HOLD держит рискRem > 0.
             try:  # граница может не посчитаться (нет scipy)
                 from hagi.models.optimal_lm import _cp_lower_success  # нижняя граница успеха
                 lo = 1.0 - LAW_PROMOTE_DELTA ** (1.0 / tot) if pm["f"] == 0 else _cp_lower_success(int(pm["n"]), int(tot), LAW_PROMOTE_DELTA)  # нижняя граница точности
-                entry["risk_rem"] = round(1.0 - float(lo), 6)  # остаток риска = 1 − нижняя граница точности
-                entry["risk_rem_rule"] = "ZeroFailureCert.zero_failure_count" if pm["f"] == 0 else "ClopperPearson.lower"  # правило, по которому он получен
+                entry["law_risk_rem"] = round(1.0 - float(lo), 6)  # остаток риска = 1 − нижняя граница точности
+                entry["law_risk_rem_rule"] = "ZeroFailureCert.zero_failure_count" if pm["f"] == 0 else "ClopperPearson.lower"  # правило, по которому он получен
             except Exception:  # без границы остаток не заявляется
                 pass  # риск остаётся незаписанным
             if tot >= LAW_REFUTE_MIN and pm["n"] / tot < LAW_REFUTE_ACC:  # закон опровергнут: точность на новых данных ниже принципа HOLD
@@ -510,7 +510,7 @@ def promote_hold_laws(u: Any, data: bytes, max_positions: int = 40000) -> dict[s
             if pm["f"] == 0 and pm["n"] >= n_need:  # ноль отказов и достаточно свежих успехов
                 q_upper = LAW_PROMOTE_DELTA ** (1.0 / pm["n"])  # точный Clopper–Pearson: верхняя граница отказа q ≤ δ^(1/n)
                 entry["verify"] = "PROVEN_EXACT"  # повысить статус: закон принят как доказанный
-                entry["risk_rem"] = round(q_upper, 6)  # явный остаток риска (CertStepGen.riskRem): верхняя граница отказа q на новых данных
+                entry["law_risk_rem"] = round(q_upper, 6)  # остаток риска закона: верхняя граница отказа q на новых данных
                 entry["promote_cert"] = {"n": int(pm["n"]), "q_upper": round(q_upper, 6), "tau": LAW_PROMOTE_TAU, "delta": LAW_PROMOTE_DELTA, "domains": int(pm["domains"]), "rule": "ZeroFailureCert.zero_failure_count"}  # сертификат повышения
                 promoted += 1  # счётчик повышений
     return {"checked": checked, "promoted": promoted, "failed": failed, "refuted": refuted, "n_need": n_need}  # итог

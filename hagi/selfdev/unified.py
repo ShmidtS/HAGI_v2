@@ -157,7 +157,7 @@ ADMIT_MEM_COST = float(os.environ.get("HAGI_ARCH_LAMBDA", "0.10"))  # цена �
 # (15 из 24, 31 из 48) и с числом доменов не растут; защита не ухудшает holdout нового домена.
 USE_GPM = os.environ.get("HAGI_GPM", "1") == "1"  # защита GPM от забывания: градиент и шаг не заходят в подпространство входов старых доменов; включена по умолчанию
 TAIL_MEAN_SLACK = float(os.environ.get("HAGI_TAIL_SLACK", "inf"))  # допуск роста средней CE на хвостах книги (в натах); inf — гейт выключен. Замер на книге 4 доменов: со срабатыванием (0.02) лучший итог 0.804, без него 0.766 — гейт не принят
-PREDICT_MAX_RISK_REM = float(os.environ.get("HAGI_PREDICT_MAX_RISK_REM", "0.5"))  # наибольший явный остаток риска (CertStepGen.riskRem), при котором закон из HOLD ещё отвечает; выше — HOLD без догадки
+PREDICT_MAX_RISK_REM = float(os.environ.get("HAGI_PREDICT_MAX_RISK_REM", "0.5"))  # наибольший остаток риска закона (law_risk_rem, Clopper–Pearson на новых данных), при котором закон из HOLD ещё отвечает; выше — HOLD без догадки
 FIBER_MIN_GAIN = 0.01  # минимальный выигрыш волокна на отложенной части домена, ноль и меньше — отказ
 FIBER_ON_ROLLBACK = os.environ.get("HAGI_FIBER_ON_ROLLBACK", "1") == "1"  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
 GROW_PROPENSITY = int(os.environ.get("HAGI_GROW_PROPENSITY", "0"))  # каждые столько шагов прогрева батч набирается по q ∝ ‖g_b‖ (взвешивание обратной склонностью); 0 — равномерно (живой путь)
@@ -3197,7 +3197,7 @@ class Unified:
                        "shift": e.get("shift"),  # ... сдвиг ...
                        "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
                        "evidence": e.get("evidence", []),  # список свидетелей
-                       "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "risk_rem": e.get("risk_rem"), "risk_rem_rule": e.get("risk_rem_rule")}  # счётчики подтверждений на новых данных и сертификаты
+                       "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "law_risk_rem": e.get("law_risk_rem"), "law_risk_rem_rule": e.get("law_risk_rem_rule")}  # счётчики подтверждений на новых данных и сертификаты
                       for e in v]  # по записям домена
                 for dom, v in reg.items()}  # по доменам реестра
         _guard_prod_write()  # проверить, что запись в рабочий каталог разрешена
@@ -3335,7 +3335,8 @@ class Unified:
                                     "shift": e.get("shift"),  # ... сдвиг ...
                                     "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
                                     "evidence": e.get("evidence", []),  # список свидетелей
-                                    "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "risk_rem": e.get("risk_rem"), "risk_rem_rule": e.get("risk_rem_rule")})  # счётчики подтверждений, сертификаты повышения и опровержения
+                                    "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "law_risk_rem": e.get("law_risk_rem", e.get("risk_rem")),  # остаток риска закона (старые чекпоинты хранили его под именем risk_rem)
+                                    "law_risk_rem_rule": e.get("law_risk_rem_rule", e.get("risk_rem_rule"))})  # правило его получения  # счётчики подтверждений, сертификаты повышения и опровержения
                 if entries:  # есть хоть одна запись
                     u.law_registry[dom] = entries  # добавить домен в реестр
         with _t.no_grad():  # без градиентов
@@ -3441,9 +3442,9 @@ class Unified:
                 continue  # попробовать следующий
         # 2) законы HOLD — лучшая структурированная догадка
         for dom, entry in hold:  # по удерживаемым
-            if entry.get("risk_rem") is None:  # остаток риска не измерен на независимых новых данных (ValWindows: перекрывающиеся пары подгонки поддержку завышают — 47/47 словарей опровергнуты)
+            if entry.get("law_risk_rem") is None:  # остаток риска не измерен на независимых новых данных (ValWindows: перекрывающиеся пары подгонки поддержку завышают — 47/47 словарей опровергнуты)
                 continue  # непроверенный HOLD не отвечает: догадка выдавала бы себя за знание
-            if float(entry["risk_rem"]) > PREDICT_MAX_RISK_REM:  # остаток риска выше допуска ответа
+            if float(entry["law_risk_rem"]) > PREDICT_MAX_RISK_REM:  # остаток риска выше допуска ответа
                 continue  # слишком рискованный закон не отвечает
             try:  # применение может завершиться ошибком
                 b = int(entry["bp"].apply(ctx)) % 256  # предсказанный байт: b = apply(ctx) mod 256
@@ -3451,7 +3452,7 @@ class Unified:
                         "source": f"law-candidate:{dom}:"  # ... источник "law-candidate:<домен>:<признак>" ...
                                   f"{entry['feature']}",  # продолжение имени источника: признак закона
                         "certified": False,  # ответ не заверен
-                        "risk_rem": entry.get("risk_rem"), "risk_rem_rule": entry.get("risk_rem_rule")}  # явный остаток риска удержания (CertStepGen.riskRem) и правило его получения; None — на новых данных не измерен: ... certified = False
+                        "law_risk_rem": entry.get("law_risk_rem"), "law_risk_rem_rule": entry.get("law_risk_rem_rule")}  # остаток риска закона и правило его получения (None — на новых данных не измерен)
             except Exception:  # закон неприменим
                 continue  # попробовать следующий
         # 3) по умолчанию HOLD — без закона догадок нет
