@@ -18,3 +18,17 @@ def test_reset_keeps_cumulative_drift(monkeypatch, tmp_path):  # сброс оп
     u.domains["_anchor_rev"] = {"rev": "rev-A"}  # снова «другой уровень»
     u._backfill_gate_anchors(np.full(8, 1.3))  # текущая CE 1.3: дрейф −0.3 относительно НОВОЙ опоры
     assert abs(u.domains["d1"]["drift_cum"] - 0.3) < 1e-9  # накопленный: +0.6 − 0.3
+
+
+def test_trunk_stalled_reads_recent_ingests_not_domain_records():  # правило «ствол стоит» — по очереди приёмов, а не по мёртвым записям доменов
+    """Гейт был мёртв: trunk_div пишется в запись ПРИЁМА, а читался из self.domains[nm] — stalled всегда False,
+    маскировка ствола не отключалась никогда (TO-CODE 55)."""
+    from hagi.selfdev.unified import Unified  # класс книги
+    u = Unified.__new__(Unified); u.domains = {"a": {}, "b": {}, "c": {}}  # записей доменов с trunk_div нет и не будет
+    assert u._trunk_stalled() is False  # очереди нет — правило молчит
+    u._recent_trunk_div = [0.1, -0.2, 0.3, 0.4]  # среди последних трёх есть улучшение
+    assert u._trunk_stalled() is False  # ствол не стоит
+    u._recent_trunk_div = [0.1, 0.2, 0.3]  # три приёма подряд ствол не улучшился
+    assert u._trunk_stalled() is True  # стоит — маскировка отключается
+    u._recent_trunk_div = [0.0, 0.0]  # всего два приёма
+    assert u._trunk_stalled() is False  # мало данных

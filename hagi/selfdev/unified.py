@@ -482,8 +482,7 @@ class Unified:
         # Снимок весов ДО роста и обучения — по ИМЕНАМ параметров. Позиционный список ломался:
         # рост добавлял блок (params() удлинялся), обучение мог заменить объекты параметров (EMA),
         # и откат копировал чужие тензоры (RuntimeError 48 vs 24) либо не те веса.
-        _tds = [float((self.domains.get(nm) or {}).get("trunk_div", {}).get("delta") or 0.0) for nm in list(self.domains)[-3:] if isinstance(self.domains.get(nm), dict) and (self.domains[nm].get("trunk_div") or {}).get("delta") is not None]  # trunk_div последних доменов книги
-        stalled = len(_tds) >= 3 and all(x >= 0.0 for x in _tds[-3:]); self.model.trunk_mask_k = (0 if stalled else int(os.environ.get("HAGI_TRUNK_MASK_K", str(__import__("hagi.models.optimal_lm", fromlist=["TRUNK_MASK_K"]).TRUNK_MASK_K))))  # trunk_stalled (TO-CODE 55): ствол не снижает свою дивергенцию W = 3 приёма подряд — маскировку отключить (совместный прогресс на этих шагах не считать успехом ствола)
+        stalled = self._trunk_stalled(); self.model.trunk_mask_k = (0 if stalled else int(os.environ.get("HAGI_TRUNK_MASK_K", str(__import__("hagi.models.optimal_lm", fromlist=["TRUNK_MASK_K"]).TRUNK_MASK_K))))  # «ствол стоит»: три приёма подряд ΔCE ствола ≥ 0 ⇒ маскировка ствола выключена на этот приём
         widen = self._maybe_widen(source, data)  # авто-рост ширины по насыщению GPM (до снимка: расширение логиты не меняет)
         incumbent_state = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # имя -> копия веса
         self._incumbent_numel = sum(q.numel() for q in self.model.params())  # число параметров до приёма (для MDL-цены worst-гейта)
@@ -745,6 +744,7 @@ class Unified:
                 self._WIDEN_UNPAID = getattr(self, "_WIDEN_UNPAID", 0) + 1  # счётчик (откат widen необратим при RMSNorm: обнуление новых осей меняет rms старых — Net2Shrink 14l верен только для линейных слоёв)
         entry["old_ce"] = old_ce  # записать CE на старых доменах
         entry["trunk_div"] = {"pre": old_trunk_pre, "post": old_trunk_post, "delta": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4))}  # диагностика: дивергенция ствола без словаря до/после (ΔCE_trunk; фон сокращается — можно не центрировать)
+        if old_trunk_pre is not None and old_trunk_post is not None: self._recent_trunk_div = ([float(old_trunk_post - old_trunk_pre)] + list(getattr(self, "_recent_trunk_div", [])))[:3]  # очередь трёх последних приёмов — её читает правило «ствол стоит» (три приёма подряд ΔCE ≥ 0 ⇒ отключить маскировку)
         entry["dV_hat"] = {"trunk_div": (None if (old_trunk_pre is None or old_trunk_post is None) else round(old_trunk_post - old_trunk_pre, 4)), "rho_free": getattr(self, "_last_rho_free", None)}  # оценка потенциала V̂ (TO-CODE 54): Δtrunk_div < 0 и rho_free ↑ — структурный потенциал растёт; для шагов с drop = 0 и ценой > 0 требовать ΔV̂ < 0 хотя бы по одному
         entry["trunk_stalled"] = bool(stalled); entry["trunk_mask_k"] = int(self.model.trunk_mask_k)  # флаг остановки ствола и применённая K
         # Волокно — знания ВНЕ ствола: ствол не меняется => вред старым доменам 0 по построению.
@@ -1232,6 +1232,14 @@ class Unified:
     REPAIR_ROUNDS = int(os.environ.get("HAGI_REPAIR_ROUNDS", "6"))  # замер: rounds=3/lr=1e-3 -> +0.343; rounds=6/lr=3e-4 -> +0.036 (без починки: +0.553)
     REPAIR_WORST = os.environ.get("HAGI_REPAIR_WORST", "1") == "1"  # раунд ремонта принимается, только если наихудший домен не ухудшился (RepairLoop.loop_f_le); 0 — прежнее правило (приём по одной средней). Замер по книге: в 58 из 389 принятых раундов наихудший домен ухудшился (худший случай +0.598 нат, 9 раз домен ушёл за допуск), средняя это скрывала (TailGate)
     REPAIR_BYTES = 400_000  # не более 400 000 байтов старых доменов на раунд
+
+    def _trunk_stalled(self) -> bool:  # True, если ствол «стоит»: три ПРИЁМА подряд ΔCE ствола без словаря ≥ 0
+        """Очередь self._recent_trunk_div пишется в ingest по записи trunk_div приёма. Прежде правило читало
+        self.domains[nm]["trunk_div"], куда никто не пишет (запись идёт в entry приёма) — гейт был мёртв:
+        stalled всегда False, маскировка ствола не отключалась никогда (TO-CODE 55). Величина — CE ствола
+        без словаря; это не прокси прогресса совместной модели (54), правило именно про ствол."""
+        _tds = list(getattr(self, "_recent_trunk_div", []))  # последние приёмы
+        return bool(len(_tds) >= 3 and all(x >= 0.0 for x in _tds[-3:]))  # три подряд без улучшения
 
     def _repair_forgetting(self, exclude: str, pre, incumbent_state, pre_vec=None) -> dict:
         """Переучить старые домена после роста, пока забывание не исчезнет.
