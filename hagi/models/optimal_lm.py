@@ -1956,6 +1956,10 @@ def _fit_xnor(fib: "CortexFiber", h_all: t.Tensor, bx: t.Tensor, by: t.Tensor, l
             if alpha <= 1e-4 or not (ce - ce_k > XNOR_MIN_GAIN): break  # волокно не окупается
             su_l.append(su); sv_l.append(sv); a_l.append(t.tensor(alpha, device=base.device, dtype=base.dtype)); ce = ce_k  # принять
             z = z + alpha * d  # логиты с волокном
+        if len(su_l) >= 2 and os.environ.get("HAGI_XNOR_JOINT", "1") == "1":  # совместный K×K Ньютон по всем масштабам XNOR разом (как solve_joint_fiber_newton в C-стенде): CE выпукла по α ⇒ точка Ньютона — глобальный минимум
+            zk = t.stack([_xnor_fields(h_all, u_[None], v_[None])[0] for u_, v_ in zip(su_l, sv_l)])  # поля (K, B, T, V)
+            a_j, ce_j = _fiber_joint_newton(zk, base, by, t.stack(a_l), iters=6)  # совместный Ньютон
+            if ce_j < ce: ce = ce_j; a_l = [a_j[k] for k in range(len(su_l))]  # принять только при строгом снижении
         if ce < ce_of(base.reshape(-1, V)) and su_l:  # записать волокна
             fib.xu.zero_(); fib.xv.zero_(); fib.xa.zero_()  # очистить
             for k, (u_, v_, a_) in enumerate(zip(su_l, sv_l, a_l)): fib.xu[k].copy_(u_ * (D ** 0.5)); fib.xv[k].copy_(v_ * (V ** 0.5)); fib.xa[k].copy_(a_ / (D ** 0.5) / (V ** 0.5))  # sign(u)·sign(v)·α — масштаб 1/√D·1/√V внесён в α
