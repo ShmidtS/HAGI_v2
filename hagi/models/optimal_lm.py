@@ -467,6 +467,7 @@ class HybridMuonAdamW:
         self.step_count += 1  # счётчик
         lr_m = self.lr_muon * self._scale  # шаг Muon
         lr_a = self.lr_adam * self._scale  # шаг AdamW
+        self._gn_step = 0.0  # Σ‖g‖² матриц на шаг (сброс)
         with t.no_grad():  # без графа
             _Sm_prev = ((sum(float(b.abs().sum()) for b in self.m_buf) + sum(float(v.abs().sum()) for v in self.v_m)) if DUAL_TRUST else 0.0)  # ‖m‖₁ до шага (буферы первого момента Muon + Adam)
             _dE_cert = 0.0  # сертифицированная нижняя граница убывания энергии за шаг (сумма по матрицам с измеренной L̂)
@@ -476,7 +477,8 @@ class HybridMuonAdamW:
                 Ul, Ur = self.gpm_left.get(self.names[idx]), self.gpm_right.get(self.names[idx])  # подпространства веса (по имени)
                 g = (p.grad if (Ul is None and Ur is None and p.grad.dtype == t.float32) else self._proj_out(p.grad.float(), Ul, Ur))  # градиент вне защищённого подпространства (быстрый путь без базиса)
                 buf = self.m_buf[idx]  # буфер момента
-                if self.momentum * float((buf * g).sum()) < -(1.0 - MUON_KAPPA) * float((g * g).sum()):  # «почти антикогерентный» момент: порог −(1−κ)‖g‖² (momentum_gain_kappa: несброшенный момент даёт gain ⟨v,g⟩ ≥ κ‖g‖²; прежний κ=1 — лишь ≥ 0 без границы)
+                _gg = float((g * g).sum()); self._gn_step += _gg  # квадрат нормы градиента матрицы, накопление по шагу (E[g²]-суррогат — шаг дрейфа σ_d)
+                if self.momentum * float((buf * g).sum()) < -(1.0 - MUON_KAPPA) * _gg:  # «почти антикогерентный» момент: порог −(1−κ)‖g‖² (momentum_gain_kappa: несброшенный момент даёт gain ⟨v,g⟩ ≥ κ‖g‖²; прежний κ=1 — лишь ≥ 0 без границы)
                     buf.copy_(g)  # сброс: полный сигнал нового градиента
                     self.momentum_resets += 1  # учесть сброс
                 buf.mul_(self.momentum).add_(g)  # момент: затухание плюс новый градиент — ВСЕГДА (с 9cd644c8 строка стояла внутри ветки сброса: без сброса буфер не обновлялся, а с нулевого буфера сброс не наступает → μ·buf ≡ 0, чистый SGD)
@@ -599,6 +601,7 @@ class HybridMuonAdamW:
             with t.no_grad():  # без графа
                 for e, p_ in zip(self.ema, self.mats + self.vecs):  # по всем параметрам (и без градиента тоже)
                     e.mul_(d).add_((1.0 - d) * p_.detach().float())  # среднее: e умножить на d и прибавить (1−d)·p
+        self._gn_hist = (getattr(self, "_gn_hist", []) + [float(getattr(self, "_gn_step", 0.0))])[-512:]  # история Σ‖g‖² по шагам (окно 512): шаг дрейфа σ_d = медиана |Δ log Σ‖g‖²|
 
 
 from hagi.base.compact_dict import CompactDict  # компактные словари точного обхода (память: L+4 Б на запись вместо ~250)
@@ -1327,7 +1330,7 @@ class HagiOptimalLM:
         _sq0 = _sqrt_t_scale(total_steps)  # масштаб 1/√T (нужен для затухания — до оптимизатора)
         _wd = float(wd) if wd is not None else WD_RHO / max(1e-12, _la * _sq0) / max(1, int(total_steps))  # затухание по теореме (WeightDecayLeak.decay_lambda_ge): усадка веса на долю ρ за горизонт T требует λ ≥ ρ/(η·T), η — шаг Adam; при λ = ρ/(η·T) масштаб 1/√T получается сам (η = η_ref/√T ⇒ λ = ρ/(η_ref·√T)); из эволюции больше не читается
         _wf = float(warmup_frac if warmup_frac is not None else _ev["warmup_frac"]); _ms = float(min_scale) if min_scale is not None else (0.0 if LR_DECAY == "linear" else float(os.environ.get("HAGI_MIN_SCALE", "0.05")))  # нижний предел масштаба: линейный отжиг — к 0 (TO-CODE 18b: worse-case оптимум), cosine — прежний 0.05; из эволюции исключён (выводим)
-        _b2 = float(beta2 if beta2 is not None else _beta2_theory(getattr(self, "_beff_last", None)))  # второй момент AdamW — формула TO-CODE 18i (MuonRmsMatch.beta2Min): β₂ = max(0.9, 1 − 2/B_eff), B_eff — оценка прошлого обучения
+        _b2 = float(beta2 if beta2 is not None else _beta2_theory(getattr(self, "_beff_last", None), None, (getattr(self, "_sigma_d_last", None) if BETA2_DRIFT else None)))  # второй момент AdamW — формула TO-CODE 18i (MuonRmsMatch.beta2Min): β₂ = max(0.9, 1 − 2/B_eff), B_eff — оценка прошлого обучения
         _sq = _sqrt_t_scale(total_steps)  # масштаб 1/√T (HAGI_SQRT_T): шаг и затухание убывают как 1/√T — инвариант масштаба времени λ·η·T (timescale_invariant_sqrt); 1.0 — выключено
         self._last_opt = opt_override or HybridMuonAdamW(*self.matrix_and_vec_params(), lr_muon=_lm * _sq, lr_adam=_la * _sq, momentum=_mo, wd=_wd * _sq, beta2=_b2)  # оптимизатор
         opt = self._last_opt  # оптимизатор этого вызова (диагностика β₂ в конце обучения)
@@ -1578,6 +1581,10 @@ class HagiOptimalLM:
             self._beff_last = _be  # эффективный пакет этого обучения — для β₂ следующего (формула 18i)
             _bt = {"bcrit": (None if math.isinf(_bc) else _bc), "bcrit_inf": bool(math.isinf(_bc)), "beff": _be, "beta2_theory": max(0.9, 1.0 - 2.0 / max(1e-12, _be)), "beta2_used": float(getattr(_o, "beta2", float("nan"))), "batch": int(batch), "beff_mom": float(batch) * (1.0 + _mu) / max(1e-12, 1.0 - _mu), "mu": _mu, "src": "pairs"}  # сравнение с эволюционным
         _o._g2_sum = 0.0; _o._g2_n = 0  # сброс: окно = один вызов train_optimal
+        _gh = [float(q) for q in getattr(_o, "_gn_hist", []) if q > 0.0 and math.isfinite(q)]  # история Σ‖g‖² по шагам (положительная часть)
+        _dl = [abs(math.log(_gh[i + 1]) - math.log(_gh[i])) for i in range(len(_gh) - 1)]  # прирост log Σ‖g‖² между шагами
+        self._sigma_d_last = (float(sorted(_dl)[len(_dl) // 2]) if len(_dl) >= 32 else None)  # σ_d — медиана по ≥ 31 паре шагов; иначе измерения нет
+        _o._gn_hist = []  # окно = один вызов train_optimal
         _ch = {i: list(v) for i, v in (getattr(_o, "_chi_hist", None) or {}).items()}  # χ по матрицам (TO-CODE 17z): заполненные окна
         for _i, _a in (getattr(_o, "_chi_acc", None) or {}).items():  # неполное окно (приём короче окна): χ по накопленному, если >= 4 шагов
             if _a[2] >= 4 and _i < len(_o.mats): _ch.setdefault(_i, []).append(chi_spec(_a[0] / _a[2], _a[1] / _a[2], min(_o.mats[_i].shape[0], _o.mats[_i].shape[1])))  # χ по средним следам неполного окна
@@ -2310,15 +2317,19 @@ _GRID_K = int(os.environ.get("HAGI_MIX_GRID_K", "16"))  # узлов сетки 
 MUON_LR_START = float(os.environ.get("HAGI_MUON_LR_START", "0.01"))  # номинальный шаг Muon до первой оценки L̂ (далее клип теоремы η·L̂ ≤ c_eff задаёт длину шага — замер 21.12: 97 % шагов клипуются при 0.01 / 0.03 / 0.1). A/B 21.12: 0.03 на неклипуемых шагах двигает старых (regression), 0.01 — нет
 
 
-def _beta2_theory(beff: float | None, batch: int | None = None) -> float:
+def _beta2_theory(beff: float | None, batch: int | None = None, sigma_d: float | None = None) -> float:
     """Второй момент AdamW по теории (TO-CODE 18i, MuonRmsMatch.beta2Min): β₂ = max(0.9, 1 − 2/B_eff).
 
         B_eff — эффективный пакет прошлого обучения (B·B_crit/(B + B_crit)); нет оценки — по пакету (B_crit = ∞)."""
     b = float(beff) if (beff is not None and beff > 0.0) else float(batch or TRAIN_BATCH)  # эффективный пакет
-    return max(0.9, 1.0 - 2.0 / max(1e-12, b))  # нижняя граница 0.9 (β₂_min при малом шуме)
+    if sigma_d is not None and sigma_d > 0.0 and math.isfinite(sigma_d):  # измерен шаг дрейфа log E[g²] за окно — оптимальный β₂ (MuonRmsMatch.ema_drift_noise_min)
+        u = 1.0 / math.sqrt(1.0 + 8.0 / (b * sigma_d * sigma_d))  # u* = 1/√(1 + 4s²/σ_d²) при s² ≈ 2/B
+        return float(min(0.999, max(0.5, (1.0 - u) / (1.0 + u))))  # β₂* = (1 − u*)/(1 + u*), клип [0.5, 0.999]
+    return max(0.9, 1.0 - 2.0 / max(1e-12, b))  # без измерения дрейфа — линеаризация beta2Min (18i)
 
 _CERT_RHO_CENTERED = int(os.environ.get("HAGI_CERT_RHO_CENTERED", "0"))  # остаток сертификата шага: 1 — односторонняя центрированная ошибка, коэффициент 1 при ρ (доказано: ceOneHot_line_majorize_of_remainder_at_endpoint_centered); 0 (по умолчанию) — прежняя суп-норма с коэффициентом 2. Замер 21.12 (300 шагов последнего блока, книга 1832): η median 0.0217 против 0.0220, убывание CE −0.1070 против −0.1082, парно лучше 139 / хуже 161 — в шуме: ρ-член не лимитирует шаг на этой книге; нарушений границы 0 в обоих режимах; ветка Bennett-mix при 1 использует ρ_c с коэффициентом 2 (консервативно)
 _CERT_RHO_POINTWISE = os.environ.get("HAGI_CERT_RHO_POINTWISE", "1") == "1"  # остаток якобиана в certified_step — по образцам: C = Σ_b R_b²/8 + k·Σ_b ρ_b·‖d‖² (CEJacobianMajorizer.batch_line_majorize_remainder_endpoint_pointwise, TO-CODE 21zz-CN); 0 — прежний максимум ρ_max по образцам и логитам без множителя B
+BETA2_DRIFT = int(os.environ.get("HAGI_BETA2_DRIFT", "1"))  # β₂ по измеренному дрейфу log Σ‖g‖² (MuonRmsMatch.ema_drift_noise_min); 0 — линеаризация beta2Min (18i). A/B: .omc/beta_seq.py
 _BENNETT_MIX = int(os.environ.get("HAGI_BENNETT_MIX", "1"))  # минимум Bennett/Jacobian мажорант в certified_step (ce_bennett_jacobian_le); A/B
 _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запас шага (1−δ), BennettClip
 _STEP_EXTEND = int(os.environ.get("HAGI_STEP_EXTEND", "0"))  # пробное удлинение шага правее η_cert (noisy_armijo_accept, TO-CODE 21u): 0 — выключено, 1 — пробовать α из {3, 2}; по умолчанию выключено — A/B на обучении обязателен
