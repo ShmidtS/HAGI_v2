@@ -1167,7 +1167,7 @@ class Unified:
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
     REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
-    REPAIR_COST_RADIUS = int(os.environ.get("HAGI_REPAIR_COST_RADIUS", "1"))  # стоимость домена в квотах повтора = прирост CE + клип-EB радиус вреда (RepairShareOpt.waterfill_level_mono); 0 — сырой прирост
+    REPAIR_COST_RADIUS = int(os.environ.get("HAGI_REPAIR_COST_RADIUS", "0"))  # стоимость домена в квотах повтора = прирост CE + клип-EB радиус вреда (RepairShareOpt.waterfill_level_mono); 0 — сырой прирост
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
     WORST_STRATIFY_BYPASS = os.environ.get("HAGI_WORST_STRATIFY", "1") == "1"  # Clipped-EB по окнам, где словарь отвечает (сравнимые до/после); окна без словарного ответа имеют случайную CE и ложно низкое «до» (b ≈ 8 => систематический отказ любого приёма)
     REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
