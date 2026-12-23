@@ -198,32 +198,16 @@ def main() -> None:
                         msg = chat_file.read_text( encoding="utf-8", errors="ignore" )  # текст сообщения # недопустимые байты отбрасываются
                         dom = ( "chat_" + chat_file.stem )  # имя домена: chat_ + имя файла без расширения
                         if ( "АВТОСАМОКРИТИКА" in msg ):  # сообщение — автоматическая критика
-  # критика несёт hex-пары (контекст -> цель). Изучается
-  # ПОТОК БАЙТ, а не hex-текст; консолидация пропускается
-  # (минуты на сообщение, без смысловой ценности для hex-дампов).
                             import re as _re  # регулярные выражения
                             import binascii  # раскодирование hex
 
-                            raw = bytearray()  # накапливаемый поток байтов
-                            for m in _re.finditer( r"^([0-9a-f]{8,})\s*->\s*" r"([0-9a-f]{2})", msg, _re.M, ):  # по соответствиям шаблона # от начала строки: 8 и более hex-символов, стрелка # ...и ровно 2 hex-символа; режим многострочности
-                                raw += binascii.unhexlify( m.group(1) )  # добавить байты контекста
-                                raw += bytes( [int(m.group(2), 16)] )  # добавить один байт цели
-                            if len(raw) < 4096:  # поток слишком короток
-                                u.remember(msg)  # сохранить текст сообщения в памяти
-                            else:  # поток достаточен: копим в составной домен 64 КБ
-                                # Микро-домен 4 КБ (64 окна) деградирует при любом крупном приёме и блокирует worst-гейт (108 таких доменов в книге, 44 откатаны; 29/30 приёмов откатаны ими).
-                                # Накапливаем critique-стримы в буфер и подаём ОДНИМ доменом при >= 64 КБ (16 сообщений).
-                                _buf = CKPT_DIR / "critique_stream.buf"; _prev = _buf.read_bytes() if _buf.exists() else b""  # накопленный поток
-                                if len(_prev) + len(raw) >= 65536:  # накопился полноценный домен
-                                    _n = len(list(CKPT_DIR.glob("critique_stream_*.bin")))  # номер составного домена
-                                    u.ingest( f"critique_stream_{_n:04d}", bytes(_prev) + bytes(raw), epochs=1, repeat=1, )  # принять составной домен: 1 эпоха, 1 повтор
-                                    _buf.unlink(missing_ok=True)  # буфер сброшен
-                                else:  # копим дальше
-                                    _buf.write_bytes(bytes(_prev) + bytes(raw))  # добавить поток в буфер
-                            reply.append( "learned: raw critique " "stream " + str(len(raw)) + "B (buffered to 64K domain)" )  # строка ответа: изучен поток критики # ...длиной len(raw) # ...байтов
-                            print( "    [chat] " + chat_file.stem + ": critique stream " + str(len(raw)) + "B", flush=True, )  # печать имени сообщения # ...изучен поток критики # ...длиной len(raw) байтов
-                            ( inbox / ( chat_file.stem + ".reply" ) ).write_text( chr(10).join(reply), encoding="utf-8" )  # файл ответа <имя>.reply в каталоге ящика # записать # строки ответа через перевод строки
-                            chat_file.unlink(missing_ok=True)  # удалить обработанное сообщение (файл мог исчезнуть между glob и unlink — гонка с производителем; .reply уже записан)
+                            # Критика законов — сигнал для РЕЕСТРА (promote_hold_laws), не обучающие данные: прежний поток hex-пар
+                            # (контекст -> цель) из свидетелей словаря подмешивал в обучение данные опровергнутых законов
+                            # (ValWindows: подгонка и проверка на одном потоке). Удалено; файл критики гасится без приёма.
+                            reply.append( "critique noted: " + str(len(msg)) + "B (not trained on)" )  # строка ответа: критика учтена, в обучение не подана
+                            print( "    [chat] " + chat_file.stem + ": critique noted (" + str(len(msg)) + "B)", flush=True, )  # печать имени сообщения
+                            ( inbox / ( chat_file.stem + ".reply" ) ).write_text( chr(10).join(reply), encoding="utf-8" )  # файл ответа
+                            chat_file.unlink(missing_ok=True)  # удалить обработанное сообщение
                             continue  # следующее сообщение
                         u.learn_from_dialog( msg, name=dom )  # выучить диалог как домен dom
                         dom_ce = u.domains.get(dom, {}).get( "ce" )  # CE домена диалога или None
