@@ -2371,8 +2371,7 @@ class Unified:
         gain = float(d.mean())  # средний выигрыш
         lower = gain - paired_margin_eb(d, n_states=1, delta=self.ANCHOR_ALPHA) if sampled else paired_gain_lcb(d, c=0.1, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная нижняя граница
         entry["fiber_gate"] = {"gain": round(gain, 4), "lower": round(float(lower), 4), "n": int(len(v_wo)), "sampled": bool(sampled)}  # диагностика
-        entry["fiber_gate"]["xnor_active"] = int((fib.xa > 0).sum())  # число активных XNOR-волокон (всегда подгоняются; гейт — только диагностика)
-        return fib if float(lower) > FIBER_MIN_GAIN else None  # сертифицированно полезно — принять (XNOR-волокна подгоняются всегда и, как правило, сами обеспечивают сертификат)
+        return fib if float(lower) > FIBER_MIN_GAIN else None  # сертифицированно полезно — принять
 
     def _fiber_ce(self, data: bytes, fib) -> float:  # CE домена = ствол ⊕ волокно, по окнам всего домена
         from hagi.models.optimal_lm import eval_with_fiber  # CE ствола с волокном
