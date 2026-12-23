@@ -979,6 +979,11 @@ class Unified:
         через те же гейты. Не более одного повтора на текст: по записи (retry_of) и по отпечатку."""
         done = {(e.get("retry_of") or "") for e in self.domains.values() if isinstance(e, dict)} | {(e.get("sha") or "") for e in self.domains.values() if isinstance(e, dict) and e.get("retry_attempt")}  # уже повторенные
         q = []  # кандидаты
+        for nm, e in self.domains.items():  # ЗАБЫТЫЕ домены — первыми: приняты, но ствол их потерял (опора перенесена)
+            if not isinstance(e, dict) or nm.startswith("_") or (e.get("sha") or "") in done or nm in done or e.get("retry_attempt"): continue  # уже повторялся
+            fg = e.get("forgotten")  # пометка забытого
+            if fg and not e.get("degenerate") and self._not_degenerate(nm): q.append((nm, float(fg["cur_ce"])))  # хуже выученные сейчас — первыми (сортировка по убыванию ниже)
+        if q: return sorted(q, key=lambda x: -x[1])[:1]  # один повтор за раз: самый забытый
         for nm, e in self.domains.items():  # по книге
             if not isinstance(e, dict) or not e.get("rolled_back") or nm.startswith("_") or (e.get("sha") or "") in done or nm in done: continue  # не откатан либо уже повторялся
             ln = (e.get("j3") or {}).get("l_new")  # обученный CE первой попытки
@@ -1239,6 +1244,8 @@ class Unified:
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
     ANCHOR_CAT_PROVEN = os.environ.get("HAGI_ANCHOR_CAT_PROVEN", "1") == "1"  # порог катастрофы якорного гейта — по доказанной доле окон (Хефдинг), а не сырой; 20bi
     ANCHOR_STEP = os.environ.get("HAGI_ANCHOR_STEP", "1") == "1"  # якорный гейт решает по парному приросту ЗА ПРИЁМ на тех же окнах (TO-CODE 20bh); накопленный сдвиг от опоры — только диагностика и приоритет ремонта
+    FORGOTTEN_DRIFT = float(os.environ.get("HAGI_FORGOTTEN_DRIFT", "1.5"))  # забытый домен: текущий CE ствола выше приёмного не менее чем на столько (нат; 1.5 выше типичного вклада адаптера ~0.8 — иначе в повтор шли бы все домены)
+    FORGOTTEN_MIN_CE = float(os.environ.get("HAGI_FORGOTTEN_MIN_CE", "1.0"))  # ...и текущий CE не ниже этого: иначе домен лишь немного хуже и в повторе не нуждается
     ANCHOR_REANCHOR = int(os.environ.get("HAGI_ANCHOR_REANCHOR", "3"))  # после стольких приёмов с катастрофой от опоры на одном домене его опора переносится на текущую CE (домен признан невосстановимым повтором; один раз); 0 — никогда
     WORST_MIN_HARM_DOMAINS = int(os.environ.get("HAGI_WORST_MIN_HARM", "2"))  # столько доменов с доказанным вредом блокируют приём  # гейт отката по наихудшему домену (mean_le_not_imp_max_le; включён)
     REPAIR_HURT_FRAC = float(os.environ.get("HAGI_REPAIR_HURT_FRAC", "0"))  # доля доменов с заметным вредом, до которой раунд с выигрышем ещё продолжается квотами; 0 — всегда стоп (по журналу ремонта: из 414 раундов, сделанных после такого отката с поправленными квотами, приняты 0, откатованы 414 — квоты по вреду не лечат; прежние 0.3 тратили впустую 16 % работы ремонта)
@@ -2529,6 +2536,11 @@ class Unified:
                 seg = v_pre[int(bounds[i]):int(bounds[i + 1])]  # окна домена
                 if len(seg) < self.ANCHOR_MIN_WINDOWS: continue  # пропустить
                 entry["drift_cum"] = float(entry.get("drift_cum") or 0.0) + (float(seg.mean()) - float(entry["gate_anchor"]) if entry.get("gate_anchor") is not None else 0.0)  # накопленный дрейф с прежней опорой не теряется (TO-CODE 21zx: tol_fixed_cumulative_unbounded)
+                # ЗАБЫТЫЙ домен: сброс опоры узаконивает прошлое забвение (ns_0193: принят с CE 0.22, ствол даёт 6.08 — хуже равномерного).
+                # Опора переносится (сертификат уровня), но домен идёт в очередь повтора: приёмный ce известен, текущее состояние — из v_pre.
+                _acc_ce, _cur_ce = entry.get("ce"), float(seg.mean())  # CE при приёме (ствол с адаптером) и текущий CE ствола
+                if _acc_ce is not None and _cur_ce - float(_acc_ce) >= FORGOTTEN_DRIFT and _cur_ce >= FORGOTTEN_MIN_CE:  # дрейф за допуск и текущий CE высок
+                    entry["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(_cur_ce, 4)}  # пометка: кандидат повтора (retry_queue берёт их первыми)
                 entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_vec"] = None; entry["gate_anchor_reset"] = True  # скалярная опора на текущем состоянии (парная — достроится миграцией)
             self.domains["_anchor_rev"] = {"rev": rev, "resets": int(meta.get("resets") or 0) + 1, "domains": len(names)}  # запомнить уровень
             print(f"    [anchor] сброс опор: новый уровень кода {rev} (был {meta.get('rev')}), доменов {len(names)}", flush=True)  # печать
@@ -2603,6 +2615,9 @@ class Unified:
                         _e_ = self.domains.get(nm) or {}; _e_["anchor_stuck"] = int(_e_.get("anchor_stuck", 0)) + 1  # счётчик катастроф от опоры на этом домене
                         if self.ANCHOR_REANCHOR and int(_e_["anchor_stuck"]) >= self.ANCHOR_REANCHOR and not _e_.get("gate_anchor_reanchored"):  # застрял надолго (повтор не возвращает) и ещё не пере-опирался
                             _e_["gate_anchor_reanchored"] = _e_.get("gate_anchor"); _e_["gate_anchor"] = float(seg.mean()); _e_["gate_anchor_vec"] = None; _e_["anchor_stuck"] = 0; scored = -float("inf"); self._anchor_reanchored = (nm, round(float(seg.mean()) - float(_e_["gate_anchor_reanchored"]), 4))  # пере-опора: опора = текущая CE (утрата признана), домен больше не блокирует
+                        _acc_ce = _e_.get("ce")  # приёмный CE домена
+                        if _acc_ce is not None and float(seg.mean()) - float(_acc_ce) >= self.FORGOTTEN_DRIFT and float(seg.mean()) >= self.FORGOTTEN_MIN_CE:  # домен разрушен: пометка забытого
+                            _e_["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(float(seg.mean()), 4)}  # кандидат повтора (retry_queue берёт первым)
                         else:  # катастрофа остаётся блокирующей
                             scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # откат
 
