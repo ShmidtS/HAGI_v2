@@ -1167,7 +1167,6 @@ class Unified:
     # Раунд принимается, когда парный выигрыш больше границы эмпирического Бернштейна.
     REPAIR_FLOOR = int(os.environ.get("HAGI_REPAIR_FLOOR", "0"))  # пол байтов ремонта для домена с приростом (от опоры) > WORST_TOL_ROLLBACK; 0 — выключен
     REPAIR_SKIP_RANDOM = os.environ.get("HAGI_REPAIR_SKIP_RANDOM", "1") == "1"  # несжимаемые домены (опора >= RANDOM_CE) не получают приоритета ремонта от опоры: Δ от опоры у них — не восстановимое забывание, байты уходят в шум
-    REPAIR_COST_RADIUS = int(os.environ.get("HAGI_REPAIR_COST_RADIUS", "0"))  # стоимость домена в квотах повтора = прирост CE + клип-EB радиус вреда (RepairShareOpt.waterfill_level_mono); 0 — сырой прирост
     REPAIR_COST = os.environ.get("HAGI_REPAIR_COST", "anchor")  # стоимость домена в ремонте: "delta" (post − pre за приём) | "anchor" (post − опора: накопленное забывание)
     WORST_STRATIFY_BYPASS = os.environ.get("HAGI_WORST_STRATIFY", "1") == "1"  # Clipped-EB по окнам, где словарь отвечает (сравнимые до/после); окна без словарного ответа имеют случайную CE и ложно низкое «до» (b ≈ 8 => систематический отказ любого приёма)
     REPAIR_WORST_TARGETED = os.environ.get("HAGI_REPAIR_WORST_TARGETED", "1") == "1"  # окна худшего домена для ремонта — самые ухудшенные (по парной разности гейта), а не случайные: Clipped-EB видит локальный хвост, среднее его не чинит
@@ -2158,9 +2157,6 @@ class Unified:
                     _an = (self.domains.get(sample[i]) or {}).get("gate_anchor")  # опора домена
                     if _an is not None and b > a and not (self.REPAIR_SKIP_RANDOM and _an >= self.RANDOM_CE): c = max(c, float(post_vec[a:b].mean() - _an))  # не меньше прироста за приём; несжимаемые (опора >= RANDOM_CE) — без приоритета: их Δ не восстановима
 
-                if self.REPAIR_COST_RADIUS and b > a:  # стоимость = остаток + радиус (RepairShareOpt.waterfill_level_mono): уровень водонапорения r* монотонен по Δ, поэтому рост ДОКАЗАННОГО вреда не ослабляет ремонт; сырой прирост шумного домена мог случайным малым Δ забрать долю у действительно забытого
-                    from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmr  # клип-EB радиус вреда по окнам домена
-                    c += float(_pmr(np.asarray(post_vec[a:b], dtype=float) - np.asarray(pre_vec[a:b], dtype=float), c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)[0])  # стоимость — остаток плюс радиус
                 costs.append(max(c, 1e-3))  # порог ε = 1e-3: не забытые тоже получают байты
             if self.REPAIR_SHARE == "wf":  # водонапорение (минимакс остатка, теория 18): x_i ∝ (1 − r*/Δ_i)₊² с ТОЧНЫМ уровнем r* (waterfill_rstar_closed)
                 _D = -_np.sort(-_np.asarray(costs, dtype=float)); _ord = _np.argsort(-_np.asarray(costs, dtype=float)); _n = len(_D)  # Δ по убыванию и порядок
