@@ -9,7 +9,7 @@
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
-| AlternatingJoint.masked_mix_stationary, masked_mix_harm: мёртвый гейт «ствол стоит» = постоянное смещение маскированного шага | `hagi/selfdev/unified.py::Unified._trunk_stalled` (`_recent_trunk_div`) | ИСПРАВЛЕНО (48e7aea): прежде читалось `self.domains[nm]["trunk_div"]`, куда никто не пишет (запись — в entry приёма), stalled всегда False; теперь очередь трёх последних приёмов |
+| AlternatingJoint.masked_mix_stationary, masked_mix_harm: правило «ствол стоит» (три последних домена книги с ΔCE ствола ≥ 0 ⇒ маскировка ствола выключена) | `hagi/selfdev/unified.py::ingest` (trunk_div → stalled → trunk_mask_k) | СОГЛАСОВАНО. Канал отозвал свою запись о «мёртвом гейте»: `entry = self.domains.setdefault(source)` — запись trunk_div и чтение видят один контейнер. Мой ремонт 48e7aea был на той же ложной посылке (писателей искал по ключу, а не по контейнеру) — ОТМЕНЁН |
 | RecursiveSelfDevelopment.no_failed_iff_sound: пустой вызов certified_step (eta = 0) в знаменателе acc_rate — метрика не могла достичь 1 | `hagi/selfdev/unified.py::_maybe_grow` (`_cs`) | ИСПРАВЛЕНО: счёт среди применённых (eta > 0) |
 | OptEvent5, opt_event5_hR_iff (20cd): ε_K — прирост риска = дрейф + anytime; anytime платился дважды | `hagi/selfdev/unified.py::Psi5Tracker.record` | ИСПРАВЛЕНО: slack больше не зависит от дрейфа и anytime (тест красный→зелёный) |
 | ArmijoAcceptance.noisy_armijo_select_pos: выигрыш σ·k·(D1 − 2·r1) положителен только при D1 > 2·r1 | `hagi/selfdev/unified.py::_maybe_grow` (ETA_ARMIJO, флаг выключен) | ИСПРАВЛЕНО: при D1 − 2r1 ≤ 0 отбор пропускается |

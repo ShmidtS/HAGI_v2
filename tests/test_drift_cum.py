@@ -20,20 +20,6 @@ def test_reset_keeps_cumulative_drift(monkeypatch, tmp_path):  # сброс оп
     assert abs(u.domains["d1"]["drift_cum"] - 0.3) < 1e-9  # накопленный: +0.6 − 0.3
 
 
-def test_trunk_stalled_reads_recent_ingests_not_domain_records():  # правило «ствол стоит» — по очереди приёмов, а не по мёртвым записям доменов
-    """Гейт был мёртв: trunk_div пишется в запись ПРИЁМА, а читался из self.domains[nm] — stalled всегда False,
-    маскировка ствола не отключалась никогда (TO-CODE 55)."""
-    from hagi.selfdev.unified import Unified  # класс книги
-    u = Unified.__new__(Unified); u.domains = {"a": {}, "b": {}, "c": {}}  # записей доменов с trunk_div нет и не будет
-    assert u._trunk_stalled() is False  # очереди нет — правило молчит
-    u._recent_trunk_div = [0.1, -0.2, 0.3, 0.4]  # среди последних трёх есть улучшение
-    assert u._trunk_stalled() is False  # ствол не стоит
-    u._recent_trunk_div = [0.1, 0.2, 0.3]  # три приёма подряд ствол не улучшился
-    assert u._trunk_stalled() is True  # стоит — маскировка отключается
-    u._recent_trunk_div = [0.0, 0.0]  # всего два приёма
-    assert u._trunk_stalled() is False  # мало данных
-
-
 def test_psi5_budget_pays_anytime_once():  # ε_K = дрейф + anytime: бюджет — прирост риска, а не только дрейф
     """opt_event5_hR_iff: при eps_kkt = λ_R·drift событие по оси риска выполняется только при a_spent ≤ 0,
     т. е. almost всегда ложно на нетривиальном прогреве — ложный отказ in_theorem (20cd)."""
