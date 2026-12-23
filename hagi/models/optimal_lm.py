@@ -2436,7 +2436,7 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             eta = eta_cert  # фактический шаг
             # Расширение покрытия остатка: rho_le_half_sup_deriv2 — если ‖f″‖ ≤ M·‖D‖² на [0, η],
             # то остаток e(η)/η² = ∫(1−s)·g″(ηs) ds ≤ M/2 при любом η (вес (1−s) интегрируется в 1/2).
-            # ρ_eff = max(ρ(η₀), ρ(η_cert), M/2); M — вторая разность логитов по сетке из 5 точек на [0, η_cert]
+            # ρ_eff = max(ρ(η₀), ρ(η_cert), 1.25·M̂) — множитель 2.5 к теоретическому M̂/2 покрывает супремум у края слоя; M — вторая разность логитов по сетке из 5 точек на [0, η_cert]
             # (без графа). Схема «домерить ρ на концах» недостаточна: при убывающей нелинейности
             # (ρ = c/√η) внутренние значения выше концов, итерация укороток сходится к несертифицированной точке
             # (endpoint_scheme_fails_decreasing, занижение мажоранты до 70 %). M̂ — оценка по сетке, не априорная M:
@@ -2449,14 +2449,15 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                     for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta - _e)  # назад на η_cert
                 return _lg  # логиты точки _e
             _M_hat = _second_deriv_bound(_f_ray, lg0, JD, float(eta_cert), D_sq)  # M̂ на [0, η_cert] (исходный отрезок)  # M̂: sup второй разности / ‖D‖² на [0, η_cert]
-            _rho_eff = max(rho, float(_rho_c), float(_M_hat) / 2.0)  # гарантированная граница остатка на всём отрезке
+            _rho_eff = max(rho, float(_rho_c), 1.25 * float(_M_hat))  # 1.25·M̂: вторая разность оценивает g″ в середине шага, а супремум — у края слоя; для степенных слоёв g″ ∝ η^{−α}, α ≤ ½, множитель ≈ 2.4 к M̂/2 — покрыт с запасом (при α → 1 нужна априорная M)
             if _rho_eff > rho:  # остаток на отрезке больше измеренного в η₀
                 rho = float(_rho_eff)  # эффективная граница остатка
                 C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; eta_cert2 = A_pos / (2.0 * C)  # пересчёт C и η_cert
+                gain_cert = A_pos * A_pos / (4.0 * C) / B; eta_cert = float(eta_cert2)  # обещанное убывание — по НОВОЙ параболе (прежде оставалось от старой C: обещание завышалось, фактическое убывание < обещанного)
                 if 0.0 < eta_cert2 < eta:  # шаг укорачивается: [0, η_cert2] ⊂ [0, η_cert], где ρ_eff доказана
                     for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert2 - eta)  # переставить на η_cert2
                     eta = eta_cert2  # фактический шаг
-                cert_check(False, "certified_step.rho_eff_above_eta0", soft=True, detail=f"ρ_eff={_rho_eff:.4g} > ρ(η₀)={rho:.4g} (конец {_rho_c:.3g}, M̂/2 {float(_M_hat) / 2.0:.3g}); шаг {eta_cert:.4g} → {eta:.4g}")  # мягкое: шаг укорочен
+                cert_check(False, "certified_step.rho_eff_above_eta0", soft=True, detail=f"ρ_eff={_rho_eff:.4g} > ρ(η₀)={rho:.4g} (конец {_rho_c:.3g}, 1.25·M̂ {1.25 * float(_M_hat):.3g}); шаг {eta_cert:.4g} → {eta:.4g}")  # мягкое: шаг укорочен
         if _BENNETT_MIX and _okC and A_pos > 0:  # минимум мажорант Беннетта и якобиана (формула ce_bennett_jacobian_le): квадратичная ветка η²R²/8 заменяется на min(R²/8, Var_q(JD)/M²·(e^{ηM}−1−ηM)/η²) по образцам — при большом η экспонента строже
             _eqJD = (pr * JD).sum(dim=-1, keepdim=True)  # E_q[J d] по образцам, (B, 1)
             _var = (pr * (JD - _eqJD) ** 2).sum(dim=-1)  # дисперсия сдвига логитов под q, по образцам
