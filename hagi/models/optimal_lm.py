@@ -2513,6 +2513,12 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                         else: _r2 = _mid  # уже растёт — корень левее
                     _cand = _r2  # корень в ячейке
                 _eta_b = _cand if bennett_mix_g(_cand, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) <= _vals[_i] else _grid[_i]  # меньшее из значений (шаг 3)
+                # Третий кандидат — явный минимум квадратичной ветви η_Q = A/(2Q), Q = R²/8 + k·ρ·‖D‖² (MixMajorantTwoMinima.two_branch_min):
+                # argmin из двух кандидатов (локальный спуск, η_Q) не хуже g(η) для любого η БЕЗ посылки унимодальности — сетка остаётся приближением общего h
+                _Q = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq  # коэффициент квадратичной ветви
+                _eta_Q = A_pos / (2.0 * _Q) if _Q > 0.0 else 0.0  # явный минимум квадратичной ветви
+                _eta_Q = min(_eta_Q, float(eta_cert))  # не правее сертифицированного края
+                if bennett_mix_g(_eta_Q, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) < bennett_mix_g(_eta_b, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq): _eta_b = _eta_Q  # меньшее из значений
             if _eta_b is None:  # мажоранта неотрицательна — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
                 return dict(none, hold="majorant_nonneg")  # HOLD без шага

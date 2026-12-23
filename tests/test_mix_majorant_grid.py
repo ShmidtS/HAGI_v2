@@ -55,3 +55,21 @@ def test_grid_beats_bisection_on_random_sweep():  # перебор 3000 конф
         loss = (_g(A, Var, M, Q, e) - true) / max(1e-12, -true)  # относительная потеря убывания
         bad += loss > 0.01  # потеря больше 1 %
     assert bad <= 4  # не более ~0.2 % (замер: 5 из 3000; бисекция давала 61 из 3000)
+
+
+def test_two_branch_min_beats_left_local_minimum():  # MixMajorantTwoMinima.two_branch_min: кандидат A/(2Q) ловит второй минимум
+    """Контрпример канала: A = 1/5, V = 1/10, M = 5/2, Q = 1/10 — два минимума (η₁ ≈ 0.717 и η = 1); бисекция по знаку g′
+    находит левый и теряет до 8 % убывания. Явный минимум квадратичной ветви η_Q = A/(2Q) = 1 — второй (глобальный)."""
+    import math  # логарифмы
+    import numpy as np  # массивы
+    import torch as t  # тензоры
+    from hagi.models.optimal_lm import bennett_mix_g  # мин-мажоранта по значению
+    A, V, M, Q = 0.2, 0.1, 2.5, 0.1  # параметры контрпримера
+    R2_sum, B, rho, D_sq = 8.0 * Q, 1, 0.0, 1.0  # квадратичная ветвь Q = R²/8 ⇒ R² = 8Q
+    a_pos_b = t.tensor([A]); var = t.tensor([V]); Mv = t.tensor([M])  # по образцам (один образец)
+    g = lambda e: bennett_mix_g(e, a_pos_b, var, Mv, R2_sum, B, rho, D_sq)  # мажоранта
+    grid = np.linspace(0.0, 1.0, 16).tolist(); vals = [g(e) for e in grid]; i = int(np.argmin(vals))  # сетка кода
+    eta_Q = A / (2.0 * Q)  # явный минимум квадратичной ветви
+    assert abs(eta_Q - 1.0) < 1e-12  # η_Q = 1 — правый край
+    assert g(eta_Q) <= min(vals) + 1e-12, (g(eta_Q), min(vals))  # кандидат η_Q не хуже любого узла сетки
+    assert g(eta_Q) < g(0.717)  # и строго лучше левого локального минимума
