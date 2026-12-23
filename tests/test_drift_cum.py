@@ -32,3 +32,16 @@ def test_trunk_stalled_reads_recent_ingests_not_domain_records():  # прави�
     assert u._trunk_stalled() is True  # стоит — маскировка отключается
     u._recent_trunk_div = [0.0, 0.0]  # всего два приёма
     assert u._trunk_stalled() is False  # мало данных
+
+
+def test_psi5_budget_pays_anytime_once():  # ε_K = дрейф + anytime: бюджет — прирост риска, а не только дрейф
+    """opt_event5_hR_iff: при eps_kkt = λ_R·drift событие по оси риска выполняется только при a_spent ≤ 0,
+    т. е. almost всегда ложно на нетривиальном прогреве — ложный отказ in_theorem (20cd)."""
+    from hagi.selfdev.unified import Psi5Tracker  # трекер Ψ₅
+    tr = Psi5Tracker()
+    import numpy as np  # массивы
+    rec = tr.record(1.0, 0.9, 0, 100, drift=0.05, a_spent=0.18)  # выигрыш 0.10 при λ_R = 0.5, anytime 0.18, без роста
+    assert rec["in_theorem"] is True and abs(rec["slack"] + 0.10) < 1e-9, rec  # внутри теоремы, запас = −снижение энергии
+    rec2 = tr.record(1.0, 0.9, 0, 100, drift=0.0, a_spent=0.0)  # те же энергии, нулевой риск
+    assert abs(rec2["slack"] - rec["slack"]) < 1e-9  # запас от дрейфа и anytime не зависит (anytime оплачен один раз)
+    assert rec["in_theorem"] is True, rec  # шаг внутри теоремы: anytime оплачен один раз

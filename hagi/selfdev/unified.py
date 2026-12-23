@@ -288,7 +288,7 @@ class Psi5Tracker:
         mc = max(0.0, float(mem_cost)) if mem_cost is not None else 0.0  # цена блока в натах (λ_M · доля параметров блока) — уже в единицах CE
         psi_after = float(e_after) + lam_b * db / 0.10 + mc + lam_r * r_after  # Ψ₅ после: энергия + λ_B·δB (цена на 10 % ⇒ доля/0.10) + цена блока + λ_R·R
         d_e = float(e_before) - float(e_after)  # снижение энергии за приём
-        eps_kkt = lam_r * max(0.0, drift if drift is not None else 0.0)  # λ_R·ε_kkt: оплаченная часть риска
+        eps_kkt = lam_r * (max(0.0, drift if drift is not None else 0.0) + max(0.0, a_spent if a_spent is not None else 0.0))  # λ_R·ε_K: бюджет — ПРИРОСТ риска за шаг = дрейф + anytime-бюджет (OptEvent5, opt_event5_hR_iff); прежде оплачивался только дрейф, а anytime платился дважды (в r_after и неоплаченным) — ложный отказ in_theorem при нетривиальном прогреве (20cd)
         slack = psi_after - psi_before - eps_kkt  # Ψ₅(s′) − Ψ₅(s) − λ_R·ε_kkt: ≤ 0 — шаг внутри теоремы; спуск отдаётся целиком (ось момента в потенциале отсутствует, TO-CODE 20cd)
         slack_buffer_half = slack + max(d_e, 0.0) / 2.0  # прежний запас с вычетом половины спуска на ось буфера (opt_event5_drop) — только для сравнения
         rec = {"status": "OK", "lam_r": lam_r, "psi_before": round(psi_before, 5), "psi_after": round(psi_after, 5), "d_psi": round(psi_after - psi_before, 5),  # потенциал до/после
@@ -1885,15 +1885,16 @@ class Unified:
                         _dk = _ce0 - _t.nn.functional.cross_entropy(m.logits(Xb), yb, reduction="none").double().cpu().numpy()  # убывание по окнам при k
                         _R[_k] = float(paired_margin_eb(_dk, n_states=len(ETA_ARMIJO_KS), delta=0.05)); _D[_k] = float(_dk.mean())  # радиус с поправкой на отбор среди |K| масштабов и среднее убывание
                 _k1 = ETA_ARMIJO_KS[0]; _kbest = _k1  # наименьший масштаб — по умолчанию
+                _armijo_ok = (_D[_k1] - 2.0 * _R[_k1]) > 0.0  # окно не слишком шумное: выигрыш теоремы σ·k·(D1 − 2·r1) положителен, иначе удлинение ничем не обосновано (noisy_armijo_select_pos) — отбор пропускается, остаётся k1
                 for _k in ETA_ARMIJO_KS:  # наибольший k, для которого sigma·k·(D1 − r1) <= Dk − rk
-                    if ETA_ARMIJO_SIGMA * _k * (_D[_k1] - _R[_k1]) <= _D[_k] - _R[_k]: _kbest = _k  # правило Армихо с двусторонними сертификатами
+                    if _armijo_ok and ETA_ARMIJO_SIGMA * _k * (_D[_k1] - _R[_k1]) <= _D[_k] - _R[_k]: _kbest = _k  # правило Армихо с двусторонними сертификатами
                 with _t.no_grad():  # без градиентов
                     for _bp, _b0, _ds in zip(blk_params, _blk_before, _dir_step): _bp.copy_(_b0 + _kbest * _ds)  # применить выбранный масштаб
                 _armijo_ks.append(_kbest)  # диагностика: выбранные масштабы по шагам
             elif CERT_ETA_MULT != 1.0 and r["eta"] > 0.0:  # A/B длины шага (TO-CODE 21zo): тот же направление, шаг x k; за eta_cert мажоранта не верна — приём решает только holdout
                 with _t.no_grad():  # без градиентов
                     for _bp, _b0 in zip(blk_params, _blk_before): _bp.copy_(_b0 + CERT_ETA_MULT * (_bp - _b0))  # переставить на k·eta_cert
-            _cs[0] += 1; _cs[1] += int(bool(r.get("gain", 0.0) > 0.0))  # учёт: шаг реально снизил CE батча
+            _cs[0] += int(bool(r["eta"] > 0.0)); _cs[1] += int(bool(r["eta"] > 0.0 and r.get("gain", 0.0) > 0.0))  # учёт среди ПРИМЕНЁННЫХ шагов (eta > 0): пустой вызов (eta = 0, gain = 0) прежде попадал в знаменатель — acc_rate не могла достичь 1 по построению (17p, no_failed_iff_sound)
             if r["eta"] <= 0.0:  # направления нет — блок в нуле
                 break  # конец прогрева
             c = hold_ce()  # CE отложенной выборки
