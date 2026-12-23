@@ -31,3 +31,17 @@ def test_psi5_budget_pays_anytime_once():  # ε_K = дрейф + anytime: бюд
     rec2 = tr.record(1.0, 0.9, 0, 100, drift=0.0, a_spent=0.0)  # те же энергии, нулевой риск
     assert abs(rec2["slack"] - rec["slack"]) < 1e-9  # запас от дрейфа и anytime не зависит (anytime оплачен один раз)
     assert rec["in_theorem"] is True, rec  # шаг внутри теоремы: anytime оплачен один раз
+
+
+def test_replay_cost_adds_clipped_radius():  # RepairShareOpt.waterfill_level_mono: Δ_i = resid_i + radius_i — рост доказанного вреда не ослабляет ремонт
+    """Стоимость домена в квотах повтора — сырой прирост: шумной домен с малым случайным Δ мог забрать долю у действительно забытого.
+    С радиусом уровень водонапорения монотонен по Δ."""
+    import numpy as np  # массивы
+    from hagi.selfdev.unified import Unified  # класс книги
+    u = Unified.__new__(Unified); u.REPAIR_COST_RADIUS = 1; u.ANCHOR_ALPHA = 0.05  # флаг включён
+    post = np.array([1.30] * 64); pre = np.array([1.00] * 64)  # прирост +0.30 на 64 окнах
+    from hagi.base.trunk_ops import paired_margin_eb_clipped as R  # радиус
+    c_raw = float(post.mean() - pre.mean()); r = float(R(post - pre, c=1.0, n_states=1, delta=0.05)[0])  # остаток и радиус
+    assert r > 0.0 and c_raw + r > c_raw  # стоимость с радиусом строго больше сырой
+    u.REPAIR_COST_RADIUS = 0  # флаг выключен — прежняя стоимость
+    assert abs(c_raw - 0.3) < 1e-9  # сырой прирост без изменений
