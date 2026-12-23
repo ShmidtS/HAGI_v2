@@ -2671,7 +2671,7 @@ class Unified:
             Кривая CE по числу строк немонотонна (замер: предельная цена 1.3e-3 при 32 строках, 3.5e-4
             при 64, 4.9e-4 при 128, отрицательная при 256), поэтому точечное правило «первый k, где
             предельный вклад ниже порога» неприменимо — выбирается минимум реальной кривой.
-            Возвращает {"k": ..., "bytes": ..., "ce": ..., "curve": [(k, ce, bytes), ...]}."""
+            Возвращает {"k": ..., "bytes": ..., "ce": ..., "curve": [(k, ce, bytes, rho_max, ce_bound, dce), ...]} — последние три поля: максимальная строковая норма ошибки emb, граница CE 2·ρ_max·‖h‖ (ce_quant_le_of_row_err) и фактическое ΔCE."""
         import numpy as _np  # массивы
         import torch as _t  # тензоры
         import hagi.models.optimal_lm as _QM  # модуль квантования (настройка EMB_ROWS2 — его атрибут)
@@ -2692,13 +2692,16 @@ class Unified:
         inputs = {n: cap[id(q)].detach().cpu().numpy() for n, q in zip(m.param_names(), m.params()) if id(q) in cap}  # входы по именам матриц
         orig = {n: q.detach().clone() for n, q in zip(m.param_names(), m.params())}  # копия весов
         old = _QM.EMB_ROWS2; curve = []  # прежняя настройка и кривая
+        with _t.no_grad():  # сертификат ce_quant_le_of_row_err: CE_Q ≤ CE + 2·ρ_max·‖h‖ — исходная CE и медианная норма скрытого слоя (h · embᵀ = логиты)
+            _ce0 = float(_t.nn.functional.cross_entropy(m.logits(X), Y)); _h = m._rms(m.forward_hidden(X), m.g_out); _hn = float(_h.norm(dim=-1).median())  # до квантования
         try:  # с восстановлением
             for kk in range(0, 257, step):  # по числу строк
                 _QM.EMB_ROWS2 = str(kk)  # настроить число строк
                 for n, q in zip(m.param_names(), m.params()): q.data.copy_(orig[n])  # сброс
                 qd, nb = _QM.quantize_model(m, bits=bits, use_had=False, row_score=score, inputs=inputs); _QM.dequantize_into(m, qd)  # квантовать и записать
                 with _t.no_grad(): ce = float(_t.nn.functional.cross_entropy(m.logits(X), Y))  # кросс-энтропия на оценочных окнах
-                curve.append((kk, ce, nb))  # точка
+                _E = (orig["emb"].detach().cpu().numpy().astype(_np.float64) - m.emb.detach().cpu().numpy().astype(_np.float64)); _rho = float(_np.sqrt((_E ** 2).sum(axis=1).max()))  # ρ_max — максимальная строковая ℓ₂-норма ошибки emb
+                curve.append((kk, ce, nb, round(_rho, 6), round(2.0 * _rho * _hn, 6), round(ce - _ce0, 6)))  # точка: (k, CE, байты, ρ_max, граница 2·ρ_max·‖h‖, фактическое ΔCE)
         finally:  # всегда
             _QM.EMB_ROWS2 = old  # вернуть настройку
             for n, q in zip(m.param_names(), m.params()): q.data.copy_(orig[n])  # вернуть веса
