@@ -1825,7 +1825,7 @@ class CortexFiber:
         self.b_f = t.nn.Parameter(t.zeros(256))  # смещение
         self.Bu_f = t.nn.Parameter(t.randn((256, 4), generator=g) * 0.04)  # биграммный вход
         self.Bv_f = t.nn.Parameter(t.zeros((4, 256)))  # биграммный выход
-        self.xk = int(os.environ.get("HAGI_XNOR_K", "6"))  # число XNOR-волокон (1 бит на вход + 1 бит на класс + FP16-масштаб = 9 Б на волокно)
+        self.xk = int(os.environ.get("HAGI_XNOR_K", "0"))  # число XNOR-волокон (1 бит на вход + 1 бит на класс + FP16-масштаб = 9 Б на волокно)
         self.xu = t.nn.Parameter(t.zeros(self.xk, d, device=model.device))  # XNOR-волокна: входные знаки sign(u_k) (биты)
         self.xv = t.nn.Parameter(t.zeros(self.xk, 256, device=model.device))  # XNOR-волокна: выходные знаки sign(v_k) (биты)
         self.xa = t.nn.Parameter(t.zeros(self.xk, device=model.device))  # масштабы XNOR-волокон (FP16)
