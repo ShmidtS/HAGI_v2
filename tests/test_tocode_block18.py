@@ -320,7 +320,7 @@ def test_psi4_telescope_on_ingest_event():  # Psi4Composition.mixed_event_drop: 
 def test_beta2_theory_optimal_under_drift():  # MuonRmsMatch.ema_drift_noise_min: β₂* = (1 − u*)/(1 + u*), u* = 1/√(1 + 8/(B·σ_d²))
     """Стоимость прежнего max(0.9, 1 − 2/B) по стационарной MSE — до 8.8× (B = 8, σ_d = 0.003) и 8.5× (B = 128, σ_d = 0.03)."""
     from hagi.models.optimal_lm import _beta2_theory  # β₂ по теории
-    assert abs(_beta2_theory(128.0, sigma_d=0.01) - 0.9226) < 2e-3, _beta2_theory(128.0, sigma_d=0.01)  # B = 128, σ_d = 0.01 → 0.923
+    assert abs(_beta2_theory(128.0, sigma_d=0.01) - 0.9226) < 2e-3, _beta2_theory(128.0, sigma_d=0.01)  # при пакете 128 и дрейфе 0.01 — около 0.923
     assert _beta2_theory(128.0, sigma_d=0.1) == 0.5  # сильный дрейф → клип пола 0.5 (точное 0.458)
     assert _beta2_theory(128.0, sigma_d=0.003) == 0.976 or abs(_beta2_theory(128.0, sigma_d=0.003) - 0.976) < 2e-3  # слабый дрейф → 0.976
     assert _beta2_theory(128.0) == 1.0 - 2.0 / 128.0  # без измерения дрейфа — прежняя линеаризация (18i)
