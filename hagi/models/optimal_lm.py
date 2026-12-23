@@ -1838,6 +1838,61 @@ class CortexFiber:
         return (h_adj @ self.U_o) @ self.V_o + self.Bu_f[x_seq] @ self.Bv_f + self.b_f  # головка + биграммы + смещение
 
 
+def _fiber_fields(u_list: list[t.Tensor], h_adj: t.Tensor, bx: t.Tensor, v: t.Tensor) -> t.Tensor:  # поля компонент
+    """Поля компонент z_k[b,t,v] = s_k[b,t]·v_k[v]: s_k = h_adj·u_k для rank-компонент, u_k[x] для биграммных, 1 для смещения."""
+    rank = sum(1 for u in u_list if u is not None and u.shape[0] == h_adj.shape[-1])  # rank-компоненты — первые
+    s = [t.einsum("btj,j->bt", h_adj, u_list[k]) for k in range(rank)] + [u_list[k][bx] for k in range(rank, len(u_list) - 1)]  # сигналы
+    s.append(t.ones(bx.shape, dtype=h_adj.dtype, device=h_adj.device))  # смещение: s = 1
+    return t.stack(s)[:, :, :, None] * v[:, None, None, :]  # (K, B, T, V)
+
+
+def _fiber_ce(lg: t.Tensor, by: t.Tensor) -> float:  # кросс-энтропия по всем позициям окон
+    return float(t.nn.functional.cross_entropy(lg.reshape(-1, 256), by.reshape(-1)))  # скаляр
+
+
+def _fiber_joint_newton(zk: t.Tensor, lg_base: t.Tensor, by: t.Tensor, alpha: t.Tensor, iters: int = 8) -> tuple[t.Tensor, float]:
+    """Совместный Ньютон K×K по масштабам α компонент: логиты = lg_base + Σ α_k z_k линейны по α ⇒ CE выпукла,
+    стационарная точка — глобальный минимум. Гессиан H_ij = Σ_pos Cov_p(z_i, z_j) ⪰ 0; шаг с ретроспективной проверкой CE."""
+    K = zk.shape[0]  # число компонент
+    alpha = alpha.clone()  # рабочая копия
+    ce = _fiber_ce(lg_base + t.einsum("k,kbtv->btv", alpha, zk), by)  # текущая CE
+    for _ in range(iters):  # итерации
+        p = t.softmax(lg_base + t.einsum("k,kbtv->btv", alpha, zk), dim=-1)  # вероятности
+        Ez = t.einsum("btv,kbtv->k", p, zk)  # Σ E_p[z_k] (K,)
+        Ey = zk.gather(3, by[None, :, :, None].expand(K, -1, -1, 1)).reshape(K, -1).sum(-1)  # Σ z_k[y]
+        H = t.einsum("btv,ibtv,jbtv->ij", p, zk, zk) - t.ger(Ez, Ez)  # Σ Cov_p(z_i, z_j) ⪰ 0
+        H = 0.5 * (H + H.T) + (1e-6 * t.diagonal(H).mean().clamp(min=1e-12) + 1e-9) * t.eye(K, dtype=zk.dtype, device=zk.device)  # симметрия + демпфирование
+        step = t.linalg.solve(H, Ez - Ey)  # ньютоновский шаг
+        step = step * min(1.0, 4.0 / max(float(step.norm()), 1e-12))  # ограничение длины
+        improved = False  # улучшение
+        for _ls in range(6):  # ретроспективный поиск: η = 1, ½, ¼, …
+            a_new = alpha - step; ce_new = _fiber_ce(lg_base + t.einsum("k,kbtv->btv", a_new, zk), by)  # кандидат
+            if t.isfinite(a_new).all() and ce_new < ce: alpha, ce, improved = a_new, ce_new, True; break  # принять
+            step = step * 0.5  # уменьшить
+        if not improved or float(step.abs().max()) < 1e-7: break  # сошлось
+    return alpha, ce  # масштабы и CE
+
+
+def _fiber_corrective(fib: "CortexFiber", h_all: t.Tensor, bx: t.Tensor, by: t.Tensor, lg_base: t.Tensor) -> float:
+    """Совместный Ньютон по масштабам всех компонент волокна на заморожённых активациях (rank-компоненты головки,
+    4 биграммные, смещение). Флаг HAGI_FIBER_NEWTON (по умолчанию 0): на held-out 5/9, средний выигрыш 0.007 nat — в пределах шума;
+    backfitting направлений — 0/9 (вред 0.032 nat), не внедрялся. Приём — только при строгом снижении CE обучающих окон."""
+    if os.environ.get("HAGI_FIBER_NEWTON", "0") != "1": return float("nan")  # выключено
+    with t.no_grad():  # без графа
+        rank, J = fib.U_o.shape[1], fib.Bu_f.shape[1]  # число rank- и биграммных компонент
+        h_adj = h_all + t.nn.functional.silu(h_all @ fib.A_h) @ fib.B_h  # скрытое после горлышка
+        u_list = [fib.U_o[:, k].clone() for k in range(rank)] + [fib.Bu_f[:, j].clone() for j in range(J)] + [None]  # направления
+        v = t.cat([fib.V_o, fib.Bv_f, fib.b_f[None]], dim=0).clone()  # выходы (K, 256)
+        zk = _fiber_fields(u_list, h_adj, bx, v)  # поля
+        ce0 = _fiber_ce(lg_base + zk.sum(0), by)  # CE исходного волокна
+        alpha, ce = _fiber_joint_newton(zk, lg_base, by, t.ones(zk.shape[0], dtype=zk.dtype, device=zk.device))  # совместный Ньютон
+        if ce >= ce0: return ce0  # не улучшило
+        for k in range(rank): fib.U_o[:, k] = u_list[k] * alpha[k]  # масштабы rank-компонент — в U_o
+        for j in range(J): fib.Bu_f[:, j] = u_list[rank + j] * alpha[rank + j]  # биграммные
+        fib.V_o[:] = v[:rank]; fib.Bv_f[:] = v[rank:rank + J]; fib.b_f[:] = v[-1] * alpha[-1]  # выходы
+        return ce  # CE после правки
+
+
 def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: int = 120, batch: int = 16,  # обучение волокна
                      seed: int = 0, lr: float = 1.5e-2) -> CortexFiber:  # на замороженных активациях ствола
     """Обучить волокно домена на замороженных скрытых состояниях ствола (один прогон ствола)."""
@@ -1861,6 +1916,7 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
         lg_f = lg_base[idx] + fib.logits_delta(h_all[idx].detach(), bx[idx])  # логиты с волокном
         loss = t.nn.functional.cross_entropy(lg_f.reshape(-1, 256), by[idx].reshape(-1))  # по всем позициям
         opt.zero_grad(); loss.backward(); opt.step(); sched.step()  # шаг
+    _fiber_corrective(fib, h_all, bx, by, lg_base)  # совместный Ньютон по масштабам компонент + backfitting (HAGI_FIBER_NEWTON)
     return fib  # обученное волокно
 
 
