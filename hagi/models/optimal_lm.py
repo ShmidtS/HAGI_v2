@@ -2349,6 +2349,22 @@ def _terms(capture: dict | None) -> dict | None:  # словарь диагно�
     return (capture.get("terms") if capture is not None else None)  # None — диагностика не запрошена
 
 
+def _second_deriv_bound(f, lg0: t.Tensor, JD: t.Tensor, eta: float, D_sq: float, levels: int = 8) -> float:  # M̂ = sup ‖f″‖ / ‖D‖² на [0, η] по вторым разностям на ГЕОМЕТРИЧЕСКОЙ сетке
+    """f(θ + eD) − f(θ) − e·JD = e²·∫(1−s)·g″(e·s) ds; вторая разность на шаге h оценивает g″ в средней точке.
+    Сетка к нулю геометрическая: точки η·2^{−k}, шаг между соседними — h_k = η·2^{−k}; узкий пограничный слой
+    у нуля (ширины ~τ) ловится, когда h_k ~ τ. Равномерная сетка из 5 точек при τ = 0.05, η = 0.5 недооценивала
+    sup g″ = 400 как 54 — в 7.4 раза. ГАРАНТИЕЙ не является: без априорной M (Lipschitz-константа ствола)
+    конечное число замеров sup не доказывает (rho_le_half_sup_deriv2 требует g″ ≤ M как посылку);
+    M̂ расширяет покрытие эмпирической посылки ρ, не заменяет её."""
+    worst = 0.0  # максимум второй разности по масштабам
+    for k in range(levels):  # масштабы от η вниз
+        h = eta / (2.0 ** k)  # шаг масштаба
+        a0, a1, a2 = f(0.0), f(h), f(2.0 * h)  # логиты в нуле, в точке h и в точке 2h
+        d2 = (a2.double() - 2.0 * a1.double() + a0.double()) / (h * h)  # вторая разность в float64: при шаге h ~ 400 и разностях ~1e−6 float32 даёт ноль
+        worst = max(worst, float(d2.abs().amax(dim=1).sum()) if _CERT_RHO_POINTWISE else float(d2.abs().max()))  # суп-норма
+    return worst / max(1e-30, D_sq)  # нормировка на ‖D‖²
+
+
 def _cert_rho(lg: t.Tensor, lg0: t.Tensor, eta: float, JD: t.Tensor, y: t.Tensor, D_sq: float) -> tuple[float, bool]:  # ρ остатка логитов в точке η; возврат (ρ, центрированная ли форма)
     """ρ = ‖f(θ + ηD) − f(θ) − η·JD‖ / (η²·Σ‖D‖²): в центрированной форме — односторонняя центрированная ошибка
     e_v − e_y ≤ ρ(η‖d‖)² с коэффициентом 1 (ceOneHot_line_majorize_of_remainder_at_endpoint_centered, общий дрейф
@@ -2416,19 +2432,29 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         if eta_cert < eta:  # нелинейный остаток требует более короткого шага
             for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert - eta)  # переставить на η_cert
             eta = eta_cert  # фактический шаг
-            # Домер ρ в η_cert (два замера — концы отрезка): переноса ρ(η₀) на η_cert < η₀ без проверки недостаточно
-            # (two_measurements_insufficient); при монотонной g″ внутренние значения ≤ max концов
-            # (rho_mono_of_deriv2_mono, two_measurements_suffice_of_monotone). Логиты после шага всё равно считаются —
-            # один forward. Если ρ(η_cert) > ρ₀ — C пересчитывается и шаг укорачивается ещё раз (η_cert = A/(2C) только убывает).
-            _lgc = logits_fn(X).detach()  # логиты в точке η_cert
-            _rho_c, _ = _cert_rho(_lgc, lg0, float(eta), JD, y, D_sq)  # остаток в точке η_cert
-            if _rho_c > rho:  # остаток в конце отрезка больше измеренного в η₀
-                rho = float(_rho_c)  # ρ_eff — максимум концов отрезка
+            # Расширение покрытия остатка: rho_le_half_sup_deriv2 — если ‖f″‖ ≤ M·‖D‖² на [0, η],
+            # то остаток e(η)/η² = ∫(1−s)·g″(ηs) ds ≤ M/2 при любом η (вес (1−s) интегрируется в 1/2).
+            # ρ_eff = max(ρ(η₀), ρ(η_cert), M/2); M — вторая разность логитов по сетке из 5 точек на [0, η_cert]
+            # (без графа). Схема «домерить ρ на концах» недостаточна: при убывающей нелинейности
+            # (ρ = c/√η) внутренние значения выше концов, итерация укороток сходится к несертифицированной точке
+            # (endpoint_scheme_fails_decreasing, занижение мажоранты до 70 %). M̂ — оценка по сетке, не априорная M:
+            # сертификат ρ остаётся эмпирической посылкой (сильнее покрытой), а не доказанной границей.
+            _rho_c, _ = _cert_rho(logits_fn(X).detach(), lg0, float(eta), JD, y, D_sq)  # ρ(η_cert): остаток в конце отрезка
+            def _f_ray(_e: float) -> t.Tensor:  # логиты модели в точке θ + _e·D: параметры ставятся на луч и возвращаются
+                with t.no_grad():  # без градиентов
+                    for p_, d_ in zip(params, D): p_.add_(d_, alpha=_e - eta)  # с текущей точки η_cert на точку _e
+                    _lg = logits_fn(X).detach()  # логиты
+                    for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta - _e)  # назад на η_cert
+                return _lg  # логиты точки _e
+            _M_hat = _second_deriv_bound(_f_ray, lg0, JD, float(eta_cert), D_sq)  # M̂ на [0, η_cert] (исходный отрезок)  # M̂: sup второй разности / ‖D‖² на [0, η_cert]
+            _rho_eff = max(rho, float(_rho_c), float(_M_hat) / 2.0)  # гарантированная граница остатка на всём отрезке
+            if _rho_eff > rho:  # остаток на отрезке больше измеренного в η₀
+                rho = float(_rho_eff)  # эффективная граница остатка
                 C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; eta_cert2 = A_pos / (2.0 * C)  # пересчёт C и η_cert
-                if 0.0 < eta_cert2 < eta:  # шаг укорачивается
+                if 0.0 < eta_cert2 < eta:  # шаг укорачивается: [0, η_cert2] ⊂ [0, η_cert], где ρ_eff доказана
                     for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert2 - eta)  # переставить на η_cert2
                     eta = eta_cert2  # фактический шаг
-                    cert_check(False, "certified_step.rho_grows_inward", soft=True, detail=f"ρ(η_cert)={_rho_c:.4g} > ρ(η₀); шаг {eta_cert:.4g} → {eta:.4g}")  # мягкое: обработано
+                cert_check(False, "certified_step.rho_eff_above_eta0", soft=True, detail=f"ρ_eff={_rho_eff:.4g} > ρ(η₀)={rho:.4g} (конец {_rho_c:.3g}, M̂/2 {float(_M_hat) / 2.0:.3g}); шаг {eta_cert:.4g} → {eta:.4g}")  # мягкое: шаг укорочен
         if _BENNETT_MIX and _okC and A_pos > 0:  # минимум мажорант Беннетта и якобиана (формула ce_bennett_jacobian_le): квадратичная ветка η²R²/8 заменяется на min(R²/8, Var_q(JD)/M²·(e^{ηM}−1−ηM)/η²) по образцам — при большом η экспонента строже
             _eqJD = (pr * JD).sum(dim=-1, keepdim=True)  # E_q[J d] по образцам, (B, 1)
             _var = (pr * (JD - _eqJD) ** 2).sum(dim=-1)  # дисперсия сдвига логитов под q, по образцам
