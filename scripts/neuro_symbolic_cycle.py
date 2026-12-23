@@ -126,6 +126,11 @@ def main() -> None:
             print( "no more files — disk fully swept", flush=True )  # диск просмотрен полностью
             break  # закончить цикл
         blob = b"\n\x00FILE\x00\n".join( chunk )  # склеить выборки через метку конца файла
+        if os.environ.get( "HAGI_TASK_DOMAINS", "0" ) == "1":  # домены-задачи: к приёму добавляется поток (входы → выход функции) — нейромодель учится вычислять, символьная фаза находит в нём ТОЧНЫЕ законы (hagi/selfdev/task_domains.py)
+            from hagi.selfdev.task_domains import task_stream, TASK_NAMES  # генератор доменов-задач
+            _td = task_stream( TASK_NAMES[ st["chunks"] % len( TASK_NAMES ) ], seed=st["chunks"] )  # задача по кругу, зерно = номер куска
+            blob = _td + b"\n\x00FILE\x00\n" + blob  # добавить В НАЧАЛО приёма: derive_data_tasks сканирует первые 20 КБ — в конце блоба задача не видна (замер: text+task в конце → 0 законов)
+            print( f"  task-domain: +{len(_td)} B ({TASK_NAMES[st['chunks'] % len(TASK_NAMES)]})", flush=True )  # печать добавленной задачи
         (CKPT_DIR / "domains").mkdir( parents=True, exist_ok=True )  # создать каталог доменов
         # номер куска не должен занимать имя уже принятого домена: после утери sweep_state.json
         # счётчик начинался с 0 и новый кусок перезаписывал байты ns_0000.. книги
