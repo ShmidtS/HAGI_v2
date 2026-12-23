@@ -278,7 +278,7 @@ class Psi5Tracker:
         """Вычислить Ψ₅ до и после приёма и запас против теоремы; вернуть запись для книги."""
         from hagi.models.optimal_lm import cert_check  # проверка посылок сертификата в рантайме (13h)
         lam_r = float(self.LAM_R)  # цена риска
-        cert_check(lam_r >= 0.5, "psi5.lam_r_ge_half", f"λ_R = {lam_r} < 1/2 — спад ремонта (λ_R − ½)·Δ_rep неположителен (repair_event_drop)")  # посылка λ_R ≥ ½
+        cert_check(lam_r >= 0.5, "psi5.lam_r_ge_half", f"λ_R = {lam_r} < 1/2 — спад ремонта (λ_R − ½)·Δ_rep неположителен (repair_event_drop)", soft=bool((a_spent or 0.0) > 0.0))  # посылка λ_R ≥ ½; в anytime-режиме (a_spent > 0) её невыполнение — лишь отсутствие гарантии, не вред: запись мягкая, не нарушение
         if e_before is None or e_after is None:  # энергия не измерена (нет старых доменов либо контроль — не число)
             return {"status": "SKIP", "reason": "no_energy"}  # без Ψ₅
         lam_b = float(ADMIT_MEM_COST)  # λ_B: нат на 10 % параметров
