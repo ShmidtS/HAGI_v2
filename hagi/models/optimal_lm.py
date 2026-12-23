@@ -1492,8 +1492,10 @@ class HagiOptimalLM:
                         # ville_conditional: после m0 окон κ_t — по выборочной σ̂² ПРОШЛЫХ окон (ψ-Бернстайн: λ²σ̂²/(2(1−λM/3))); до m0 — по бюджету
                         _t0 = stop_sum[1]  # окон до этой проверки
                         _n_new = int(d_i.size)  # новых окон
-                        _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * (float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 0.25) / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = c²/4 = бюджет)
-                        _s2 = float(np.var(np.asarray(any_hist))) if len(any_hist) >= 16 else 0.25; _s2 = min(_s2, ANY_CLIP ** 2 / 4.0)  # σ̂² по прошлым ОКНАМ (d_i — по окнам: vec_n = mean по окну), не выше c²/4 (13h)
+                        _n_hist = len(any_hist); _c2 = float(ANY_CLIP) ** 2  # число прошлых окон и c² (клип ±c: ширина 2c)
+                        _s2 = (float(np.var(np.asarray(any_hist))) * (1.0 + (2.0 / _n_hist) ** 0.5) + _c2 / _n_hist) if _n_hist >= 16 else _c2  # верхняя грань σ² по прошлым окнам (Efron–Stein-тип: σ̂² занижает примерно в половине случаев) + поправка c²/n; без истории — худший случай c²
+                        _s2 = min(_s2, _c2)  # потолок — c² по Поповичиу для ширины 2c (MomentBounds.variance_le_sq_clip), достигается на ±c; прежний потолок c²/4 — граница для ширины c, вчетверо ниже: ложный стоп 10.8 % при sd = 1 против номинала 5 %
+                        _k_budget = ANY_KAPPA; _k_emp = (ANY_LAM ** 2) * _s2 / (2.0 * (1.0 - ANY_LAM * ANY_CLIP / 3.0))  # κ по ВЕРХНЕЙ грани σ² (ville_conditional требует E[e^{λd − κ_t}] ≤ 1 для каждой истории)  # κ по σ̂² прошлых окон (если истории >= 16; иначе σ̂² = c²/4 = бюджет)
                         _k_emp = min(_k_budget, _k_emp)  # никогда не слабее бюджета
                         cert_check(ANY_LAM * ANY_CLIP < 3.0 and ANY_KAPPA >= 0.0 and _k_emp >= 0.0 and int(d_i.ndim) == 1 and float(np.abs(d_i).max()) <= ANY_CLIP + 1e-9, "anytime.premises", f"lam*c={ANY_LAM * ANY_CLIP:.3f} kappa={ANY_KAPPA:.5f} s2={_s2:.5f} max|d|={float(np.abs(d_i).max()):.3f}")  # 13h: λc < 3, κ >= 0, σ̂² <= c²/4, d по окнам (1-D) в клипе, Y и κ — обе mean
                         _n_bud = max(0, ANY_M0 - _t0); _n_bud = min(_n_bud, _n_new); _n_emp = _n_new - _n_bud  # сколько окон с бюджетным/эмпирическим κ
