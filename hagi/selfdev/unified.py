@@ -980,7 +980,7 @@ class Unified:
         done = {(e.get("retry_of") or "") for e in self.domains.values() if isinstance(e, dict)} | {(e.get("sha") or "") for e in self.domains.values() if isinstance(e, dict) and e.get("retry_attempt")}  # уже повторенные
         q = []  # кандидаты
         for nm, e in self.domains.items():  # ЗАБЫТЫЕ домены — первыми: приняты, но ствол их потерял (опора перенесена)
-            if not isinstance(e, dict) or nm.startswith("_") or (e.get("sha") or "") in done or nm in done or e.get("retry_attempt"): continue  # уже повторялся
+            if not isinstance(e, dict) or nm.startswith("_") or e.get("retry_attempt") and (e.get("retry_of") or "") == nm: continue  # повтор самого себя (цикл) запрещён; прежний повтор НЕ блокирует восстановление забытого
             fg = e.get("forgotten")  # пометка забытого
             if fg and not e.get("degenerate") and self._not_degenerate(nm): q.append((nm, float(fg["cur_ce"])))  # хуже выученные сейчас — первыми (сортировка по убыванию ниже)
         if q: return sorted(q, key=lambda x: -x[1])[:1]  # один повтор за раз: самый забытый
