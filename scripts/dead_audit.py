@@ -83,7 +83,7 @@ def nodes(tree, lines):
 
 def main(argv: list[str]) -> int:  # точка входа: argv — аргументы командной строки
     mod = argv[1]  # имя модуля — первый аргумент командной строки
-    path = f"hagi/{mod}.py"  # путь файла модуля (модуль может лежать в пакете: core/neural -> hagi/core/neural.py)
+    path = f"hagi/{mod.replace('.', '/')}.py"  # путь файла модуля (точка или слеш в имени: selfdev.unified -> hagi/selfdev/unified.py)
     if not os.path.isfile(path) and os.path.isfile(f"hagi/{mod}/__init__.py"):  # файла нет, но модуль — это пакет
         path = f"hagi/{mod}/__init__.py"  # аудит тела пакета
     src = read(path)  # текст модуля
