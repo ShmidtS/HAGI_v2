@@ -404,3 +404,16 @@ def test_gpm_protect_keeps_wide_radius_domains():  # широкий радиус
     keep = Unified._gpm_protect_candidates(recent, cert, 0.25, rad)  # отбор на защиту
     assert "wide" in keep and "unmeasured" in keep, keep  # широкий радиус и отсутствие замера — защищаем
     assert "narrow" not in keep, keep  # узкий радиус и вред ниже допуска — шумовой, пропускаем
+
+
+def test_worst_radius_log_does_not_clash_with_scalar_attr():  # журнал радиусов по именам не затирает скалярную диагностику _worst_radius
+    """Регрессия живого цикла: у Unified уже есть float-атрибут _worst_radius (диагностика радиуса наихудшего),
+    словарь журнала с тем же именем дал AttributeError в ingest — цикл упал."""
+    from hagi.selfdev.unified import Unified  # класс книги
+    assert not hasattr(Unified, "_worst_radius_log")  # журнал — атрибут экземпляра
+    u = Unified.__new__(Unified); u._worst_radius = 0.25  # скалярная диагностика (как в _worst_exceeds)
+    assert isinstance(u._worst_radius, float)  # остаётся числом
+    import inspect, re  # исходник и шаблон
+    src = inspect.getsource(Unified)  # исходник класса
+    writes = re.findall(r"self\._worst_radius(\[[^\]]*\])?\s*=(?!=)", src)  # присваивания скалярному имени
+    assert writes == [""] , writes  # единственное присваивание — скаляру (диагностика), журнал пишется в _worst_radius_log

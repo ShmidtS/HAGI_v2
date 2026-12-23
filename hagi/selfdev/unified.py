@@ -666,7 +666,7 @@ class Unified:
                 _wc = {k: v for k, v in getattr(self, "_worst_cert", {}).items() if k != str(_wdg) and k in self._recent_worst}  # прежние записи — только по свежим наихудшим
                 _wc[str(_wdg)] = float(_wd["harm_clip"]) - float(_wd["radius_clip"])  # по имени: mean_r − radius_r (TO-CODE 17j)
                 self._worst_cert = _wc  # журнал сертифицированных приростов
-                self._worst_radius = {**{k: v for k, v in getattr(self, "_worst_radius", {}).items() if k in _wc}, str(_wdg): float(_wd["radius_clip"])}  # ширина радиуса наихудшего по имени (для отбора на защиту: широкий радиус = «не измерен», а не «безвреден»)
+                self._worst_radius_log = {**{k: v for k, v in getattr(self, "_worst_radius_log", {}).items() if k in _wc}, str(_wdg): float(_wd["radius_clip"])}  # ширина радиуса наихудшего по имени (для отбора на защиту: широкий радиус = «не измерен», а не «безвреден»)
         if regression:  # регрессия на старых доменах недопустима
             # откат на месте: Unified.load() создал бы новый объект модели и потерял
             # состояние адаптеров и замыкание оптимизатора
@@ -831,7 +831,7 @@ class Unified:
             if regression and USE_GPM and getattr(self, "_recent_worst", None):  # приём откатан по старым: хрупкие домены (наихудшие последних приёмов) — в память GPM (Gradient Projection Memory: task добавляется при забывании; ранние домены защищены в старых осях, новые оси после widen — нет)
                 _protected = []  # защищённые этим шагом
                 _cert = getattr(self, "_worst_cert", {}) or {}  # сертифицированные приросты по именам (TO-CODE 17j: защищать только домены с mean_r − radius_r > tol, иначе ёмкость GPM уходит на шум)
-                _cand = self._gpm_protect_candidates(self._recent_worst[:3], _cert, self.WORST_TOL_ROLLBACK, getattr(self, "_worst_radius", None))  # без замера — как прежде (защищаем); с замером — только сертифицированный прирост
+                _cand = self._gpm_protect_candidates(self._recent_worst[:3], _cert, self.WORST_TOL_ROLLBACK, getattr(self, "_worst_radius_log", None))  # без замера — как прежде (защищаем); с замером — только сертифицированный прирост
                 if len(_cand) < min(3, len(self._recent_worst)): print("    GPM protect: пропущены как шумовые: " + ", ".join(f"{x} (серт. прирост {_cert[x]:.3f})" for x in self._recent_worst[:3] if x not in _cand), flush=True)  # видно в журнале, какие домены не защищены и почему
                 for _wn in _cand:  # до трёх наихудших
                     _wd = self._domain_bytes(_wn, self.domains.get(_wn, {})) if _wn in self.domains else None  # байты домена
