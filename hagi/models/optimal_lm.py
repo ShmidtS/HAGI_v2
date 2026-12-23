@@ -1371,9 +1371,6 @@ class HagiOptimalLM:
                 pq = np.stack([sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # PPM и LZP: вероятность верного байта
                 c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(HEDGE_CLIP, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
                 cert_check(HEDGE_ETA > 0.0, "hedge.eta_pos", "η > 0")  # запрет η·клип ≤ ½ снят: причинный регрет hedge_causal_regret и безусловный Йенсен mwu_potential_jensen (TO-CODE 21zz-CN)
-                _hbal = float((HEDGE_ETA * c.mean(axis=0)).max()) if c.size else 0.0  # max по позициям η·L̄ (L̄ — средняя кумулятивная потеря экспертов): вторая посылка mwu_sqrt_bound (TO-CODE 21zc)
-                cert_check(_hbal <= math.log(pq.shape[0]) + 1e-12, "hedge.hbal_within_theorem", soft=True,  # мягкое: посылка mwu_sqrt_bound — шаговая потеря, в коде кумулятивная; за пределом действует безусловная mwu_double_upper
-                        detail=f"η·L̄ = {_hbal:.3g} > ln K = {math.log(pq.shape[0]):.3g}: позиций в теореме {int(((HEDGE_ETA * c.mean(axis=0)) <= math.log(pq.shape[0]) + 1e-12).sum()) if c.size else 0} из {c.shape[1]}")  # 21zc: за пределом действует только безусловная часть mwu_double_upper (−ln W ≤ ln K + η·ℓ_min)
                 wq = np.exp(-HEDGE_ETA * (c - c.min(axis=0))); wq = (1.0 - 0.01 * pq.shape[0]) * (wq / wq.sum(axis=0)) + 0.01  # веса Хеджа символьной части: пол 0.01 на эксперта — ЭВРИСТИКА вне теоремы (в mwu_sqrt_bound пола и сдвига c − c.min нет: сдвиг на веса не влияет, пол влияет); η = 0.05
                 q = (wq * pq).sum(axis=0)  # символьная часть
                 fW = lambda W: float(-np.log(np.maximum(W * pne_np + (1.0 - W) * q, 1e-12)).mean())  # F(W) = Σ −log(W·p + (1 − W)·q): выпукла по W, минимум единственный

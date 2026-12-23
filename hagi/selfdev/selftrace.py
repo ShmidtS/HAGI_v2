@@ -218,7 +218,10 @@ def kappa_after_dict(n_domains: int = 4, steps: int = 10, lr: float = 1e-3, max_
         Xtr_t, ytr_t = t_.as_tensor(Xtr, dtype=t_.long, device=dev), t_.as_tensor(ytr, dtype=t_.long, device=dev); Xho_t, yho_t = t_.as_tensor(Xho, dtype=t_.long, device=dev), t_.as_tensor(yho, dtype=t_.long, device=dev)  # тензоры
         rec = {"domain": nm}  # запись
         for mode in ("before", "after"):  # без словаря / со словарём
-            m = type(m0)(dim=m0.dim, hidden=m0.hidden, **({k: getattr(m0, k) for k in ("theta0", "lam") if hasattr(m0, k)})) if hasattr(m0, "state_dict") else copy.deepcopy(m0)  # клон модели
+            _sr0 = os.environ.get("HAGI_SKIP_RANK"); os.environ["HAGI_SKIP_RANK"] = str(int(m0.B_u.shape[1]))  # ранг скипа — ИЗ ФОРМЫ живой модели (как Unified.load): в режиме auto конструктор берёт его из аудита книги, и клон получал B_u 256×32 против живых 256×8 — load_state_dict_from падал
+            try: m = type(m0)(dim=m0.dim, hidden=m0.hidden, n_heads=getattr(m0, "n_heads", 2), d_bi=int(m0.E_bi.shape[1]), use_hier_gdn=getattr(m0, "use_hier_gdn", True), use_bigram_logit_skip=getattr(m0, "use_bigram_logit_skip", True), use_gdn_norm=getattr(m0, "use_gdn_norm", True), k=int(m0.k), **({k: getattr(m0, k) for k in ("theta0", "lam") if hasattr(m0, k)}))  # клон модели: ширины и переключатели — как у живой
+            finally:  # вернуть переменную окружения в любом случае
+                (os.environ.pop("HAGI_SKIP_RANK") if _sr0 is None else os.environ.__setitem__("HAGI_SKIP_RANK", _sr0))  # было — восстановить, не было — убрать
             if hasattr(m, "load_state_dict_from"): m.load_state_dict_from(m0); m.sync_device() if hasattr(m, "sync_device") else None  # веса
             for attr in ("bypass_t5", "bypass_t3", "bypass_l", "bypass_fail", "bypass_boost"): setattr(m, attr, copy.deepcopy(getattr(m0, attr, None)))  # словари — копии
             m.blocks = copy.deepcopy(getattr(m0, "blocks", [])); m.frozen_blocks = set(getattr(m0, "frozen_blocks", set())); m.gpm_left = {}; m.gpm_right = {}  # блоки и без GPM-проекции в клоне
