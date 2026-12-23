@@ -1839,7 +1839,7 @@ class CortexFiber:
 
     def logits_delta(self, h_norm: t.Tensor, x_seq: t.Tensor) -> t.Tensor:  # добавка к логитам; h_norm (B, T, d)
         h_adj = h_norm + t.nn.functional.silu(h_norm @ self.A_h) @ self.B_h  # нелинейное горлышко
-        xnor = t.einsum("btk,kv,k->btv", h_norm @ t.sign(self.xu).T, t.sign(self.xv), self.xa) if float(self.xa.abs().sum()) > 0 else None  # XNOR-волокна: Σ_k α_k·(sign(u_k)·h)·sign(v_k)
+        xnor = t.einsum("btk,kv,k->btv", h_norm @ t.sign(self.xu).T, t.sign(self.xv), self.xa) if float(self.xa.detach().abs().sum()) > 0 else None  # XNOR-волокна: Σ_k α_k·(sign(u_k)·h)·sign(v_k)
         out = (h_adj @ self.U_o) @ self.V_o + self.Bu_f[x_seq] @ self.Bv_f + self.b_f  # головка + биграммы + смещение
         return out + xnor if xnor is not None else out  # плюс XNOR-волокна, если подогнаны
 
