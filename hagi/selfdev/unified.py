@@ -2539,7 +2539,7 @@ class Unified:
                 # ЗАБЫТЫЙ домен: сброс опоры узаконивает прошлое забвение (ns_0193: принят с CE 0.22, ствол даёт 6.08 — хуже равномерного).
                 # Опора переносится (сертификат уровня), но домен идёт в очередь повтора: приёмный ce известен, текущее состояние — из v_pre.
                 _acc_ce, _cur_ce = entry.get("ce"), float(seg.mean())  # CE при приёме (ствол с адаптером) и текущий CE ствола
-                if _acc_ce is not None and _cur_ce - float(_acc_ce) >= FORGOTTEN_DRIFT and _cur_ce >= FORGOTTEN_MIN_CE:  # дрейф за допуск и текущий CE высок
+                if _acc_ce is not None and _cur_ce - float(_acc_ce) >= self.FORGOTTEN_DRIFT and _cur_ce >= self.FORGOTTEN_MIN_CE:  # дрейф за допуск и текущий CE высок
                     entry["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(_cur_ce, 4)}  # пометка: кандидат повтора (retry_queue берёт их первыми)
                 entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_vec"] = None; entry["gate_anchor_reset"] = True  # скалярная опора на текущем состоянии (парная — достроится миграцией)
             self.domains["_anchor_rev"] = {"rev": rev, "resets": int(meta.get("resets") or 0) + 1, "domains": len(names)}  # запомнить уровень
