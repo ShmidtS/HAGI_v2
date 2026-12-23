@@ -1825,17 +1825,23 @@ class CortexFiber:
         self.b_f = t.nn.Parameter(t.zeros(256))  # смещение
         self.Bu_f = t.nn.Parameter(t.randn((256, 4), generator=g) * 0.04)  # биграммный вход
         self.Bv_f = t.nn.Parameter(t.zeros((4, 256)))  # биграммный выход
+        self.xk = int(os.environ.get("HAGI_XNOR_K", "6"))  # число XNOR-волокон (1 бит на вход + 1 бит на класс + FP16-масштаб = 9 Б на волокно)
+        self.xu = t.nn.Parameter(t.zeros(self.xk, d))  # XNOR-волокна: входные знаки sign(u_k) (биты)
+        self.xv = t.nn.Parameter(t.zeros(self.xk, 256))  # XNOR-волокна: выходные знаки sign(v_k) (биты)
+        self.xa = t.nn.Parameter(t.zeros(self.xk))  # масштабы XNOR-волокон (FP16)
         with t.no_grad():  # без графа
             for q in self.params():  # по всем параметрам волокна
                 q.data = q.data.to(model.device)  # параметр — на устройство модели
 
     def params(self) -> list[t.nn.Parameter]:  # все параметры
-        return [self.A_h, self.B_h, self.U_o, self.V_o, self.b_f, self.Bu_f, self.Bv_f]  # списком
+        return [self.A_h, self.B_h, self.U_o, self.V_o, self.b_f, self.Bu_f, self.Bv_f]  # списком (XNOR-часть xu/xv/xa подгоняется замкнуто, не Адамом)
 
 
     def logits_delta(self, h_norm: t.Tensor, x_seq: t.Tensor) -> t.Tensor:  # добавка к логитам; h_norm (B, T, d)
         h_adj = h_norm + t.nn.functional.silu(h_norm @ self.A_h) @ self.B_h  # нелинейное горлышко
-        return (h_adj @ self.U_o) @ self.V_o + self.Bu_f[x_seq] @ self.Bv_f + self.b_f  # головка + биграммы + смещение
+        xnor = t.einsum("btk,kv,k->btv", h_norm @ t.sign(self.xu).T, t.sign(self.xv), self.xa) if float(self.xa.abs().sum()) > 0 else None  # XNOR-волокна: Σ_k α_k·(sign(u_k)·h)·sign(v_k)
+        out = (h_adj @ self.U_o) @ self.V_o + self.Bu_f[x_seq] @ self.Bv_f + self.b_f  # головка + биграммы + смещение
+        return out + xnor if xnor is not None else out  # плюс XNOR-волокна, если подогнаны
 
 
 def _fiber_fields(u_list: list[t.Tensor], h_adj: t.Tensor, bx: t.Tensor, v: t.Tensor) -> t.Tensor:  # поля компонент
@@ -1893,6 +1899,69 @@ def _fiber_corrective(fib: "CortexFiber", h_all: t.Tensor, bx: t.Tensor, by: t.T
         return ce  # CE после правки
 
 
+XNOR_MIN_GAIN = float(os.environ.get("HAGI_XNOR_MIN_GAIN", "0.0004"))  # минимальный выигрыш CE на волокно (нат): 0.00004·9 Б — как в C-стенде (req_gain = 0.00004·unit_b)
+
+
+def _xnor_fields(h_all: t.Tensor, su: t.Tensor, sv: t.Tensor) -> t.Tensor:  # поля K XNOR-волокон
+    """Поля z_k[b,t,v] = (h·sign(u_k))[b,t]·sign(v_k)[v] — ранг-1 XNOR-разложение добавки к логитам."""
+    return t.einsum("kbt,kv->kbtv", t.einsum("btj,kj->kbt", h_all, su), sv)  # поля волокон (K, B, T, V)
+
+
+def _fit_xnor(fib: "CortexFiber", h_all: t.Tensor, bx: t.Tensor, by: t.Tensor, lg_base: t.Tensor, als_iters: int = 3) -> float:
+    """K XNOR-волокон домена: добавка Σ_k α_k·a_k·sign(v_k)/√V, где a_k = sign(u_k)·h/√D — по образцу C-стенда
+    (fmode 17..20): направление v — средняя ошибка по классу, u — Σ (ошибка·v)·h, ALS-уточнения (als_iters),
+    затем знаки с масштабом 1/√D и 1/√V и точный 1D Ньютон по α на квантованных векторах. Приём волокна — при
+    выигрыше CE ≥ XNOR_MIN_GAIN; порог и масштабы — как в стенде. Волокна активны всегда, гейта нет."""
+    with t.no_grad():  # без графа
+        base = lg_base + fib.logits_delta(h_all, bx)  # логиты ствола с остальным волокном
+        onehot = t.nn.functional.one_hot(by, 256).to(base.dtype)  # индикаторы цели (B, T, 256)
+        B, T, D = h_all.shape; V = 256  # размеры
+        H = h_all.reshape(-1, D); Y = by.reshape(-1)  # плоско: позиции × скрытое, цели
+        oh = onehot.reshape(-1, V)  # плоско (N, V)
+        def ce_of(z: t.Tensor) -> float: return float(t.nn.functional.cross_entropy(z, Y))  # CE по позициям
+        z = base.reshape(-1, V).clone(); ce = ce_of(z)  # текущие логиты (плоско) и CE
+        su_l: list[t.Tensor] = []; sv_l: list[t.Tensor] = []; a_l: list[t.Tensor] = []  # знаки и сигналы принятых волокон
+        for _ in range(fib.xk):  # жадный набор по остатку
+            p = t.softmax(z, dim=-1)  # вероятности остатка
+            e = oh - p  # ошибка (N, V): y − p
+            v = e.sum(0)  # средняя ошибка по классу
+            if float(v.norm()) <= 1e-8: break  # нет сигнала
+            v = v / v.norm()  # нормировка
+            u = None  # входное направление
+            for _als in range(als_iters):  # ALS: u по v, затем v по u
+                rv = e @ v  # ошибка вдоль v (N,)
+                u = H.T @ rv  # направление входа Σ rv·h
+                if float(u.norm()) <= 1e-8: break
+                u = u / u.norm()  # нормировка
+                a_s = H @ u  # сигнал волокна
+                v = (a_s[:, None] * e).sum(0)  # Σ a·ошибка
+                if float(v.norm()) <= 1e-8: break
+                v = v / v.norm()  # нормировка
+            if u is None or float(u.norm()) <= 1e-8 or float(v.norm()) <= 1e-8: break  # вырождено
+            su = t.sign(u) / (D ** 0.5); sv = t.sign(v) / (V ** 0.5)  # знаковые вектора с масштабом стенда
+            a_s = H @ su  # сигнал квантованного волокна (N,)
+            d = a_s[:, None] * sv[None, :]  # поле волокна (N, V)
+            # точный 1D Ньютон по α на квантованных векторах (как в C: h2 = 0.14 + Σ a²·Var_p(v), шаг ≤ 2.5, α ∈ [0, 14])
+            alpha = 0.0; ce_k = ce  # старт
+            for _n in range(6):  # итерации Ньютона
+                p = t.softmax(z + alpha * d, dim=-1)  # вероятности
+                g = float(((oh - p) * d).sum())  # градиент: Σ (y − p)·d
+                var_v = (p * sv[None, :] ** 2).sum(-1) - (p * sv[None, :]).sum(-1) ** 2  # Var_p(sv) на позицию
+                h2 = 0.14 + float((a_s ** 2 * var_v).sum())  # кривизна
+                step = max(-2.5, min(2.5, g / h2)); a_new = min(14.0, max(0.0, alpha + step))  # шаг (CE убывает при g > 0)
+                ce_new = ce_of(z + a_new * d)  # CE кандидата
+                if not (ce_new < ce_k - 1e-12): break  # не улучшило
+                alpha, ce_k = a_new, ce_new  # принять
+                if abs(step) < 1e-3: break
+            if alpha <= 1e-4 or not (ce - ce_k > XNOR_MIN_GAIN): break  # волокно не окупается
+            su_l.append(su); sv_l.append(sv); a_l.append(t.tensor(alpha, device=base.device, dtype=base.dtype)); ce = ce_k  # принять
+            z = z + alpha * d  # логиты с волокном
+        if ce < ce_of(base.reshape(-1, V)) and su_l:  # записать волокна
+            fib.xu.zero_(); fib.xv.zero_(); fib.xa.zero_()  # очистить
+            for k, (u_, v_, a_) in enumerate(zip(su_l, sv_l, a_l)): fib.xu[k].copy_(u_ * (D ** 0.5)); fib.xv[k].copy_(v_ * (V ** 0.5)); fib.xa[k].copy_(a_ / (D ** 0.5) / (V ** 0.5))  # sign(u)·sign(v)·α — масштаб 1/√D·1/√V внесён в α
+    return ce  # CE после подгонки
+
+
 def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: int = 120, batch: int = 16,  # обучение волокна
                      seed: int = 0, lr: float = 1.5e-2) -> CortexFiber:  # на замороженных активациях ствола
     """Обучить волокно домена на замороженных скрытых состояниях ствола (один прогон ствола)."""
@@ -1917,6 +1986,7 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
         loss = t.nn.functional.cross_entropy(lg_f.reshape(-1, 256), by[idx].reshape(-1))  # по всем позициям
         opt.zero_grad(); loss.backward(); opt.step(); sched.step()  # шаг
     _fiber_corrective(fib, h_all, bx, by, lg_base)  # совместный Ньютон по масштабам компонент + backfitting (HAGI_FIBER_NEWTON)
+    _fit_xnor(fib, h_all, bx, by, lg_base)  # XNOR-волокно: точная подгонка sign(u), sign(v) и масштаба на заморожённых активациях (активно всегда)
     return fib  # обученное волокно
 
 
