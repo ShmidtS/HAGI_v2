@@ -305,3 +305,13 @@ def test_bcrit_from_naive_corrects_noise_exactly():  # запасной путь
         assert b0 < B  # наивная оценка всегда меньше пакета — прежнее условие недостижимо
         assert math.isclose(bcrit_from_naive(b0, B), s / G, rel_tol=1e-12), (G, s, B)  # точная поправка
     assert math.isinf(bcrit_from_naive(16.0, 16.0)) and math.isinf(bcrit_from_naive(20.0, 16.0)) and math.isinf(bcrit_from_naive(0.0, 16.0))  # сигнала нет — бесконечность
+
+
+def test_psi4_telescope_on_ingest_event():  # Psi4Composition.mixed_event_drop: drop = dE/2 (opt) либо dE/2 − λ_B·δB (widen+opt)
+    """Оконная гипотеза window_drop_nonneg: drop ≥ 0 на событии; для widen+opt это бюджетный гейт dE/2 ≥ λ_B·δB."""
+    import hagi.selfdev.unified as U  # единая модель
+    tr = U.Psi5Tracker()  # трекер
+    r = tr.record(e_before=3.0, e_after=2.0, dparams=0, n_params=1000, drift=0.5, a_spent=0.3)  # opt: большой риск — Ψ₅ растёт, Ψ₄ — нет
+    assert abs(r["psi4_drop"] - 0.5) < 1e-9 and r["psi4_drop_nonneg"]  # drop = dE/2; риск в Ψ₄ не входит
+    r = tr.record(e_before=3.0, e_after=2.99, dparams=200, n_params=1000, drift=0.0, a_spent=0.0)  # рост с обучением: dE/2 = 0.005 меньше цены роста 0.2
+    assert abs(r["psi4_drop"] - (0.005 - 0.2)) < 1e-9 and r["psi4_drop_nonneg"] is False  # drop < 0: рост не оплачен половиной выигрыша (бюджетный гейт 13n)

@@ -294,6 +294,14 @@ class Psi5Tracker:
         rec = {"status": "OK", "lam_r": lam_r, "psi_before": round(psi_before, 5), "psi_after": round(psi_after, 5), "d_psi": round(psi_after - psi_before, 5),  # потенциал до/после
                "ce_ref_before": round(float(e_before), 5), "ce_ref_after": round(float(e_after), 5),  # энергия здесь — измеренная CE (старые домены + новый), не норма весов (TO-CODE 20cf)
                "d_e": round(d_e, 5), "d_b": round(db, 6), "mem_cost": round(mc, 5), "risk": round(r_after, 5), "slack": round(slack, 5), "slack_buffer_half": round(slack_buffer_half, 5), "in_theorem": bool(d_e >= 0.0 and slack <= 0.0)}  # снижение энергии, доля параметров, риск, запас (≤ 0 — внутри теоремы)
+        # Ψ₄-телескоп (Psi4Composition.mixed_event_drop, psi4_telescope', window_drop_nonneg): приём — смешанное событие
+        # Opt (dparams = 0: drop = dE/2) либо Widen+Opt (dparams > 0: drop = dE/2 − λ_B·δB). Неравенство шага Ψ₄(s′) + drop ≤ Ψ₄(s)
+        # алгебраически тривиально (= (E_before + E_after)/2 ≤ E_before); содержательная часть — оконная гипотеза drop ≥ 0:
+        # для роста это бюджетный гейт dE/2 ≥ λ_B·δB (13n) на живых числах приёма.
+        _cost_b = lam_b * db / 0.10  # цена роста в натах — та же величина, что в Ψ₅ (λ_B на 10 % параметров ⇒ доля/0.10)
+        _drop = d_e / 2.0 - (_cost_b if dparams > 0 else 0.0)  # снижение смешанного события (нат): dE/2 − λ_B·δB
+        rec["psi4_drop"] = round(_drop, 5); rec["psi4_drop_nonneg"] = bool(_drop >= 0.0)  # гипотеза теоремы window_drop_nonneg
+        cert_check(rec["psi4_drop_nonneg"], "psi4.drop_nonneg", f"drop = {_drop:.4f} < 0: рост не оплачен половиной выигрыша (dE/2 {d_e / 2.0:.4f} < цена {_cost_b:.4f})", soft=True)  # мягкое: окно Σ drop проверяется по книге
         self.history.append(rec); del self.history[:-256]  # журнал сеанса
         return rec  # запись
 
