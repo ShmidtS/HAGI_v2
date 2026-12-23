@@ -380,6 +380,7 @@ class Unified:
         # 10 групп, 22 живых домена, последние три приёма — трижды один текст). Повтор откатанного
         # домена (retry) не задет: у оригинала rolled_back, живого с тем же отпечатком нет.
         _dup = next((nm for nm, e_ in self.domains.items() if isinstance(e_, dict) and nm != source and not e_.get("rolled_back") and e_.get("sha") == sha and e_.get("ce") is not None), None) if self.DEDUP_EXACT else None  # живой домен с теми же байтами
+        if _dup is not None and retry and (self.domains.get(_dup) or {}).get("forgotten"): _dup = None  # ПОВТОР забытого домена: его собственная живая запись с тем же отпечатком не должна блокировать приём (иначе дедуб всегда отвечал «дубликат»)
         if _dup is not None:  # байты уже в книге
             return {"source": source, "bytes": len(data), "new": False, "skipped": "duplicate", "duplicate_of": _dup}  # итог без обучения и без записи
         _first = not self.domains  # первый домен книги (до регистрации записи)
