@@ -324,6 +324,11 @@ def unified_ingest(u, source: str, data: bytes, epochs: int = 200,  # модел
     registry_before = sum(len(v) for v in  # число законов во всех доменах реестра до символьной фазы
                           (getattr(u, "law_registry", {}) or {}).values())  # по спискам реестра (нет реестра — пустой словарь)
     sym = ingest_symbolic(u, source, data, gap_buffer=gap_buffer)  # символьная половина
+    try:  # повышение законов HOLD по правилу нуля отказов на НОВЫХ байтах этого домена (ZeroFailureCert.zero_failure_count)
+        from hagi.data.law_critique import promote_hold_laws  # функция повышения
+        r["promote"] = promote_hold_laws(u, data)  # счётчики: сколько проверено, повышено, отказов
+    except Exception as _pe:  # повышение не должно прерывать приём
+        r["promote"] = {"status": "ERROR", "error": repr(_pe)}  # запись ошибки
     r["phases"]["symbolic"] = round(_time.perf_counter() - _t1, 1)  # длительность символьной половины, с
     r["symbolic"] = {"hold_reason": sym.hold_reason.name if sym.hold_reason else None,  # имя причины удержания или None
                      "invented": sym.invented,  # результат изобретения
@@ -335,7 +340,7 @@ def unified_ingest(u, source: str, data: bytes, epochs: int = 200,  # модел
     registry_after = sum(len(v) for v in  # число законов в реестре после символьной фазы
                          (getattr(u, "law_registry", {}) or {}).values())  # по спискам реестра
     try:  # сохранение и самокритика не должны прерывать приём
-        if registry_after != registry_before:  # число законов изменилось
+        if registry_after != registry_before or (r.get("promote") or {}).get("promoted"):  # число законов изменилось или закон повышен
             u.save()  # сохранить модель с реестром
         from hagi.data.law_critique import run_law_self_critique  # самокритика законов (локальный импорт)
         r["self_critique"] = run_law_self_critique(u)  # оценить недавно принятые законы и записать итог

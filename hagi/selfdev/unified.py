@@ -3195,7 +3195,8 @@ class Unified:
                        "commit_id": e.get("commit_id"),  # ... идентификатор фиксации ...
                        "shift": e.get("shift"),  # ... сдвиг ...
                        "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
-                       "evidence": e.get("evidence", [])}  # ... список свидетельств (по умолчанию пуст)
+                       "evidence": e.get("evidence", []),  # список свидетелей
+                       "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert")}  # счётчики подтверждений на новых данных и сертификаты
                       for e in v]  # по записям домена
                 for dom, v in reg.items()}  # по доменам реестра
         _guard_prod_write()  # проверить, что запись в рабочий каталог разрешена
@@ -3332,7 +3333,8 @@ class Unified:
                                     "commit_id": e.get("commit_id"),  # ... идентификатор фиксации ...
                                     "shift": e.get("shift"),  # ... сдвиг ...
                                     "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
-                                    "evidence": e.get("evidence", [])})  # ... свидетельства (по умолчанию пусто)
+                                    "evidence": e.get("evidence", []),  # список свидетелей
+                                    "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert")})  # счётчики подтверждений, сертификаты повышения и опровержения
                 if entries:  # есть хоть одна запись
                     u.law_registry[dom] = entries  # добавить домен в реестр
         with _t.no_grad():  # без градиентов
@@ -3422,8 +3424,10 @@ class Unified:
         proven, hold = [], []  # списки доказанных и удерживаемых законов
         for dom in domains:  # по доменам
             for entry in registry.get(dom, []):  # по записям домена
+                if entry.get("verify") == "REFUTED":  # закон опровергнут на новых данных
+                    continue  # не отвечает
                 tgt = (proven if entry.get("verify") == "PROVEN_EXACT"  # доказанные идут в proven ...
-                       else hold)  # ... все прочие в hold
+                       else hold)  # ... удерживаемые (PARTIAL_LAW, INVENTED) в hold
                 tgt.append((dom, entry))  # добавить пару (домен, запись)
         # 1) сначала доказанные законы
         for dom, entry in proven:  # по доказанным

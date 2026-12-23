@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (435)
+## в коде (436)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -72,6 +72,7 @@
 | WindowMajorant / BernoulliKLRadius (метод типов, строгая монотонность KL, точный корень; TO-CODE 21t и доп. 1–2) — гейт катастрофы по доле окон | `hagi/base/trunk_ops.py::bernoulli_excess_radius`, `tests/test_bernoulli_radius.py` | радиус — точный корень klBern(a, b₀) = c на (0, a], бисекция 60 итераций; c = ln((n + 1)·m/δ)/n; минимум с Хефдингом √(c/2) и с a. Порог при p > 0.02, m = 1694: 0.114 (141 окно), 0.083 (282); Хефдинг 0.219 / 0.160 |
 | Step/LazyAdam: lazyDecay_exact | `hagi/models/optimal_lm.py::HybridMuonAdamW` | затухание весов только активных строк таблицы; lazyReplay_exact не реализован |
 | ZeroFailureCert.zero_failure_count (нулевые отказы: надёжность ≥ δ^(1/n)) | `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_rel`, `hagi/models/optimal_lm.py::BYPASS_DELTA` (0.05) | при f = 0 — Clopper–Pearson δ^(1/n), совпадает с теоремой; при f > 0 — _cp_lower_success |
+| ZeroFailureCert.zero_failure_count (применён к законам реестра) | `hagi/data/law_critique.py::promote_hold_laws` (вызов в `unified_ingest`): закон из HOLD повышается до PROVEN_EXACT, когда на НОВЫХ байтах накопит n ≥ ln(1/δ)/τ ≈ 2996 успехов без отказа; при точности на новых данных ниже пола HOLD (0.6, ≥ 200 наблюдений) — REFUTED и исключается из предсказания | внедрено; замер на живой книге: 45/45 законов PARTIAL_LAW (DICT из 2 записей) опровергнуты, точность на новых байтах максимум 0.38, медиана 0.17, повышено 0 — точных закономерностей в книге не было, HOLD был ложным |
 | копия модели для фитнеса эволюции без словарей обхода и базисов защиты | `hagi/selfdev/evolve.py::_clone` | клон без словарей обхода и базисов защиты; веса совпадают побитово |
 | точные дубли доменов на входе (тот же отпечаток байтов) | `hagi/selfdev/unified.py::Unified.ingest`, `hagi/selfdev/unified.py::Unified.DEDUP_EXACT` (1), `hagi/selfdev/unified.py::Unified.DEGENERATE_TOP` (0.8), `hagi/selfdev/unified.py::Unified.DEGENERATE_H0` (1.6), `hagi/selfdev/unified.py::Unified.DEGENERATE_H2` (1.5) | дубль живого домена пропускается без обучения и записи; повтор откатанного не затронут; живой цикл 19.12: ns_1800 — «точный дубль живого домена — приём не выполнялся» |
 | train_certified rotating holdout_seed | `hagi/models/optimal_lm.py::train_certified` | holdout_seed вращается по шагам |

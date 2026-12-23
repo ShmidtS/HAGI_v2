@@ -434,3 +434,73 @@ def run_law_self_critique(  # самокритика законов; парам�
         "state_path": str(state_file),  # путь файла состояния
         "ledger_path": str(ledger_file),  # путь журнала
     }  # закрытие словаря
+
+
+# ---- повышение закона из HOLD в доказанный: правило нуля отказов на НОВЫХ данных ----
+LAW_PROMOTE_TAU = float(os.environ.get("HAGI_LAW_PROMOTE_TAU", "1e-3"))  # целевая верхняя граница вероятности отказа q (ZeroFailureCert.zero_failure_count: (1 − τ)^n ≤ δ при n ≥ ln(1/δ)/τ)
+LAW_PROMOTE_DELTA = float(os.environ.get("HAGI_LAW_PROMOTE_DELTA", "0.05"))  # уверенность 1 − δ
+LAW_REFUTE_MIN = int(os.environ.get("HAGI_LAW_REFUTE_MIN", "200"))  # минимум свежих наблюдений для опровержения
+LAW_REFUTE_ACC = float(os.environ.get("HAGI_LAW_REFUTE_ACC", "0.6"))  # пол HOLD: точность на новых данных ниже порога приёма в HOLD (0.6 в _dict_candidate) — закон опровергнут
+LAW_PROMOTE_ENABLED = os.environ.get("HAGI_LAW_PROMOTE", "1") == "1"  # включено по умолчанию: закон HOLD копит свежие подтверждения
+
+
+def promote_hold_laws(u: Any, data: bytes, max_positions: int = 40000) -> dict[str, Any]:
+    """Повысить законы на удержании (PARTIAL_LAW / INVENTED) до PROVEN_EXACT по правилу нуля отказов
+    (ZeroFailureCert.zero_failure_count): n успехов без отказа на НОВЫХ байтах, не виденных при подгонке,
+    дают q ≤ τ с уверенностью 1 − δ при n ≥ ln(1/δ)/τ (для τ = 10⁻³, δ = 0.05 это n ≥ 2996).
+
+        u — единая модель (реестр law_registry), data — байты нового домена, max_positions — предел сканируемых позиций.
+        Закон применяется на своём слое потока (pos mod n_shifts == shift) к характеристике из последних 4 байтов.
+        Счётчики успехов/отказов копятся в entry["promote"] и переживают приёмы. При отказе счётчик отказов растёт
+        (повышение не происходит); при нуле отказов и n ≥ порога — статус PROVEN_EXACT и сертификат.
+        При достаточном числе наблюдений и точности ниже пола HOLD (LAW_REFUTE_ACC) закон помечается REFUTED и исключается из предсказания.
+        Возвращает {checked, promoted, failed, refuted, n_need}."""
+    import math  # логарифм и степень
+    import numpy as _np  # массивы
+    if not LAW_PROMOTE_ENABLED:  # повышение выключено
+        return {"checked": 0, "promoted": 0, "failed": 0, "refuted": 0, "status": "off"}  # пустой итог
+    registry = getattr(u, "law_registry", {}) or {}  # реестр законов
+    idx = _np.frombuffer(data, dtype=_np.uint8).astype(_np.int64)[:max_positions]  # байты нового домена
+    if len(idx) < 6:  # короче характеристики
+        return {"checked": 0, "promoted": 0, "failed": 0, "refuted": 0, "status": "short"}  # нечего проверять
+    n_need = int(math.ceil(math.log(1.0 / LAW_PROMOTE_DELTA) / LAW_PROMOTE_TAU))  # порог числа успехов
+    checked = promoted = failed = refuted = 0  # счётчики
+    for domain in sorted(registry):  # по доменам реестра
+        for entry in registry.get(domain, []) or []:  # по записям
+            if entry.get("verify") == "PROVEN_EXACT":  # уже доказан
+                continue  # не проверять
+            bp = entry.get("bp")  # чертёж закона
+            if bp is None or not hasattr(bp, "apply"):  # чертежа нет или его нельзя применить
+                continue  # пропустить
+            checked += 1  # закон проверяется
+            shift, n_shifts = int(entry.get("shift", 0)), int(entry.get("n_shifts", 6))  # слой потока закона
+            pm = entry.get("promote") or {"n": 0, "f": 0, "domains": 0}  # счётчики (пустые, если их нет или None)
+            entry["promote"] = pm  # счётчики (успехи, отказы, число доменов)
+            succ = fail = 0  # успехи и отказы на этом домене
+            for p in range(4, len(idx) - 1):  # по позициям: контекст idx[p−4..p−1], цель idx[p]
+                if p % n_shifts != shift:  # позиция вне слоя закона
+                    continue  # пропустить
+                try:  # применение закона может отказаться
+                    pred = int(bp.apply(tuple(int(b) for b in idx[p - 4:p])))  # предсказанный байт по характеристике
+                except Exception:  # закон не отвечает на этом контексте — не отказ и не успех
+                    continue  # пропустить
+                if pred % 256 == int(idx[p]):  # закон верен
+                    succ += 1  # успех
+                else:  # закон ошибся
+                    fail += 1  # отказ
+            pm["n"] += succ; pm["f"] += fail; pm["domains"] += 1  # накопить счётчики
+            tot = pm["n"] + pm["f"]  # всего наблюдений на новых данных
+            if tot >= LAW_REFUTE_MIN and pm["n"] / tot < LAW_REFUTE_ACC:  # закон опровергнут: точность на новых данных ниже принципа HOLD
+                entry["verify"] = "REFUTED"  # статус: опровергнут на новых данных (из предсказания исключается)
+                entry["refute_cert"] = {"n": int(pm["n"]), "f": int(pm["f"]), "acc": round(pm["n"] / max(1, tot), 4), "domains": int(pm["domains"]), "rule": "few_failures_cert: accuracy on fresh bytes below HOLD floor"}  # сертификат опровержения
+                refuted += 1  # счётчик опровержений
+                continue  # следующий закон
+            if fail > 0:  # на новом домене закон ошибался
+                failed += 1  # отказ зафиксирован — повышение невозможно, пока есть отказы
+                continue  # следующий закон
+            if pm["f"] == 0 and pm["n"] >= n_need:  # ноль отказов и достаточно свежих успехов
+                q_upper = LAW_PROMOTE_DELTA ** (1.0 / pm["n"])  # точный Clopper–Pearson: верхняя граница отказа q ≤ δ^(1/n)
+                entry["verify"] = "PROVEN_EXACT"  # повысить статус: закон принят как доказанный
+                entry["promote_cert"] = {"n": int(pm["n"]), "q_upper": round(q_upper, 6), "tau": LAW_PROMOTE_TAU, "delta": LAW_PROMOTE_DELTA, "domains": int(pm["domains"]), "rule": "ZeroFailureCert.zero_failure_count"}  # сертификат повышения
+                promoted += 1  # счётчик повышений
+    return {"checked": checked, "promoted": promoted, "failed": failed, "refuted": refuted, "n_need": n_need}  # итог
