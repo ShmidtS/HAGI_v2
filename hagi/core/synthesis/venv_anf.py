@@ -8,6 +8,7 @@ from typing import Callable, Sequence  # импорт стандартной б�
 import numpy as np  # импорт стандартной библиотеки, нужный этой части
 from hagi.core.memory.aliases import DYADIC_LEVELS  # имена из «aliases» (прежний общий импорт из пакета наследия)
 from hagi.core.language.expressions import Expr  # класс выражения ядра (источник как до слияния)
+from hagi.core.synthesis.venn import anf_transform as _anf_transform  # единственная реализация (прежде здесь была её копия)
 
 # 4. Голова Венна, упаковка 16 масок в 13 байт, полином Жегалкина, Адамар, 5-тритовый кодек
 #============================== разделитель разделов ==============================
@@ -81,25 +82,9 @@ def unpack_venn_16_flat(buf: bytes) -> list[int]:
     return masks  # вернуть 16 масок
 
 
-def anf_transform(truth_table: Sequence[int]) -> list[int]:
-    """Преобразование Жегалкина (Мёбиуса) таблицы истинности в коэффициенты АНФ: «бабочка».
-
-    n = длина таблицы — степень 2. Коэффициент при мономе s равен XOR значений
-    таблицы на всех индексах t ⊆ s (поразрядно). Сложность O(n·log n);
-    преобразование — инволюция: повторное применение возвращает исходную
-    таблицу."""
-    """Преобразование Жегалкина (Мёбиуса) таблицы истинности: «бабочка», O(n·log n), инволюция."""
-    n_tot = len(truth_table)  # длина таблицы
-    if n_tot == 0 or (n_tot & (n_tot - 1)) != 0:  # пустая таблица или длина не степень 2 (n AND (n − 1) ≠ 0)
-        raise ValueError("truth_table length must be a power of 2")  # ошибка: длина должна быть степенью 2
-    coeffs = [int(v) & 1 for v in truth_table]  # рабочая копия коэффициентов, приведённая к битам 0/1
-    step = 1  # размер бабочки, изначально 1
-    while step < n_tot:  # пока шаг меньше длины
-        for i in range(0, n_tot, step * 2):  # по блокам длины 2·step
-            for j in range(step):  # по позициям внутри половины блока
-                coeffs[i + step + j] ^= coeffs[i + j]  # верхняя половина XOR нижняя: c[i + step + j] ^= c[i + j]
-        step <<= 1  # итог: step = 2·step
-    return coeffs  # вернуть коэффициенты АНФ
+def anf_transform(truth_table: Sequence[int]) -> list[int]:  # то же преобразование, что hagi/core/synthesis/venn.py (тела идентичны; дубль удалён)
+    """Преобразование Жегалкина (Мёбиуса) таблицы истинности в АНФ — реэкспорт из venn.py (один носитель)."""
+    return _anf_transform(truth_table)  # вызвать единственную реализацию
 
 
 def anf_eval(coeffs: Sequence[int], n_vars: int, xs: Sequence[int]) -> int:
