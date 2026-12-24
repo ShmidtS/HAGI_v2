@@ -818,7 +818,7 @@ class HagiOptimalLM:
         h_last = h_out[:, -1, :]  # последняя позиция
         lg = (self._head(h_last) @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги
         if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
-            lg = lg + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device))[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
+            lg = lg + self.bypass_apply(ctx[:, -BYPASS_L:], t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device))[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
         if self.use_bigram_logit_skip:  # скип
             lg = lg + self.B_u[ctx[:, -1]] @ self.B_v  # по последнему байту
         if getattr(self, "active_fiber", None) is not None:  # волокно домена
@@ -1100,15 +1100,15 @@ class HagiOptimalLM:
                 continue  # следующая строка
             _c0 = len(cols)  # начало ответов этой строки
             for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
-                k5_, k3_ = row[i - 4:i + 1], row[i - 2:i + 1]  # ключи 5- и 3-байтовый
-                e = t5.get(k5_)  # запись 5-байтового словаря
-                if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * self.bypass_rel(e, k5_))  # цель = 1 − w·c(n): надёжность c(n) = δ^(1/n) — Clopper–Pearson при нуле отказов (n успехов исключают отказ ≥ ε лишь с уверенностью 1 − δ^n)  # вес 5-байтового (прибавка — ниже)
-                    continue  # 3-байтовый не спрашивается
-                if i >= BYPASS_L - 1:  # есть 24-байтовый контекст
+                k5_ = row[i - 4:i + 1]  # ключ 5-байтового словаря
+                if i >= BYPASS_L - 1:  # есть 24-байтовый контекст — ДАЛЬНИЙ СПРАШИВАЕТСЯ ПЕРВЫМ: A/B на живом словаре (8 доменов обучения / 4 held-out хвоста): L only −0.614 nat, t5 only −0.359, порядок t5→L −0.570
                     kl_ = row[i - BYPASS_L + 1:i + 1]; e = t3l.get(kl_)  # дальний словарь
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый (слабые записи n < MIN не участвуют: A/B — калибровка вниз по одному голосу ВРЕДИТ: old CE 2.00 -> 2.08, worst 0.05 -> 0.35; CE inf на расходящихся прогнозах)
                         rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * self.bypass_rel(e, kl_)); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
+                        continue  # 5-байтовый не спрашивается
+                e = t5.get(k5_)  # запись 5-байтового словаря
+                if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
+                    rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * self.bypass_rel(e, k5_))  # цель = 1 − w·c(n): надёжность c(n) = δ^(1/n) — Clopper–Pearson при нуле отказов (n успехов исключают отказ ≥ ε лишь с уверенностью 1 − δ^n)  # вес 5-байтового (прибавка — ниже)
                 # 3-байтовый словарь УДАЛЁН: A/B на живой книге (40 доменов, paired): t5+t3 против t5 — +0.264 nat, лучше на 0 из 40; 3-байтовый контекст неоднозначен, с бустом W = 0.65 уверенно ошибается
             if len(_cache) < 1000000: _cache[row] = (cols[_c0:], preds[_c0:], w_[_c0:], epses[_c0:])  # запомнить ответы строки (потолок 1 млн строк: живой приём даёт 3.9 млн строк, hit-rate 72 % при потолке 200 тыс. — TO-CODE 15a)
         if not rows:  # словари нигде не ответили
