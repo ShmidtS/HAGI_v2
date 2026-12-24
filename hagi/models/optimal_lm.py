@@ -197,13 +197,13 @@ PLATEAU_EPS = float(os.environ.get("HAGI_PLATEAU_EPS", "0.005"))  # минима
 BYPASS_L = int(os.environ.get("HAGI_BYPASS_L", "24"))  # длина дальнего ключа (байтов): A/B holdout (полные t5/t3): 12 -> −0.58, 20 -> −0.71, 24 -> −0.73, 32 -> −0.76 nat (в пределах шума базовой линии); выбран 24
 BYPASS_DELTA = float(os.environ.get("HAGI_BYPASS_DELTA", "0.05"))  # уверенность сертификата надёжности словаря (Clopper–Pearson): n успехов без отказа => надёжность >= δ^(1/n); цель буста P(S) = w·δ^(1/n) — растёт с доказательностью (n=3: 0.37, 30: 0.91, 300: 0.99, 3000: 0.999)
 def _bypass_conflict() -> str:  # как чужой следующий байт (конфликт 5-байтового контекста между доменами) действует на запись словаря
-    """off — отказ +1, запись сбойная при отказах >= успехов (при n = 1 один чужой байт убивает запись, верную для
+    """off — отказ +1, запись сбойная при отказах >= успехов; dead2 — сбойная лишь при отказах >= max(n, 2). На живом словаре режимы неразличимы (−0.229 nat, 4/4); trust3 (отказ не учитывается при n >= 3) удалён — вред.
     старого домена: корневая причина вреда старым при приёме нового); dead2 — сбойная лишь при отказах >= max(n, 2);
     trust3 — отказ не учитывается для записи с n >= 3 (мнение книги сильнее противоречия)."""
     return os.environ.get("HAGI_BYPASS_CONFLICT", "off").strip().lower()  # режим
 
 
-BYPASS_CONFLICT_MODES = ("off", "dead2", "trust3")  # допустимые режимы
+BYPASS_CONFLICT_MODES = ("off", "dead2")  # допустимые режимы; trust3 УДАЛЁН: A/B на живом словаре (8 доменов обучения, 4 held-out хвоста) — off/dead2 −0.229 nat, лучше 4/4; trust3 −0.080, лучше 2/4 (доверие записям с n ≥ 3 сохраняет ошибочные записи)
 BYPASS_L_MIN = int(os.environ.get("HAGI_BYPASS_L_MIN", "3"))  # порог голосов дальнего словаря
 BYPASS_L_MAX = int(os.environ.get("HAGI_BYPASS_L_MAX", str(60_000_000)))  # потолок числа записей до чистки (память ~6 ГБ)
 BYPASS_L_W = float(os.environ.get("HAGI_BYPASS_L_W", "1.0"))  # вес дальнего ответа
@@ -946,7 +946,6 @@ class HagiOptimalLM:
                 if not (getattr(self, '_bypass_replay_mode', False) or getattr(self, '_bypass_no_fail', False)): e[1] = min(e[1] + 1, 60000)  # успех +1 только на СВЕЖИХ данных: независимое подтверждение записи (ZeroFailureCert.zero_failure_count). Реплей и явный no_fail счёт не растят (повторы — не независимые наблюдения). Прежде успех блокировался ещё и ЖУРНАЛОМ приёма, который включён на весь приём ⇒ счёт никогда не рос: все записи живой книги остались с n = 1, coverage 0.0000. Журнал корректно откатывает и счётчик: _bj_put хранит прежнее значение записи
             elif not (getattr(self, "_bypass_no_fail", False) or getattr(self, "_bypass_replay_mode", False)):  # другой следующий байт — отказ только на СВЕЖИХ данных; реплей (те же байты) и явный no_fail — не отказ: иначе повтор старого домена убивал его же записи
                 _cm = _bypass_conflict()  # режим конфликта
-                if _cm == "trust3" and e[1] >= 3: return  # доверенная запись: чужой байт не учитывается (ни отказом, ни журналом)
                 if getattr(self, "_bj_on", False) and key not in self._bj_fail: self._bj_fail[key] = self.bypass_fail.get(key, 0)  # журнал: прежнее число отказов
                 self.bypass_fail[key] = self.bypass_fail.get(key, 0) + 1; e[2] = self.bypass_fail[key] >= (max(e[1], 2) if _cm == "dead2" else e[1])  # отказ +1; dead, когда отказов не меньше успехов (dead2: не меньше max(n, 2))
 
