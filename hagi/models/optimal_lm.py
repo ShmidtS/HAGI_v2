@@ -806,7 +806,7 @@ class HagiOptimalLM:
             lg_trunk = self.logits(ctx)  # ствол (и адаптер, биграмм, волокно)
         finally:  # всегда
             self.bypass_boost = bb; self._trunk_mask = tm  # вернуть ПРЕЖНИЕ значения (маска шага — режим шага, TO-CODE 79)
-        if bb == 0 or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # словаря нет
+        if bb == 0 or not (self.bypass_t5 or self.bypass_l):  # словаря нет
             return lg_trunk, lg_trunk  # одно и то же
         return lg_trunk, lg_trunk + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device))[:, -1]  # ствол и ствол + прибавка словаря
 
@@ -914,8 +914,11 @@ class HagiOptimalLM:
             for key, old in ch.items():  # по изменениям
                 if old is None: d.pop(key, None)  # новый ключ — удалить
                 else: d[key] = list(old)  # прежняя запись
-                if key in self._bj_fail: self.bypass_fail[key] = self._bj_fail[key]  # прежнее число отказов
+                # отказы не трогаются: восстанавливаются ниже отдельным проходом по журналу отказов
                 n += 1  # счётчик
+        for key, old_f in list(self._bj_fail.items()):  # отказы — по всему журналу отказов (ключ мог не войти в журнал записей): восстановить прежнее число либо убрать
+            if old_f: self.bypass_fail[key] = old_f  # были отказы до приёма — вернуть
+            else: self.bypass_fail.pop(key, None)  # отказа не было — убрать
         return n  # итог
 
     def _bj_put(self, d: dict, key: bytes, old) -> None:  # записать в журнал прежнее значение ключа (один раз за приём)
@@ -941,8 +944,8 @@ class HagiOptimalLM:
             d[key] = [nxt, 1, False]  # предсказание, один успех, без сбоя
         elif not e[2]:  # запись живая
             if e[0] == nxt:  # тот же следующий байт
-                if not getattr(self, '_bypass_replay_mode', False): e[1] = min(e[1] + 1, 60000)  # успех +1 на СВЕЖИХ данных: независимое подтверждение записи (ZeroFailureCert.zero_failure_count: n успехов без отказа ⇒ надёжность δ^(1/n)). Реплей тех же байтов счёт не растит (повторы — не независимые наблюдения). Прежде успех блокировался и при включённом ЖУРНАЛЕ, а журнал включён на весь приём ⇒ счёт никогда не рос: все 294 683 записей живой книги остались с n = 1, coverage 0.0000. Журнал корректно откатывает и счётчик: _bj_put хранит прежнее значение записи
-            elif not getattr(self, "_bypass_no_fail", False):  # другой следующий байт (в режиме no_fail — не отказ)
+                if not (getattr(self, '_bypass_replay_mode', False) or getattr(self, '_bypass_no_fail', False)): e[1] = min(e[1] + 1, 60000)  # успех +1 только на СВЕЖИХ данных: независимое подтверждение записи (ZeroFailureCert.zero_failure_count). Реплей и явный no_fail счёт не растят (повторы — не независимые наблюдения). Прежде успех блокировался ещё и ЖУРНАЛОМ приёма, который включён на весь приём ⇒ счёт никогда не рос: все записи живой книги остались с n = 1, coverage 0.0000. Журнал корректно откатывает и счётчик: _bj_put хранит прежнее значение записи
+            elif not (getattr(self, "_bypass_no_fail", False) or getattr(self, "_bypass_replay_mode", False)):  # другой следующий байт — отказ только на СВЕЖИХ данных; реплей (те же байты) и явный no_fail — не отказ: иначе повтор старого домена убивал его же записи
                 _cm = _bypass_conflict()  # режим конфликта
                 if _cm == "trust3" and e[1] >= 3: return  # доверенная запись: чужой байт не учитывается (ни отказом, ни журналом)
                 if getattr(self, "_bj_on", False) and key not in self._bj_fail: self._bj_fail[key] = self.bypass_fail.get(key, 0)  # журнал: прежнее число отказов
@@ -961,7 +964,7 @@ class HagiOptimalLM:
             k5, k3 = data[i - 5:i], data[i - 3:i]  # ключи 5- и 3-байтового
             if _bj: self._bj_put(t5, k5, t5.get(k5)); self._bj_put(t3, k3, t3.get(k3))  # журнал: прежние значения
             put(t5, k5, data[i])  # голос 5-байтового контекста
-            put(t3, k3, data[i])  # голос 3-байтового контекста
+            # голос 3-байтового контекста не пишется: 3-байтовый словарь удалён по A/B (вред 40/40)
             key = data[i - L:i]; e = tl.get(key)  # дальний ключ: одиночный контекст не хранится (память), только повторённый
             if e is not None: put(tl, key, data[i]) if not _bj else (self._bj_put(tl, key, e), put(tl, key, data[i]))  # повтор — голос (журнал: прежняя запись — ДО изменения, e — ссылка на тот же список)
             else: tl[key] = [data[i], 0, False]; self._bj_put(tl, key, None) if _bj else None  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим); журнал — новый ключ
@@ -1075,7 +1078,7 @@ class HagiOptimalLM:
     def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
         """Прибавить к логитам уверенные ответы словарей: позиция t отвечает по байтам t−4..t
         (5-байтовый словарь), иначе по t−2..t (3-байтовый). Строго причинно; вне словаря — 0."""
-        if self.bypass_boost == 0 or getattr(self, "_trunk_mask", False) or not (self.bypass_t5 or self.bypass_t3 or self.bypass_l):  # выключен, маскированный проход ствола (TO-CODE 51) или пуст
+        if self.bypass_boost == 0 or getattr(self, "_trunk_mask", False) or not (self.bypass_t5 or self.bypass_l):  # выключен, маскированный проход ствола (TO-CODE 51) или пуст
             return lg  # без изменений
         boost, t5, t3 = self.bypass_boost, self.bypass_t5, self.bypass_t3  # прибавка и словари (boost < 0 — формула)
         formula = boost < 0  # режим формулы β* (по позиции)
@@ -1108,9 +1111,7 @@ class HagiOptimalLM:
                     kl_ = row[i - BYPASS_L + 1:i + 1]; e = t3l.get(kl_)  # дальний словарь
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый (слабые записи n < MIN не участвуют: A/B — калибровка вниз по одному голосу ВРЕДИТ: old CE 2.00 -> 2.08, worst 0.05 -> 0.35; CE inf на расходящихся прогнозах)
                         rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * self.bypass_rel(e, kl_)); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
-                e = t3.get(k3_)  # запись 3-байтового словаря
-                if e is not None and not e[2] and e[1] >= BYPASS_T3_MIN:  # словарь уверен
-                    rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T3_W); epses.append(1.0 - BYPASS_T3_W * self.bypass_rel(e, k3_))  # цель = 1 − w·c(n)  # вес 3-байтового
+                # 3-байтовый словарь УДАЛЁН: A/B на живой книге (40 доменов, paired): t5+t3 против t5 — +0.264 nat, лучше на 0 из 40; 3-байтовый контекст неоднозначен, с бустом W = 0.65 уверенно ошибается
             if len(_cache) < 1000000: _cache[row] = (cols[_c0:], preds[_c0:], w_[_c0:], epses[_c0:])  # запомнить ответы строки (потолок 1 млн строк: живой приём даёт 3.9 млн строк, hit-rate 72 % при потолке 200 тыс. — TO-CODE 15a)
         if not rows:  # словари нигде не ответили
             return lg  # без изменений
@@ -1439,7 +1440,7 @@ class HagiOptimalLM:
             pne = t.log_softmax(lg.double(), dim=-1).gather(-1, by[..., None])[..., 0].exp()  # вероятность нейрона на верном байте
             psym = t.as_tensor(ps, device=lg.device)  # символьная часть
             return -(mix_w * pne + (1.0 - mix_w) * psym).clamp_min(1e-12).log().mean()  # ошибка смеси
-        self.bypass_fit(data[:cut], no_fail=getattr(self, "_bypass_replay_mode", False) or getattr(self, "_bj_on", False))  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (реплей или приём с журналом: без отказов — опровержение записей старого домена новым не есть забывание; честная рекалибровка — при пересборке словаря по всей книге) (контроль остаётся невидимым)
+        self.bypass_fit(data[:cut], no_fail=getattr(self, "_bypass_replay_mode", False))  # журнал приёма больше не подмешивается в no_fail: откат восстанавливает и счётчики, и dead-флаг (bypass_rollback возвращает всю запись); прежде no_fail при журнале замораживал и успехи, и отказы — словарь не накапливал доказанность и не убивал ошибочные записи  # словари точного обхода — только по ОБУЧАЮЩЕЙ части (реплей или приём с журналом: без отказов — опровержение записей старого домена новым не есть забывание; честная рекалибровка — при пересборке словаря по всей книге) (контроль остаётся невидимым)
         self.spike_off, self.spike_zeros, self.spike_total = True, 0, 0; self._spike_zeros_t = t.zeros((), dtype=t.long, device=self.device)  # спайкинг выключен до последних 20% шагов; счётчики нулей
         for step in range(total_steps):  # по шагам
             self.spike_off = (step < SPIKE_START * total_steps) or SPIKE_OFF  # HAGI_SPIKE_OFF=1 — всегда выключен; иначе: последние 20% шагов — со спайкингом (доводка STE)
