@@ -1857,7 +1857,8 @@ def _fiber_joint_newton(zk: t.Tensor, lg_base: t.Tensor, by: t.Tensor, alpha: t.
         p = t.softmax(lg_base + t.einsum("k,kbtv->btv", alpha, zk), dim=-1)  # вероятности
         Ez = t.einsum("btv,kbtv->k", p, zk)  # суммы ожиданий Σ E_p[z_k] (K,)
         Ey = zk.gather(3, by[None, :, :, None].expand(K, -1, -1, 1)).reshape(K, -1).sum(-1)  # суммы на истине Σ z_k[y]
-        H = t.einsum("btv,ibtv,jbtv->ij", p, zk, zk) - t.ger(Ez, Ez)  # ковариации Σ Cov_p(z_i, z_j) ⪰ 0
+        _Ezi = t.einsum("btv,kbtv->kbt", p, zk)  # ожидания ПО КАЖДОЙ позиции (K,b,t); прежнее Ez сворачивало их в сумму по B·T
+        H = t.einsum("btv,ibtv,jbtv->ij", p, zk, zk) - t.einsum("ibt,jbt->ij", _Ezi, _Ezi)  # Σ_{b,t} Cov_p(z_i, z_j) — сумма внешних произведений ПО КАЖДОЙ позиции; прежнее ger(Ez, Ez) брал произведение сумм по B·T и завышал вычитаемое в B·T раз (гессиан не PSD; P0)
         H = 0.5 * (H + H.T) + (1e-6 * t.diagonal(H).mean().clamp(min=1e-12) + 1e-9) * t.eye(K, dtype=zk.dtype, device=zk.device)  # симметрия + демпфирование
         step = t.linalg.solve(H, Ez - Ey)  # ньютоновский шаг
         step = step * min(1.0, 4.0 / max(float(step.norm()), 1e-12))  # ограничение длины
