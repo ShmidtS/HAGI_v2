@@ -1557,7 +1557,9 @@ class Unified:
             if group and total + int(e["bytes"]) > self.MERGE_TARGET_BYTES: break  # хватает
             group.append((n, e)); total += int(e["bytes"])  # добавить
         if len(group) < 2: return {"status": "SKIP", "reason": "one", "candidates": len(cands)}  # один
-        parts = [n for n, _ in group]; data = b"".join(self._domain_bytes(n, e) for n, e in group)  # имена и байты
+        parts = [n for n, _ in group]  # имена частей
+        _sep = b"\n" * int(self.model.k)  # разделитель длины k: окно не смешивает байты двух доменов
+        data = _sep.join(self._domain_bytes(n, e) for n, e in group)  # байты составного домена со стыками, закрытыми паддингом
         ce_parts = [float(e["ce"]) for _, e in group]; w = _np.asarray([int(e["bytes"]) for _, e in group], dtype=float); w = w / w.sum()  # CE частей и веса (по байтам)
         new = "merged_" + hashlib.sha1(data).hexdigest()[:10]  # имя составного домена
         m = self.model  # модель
