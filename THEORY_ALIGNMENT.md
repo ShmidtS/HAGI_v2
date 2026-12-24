@@ -90,11 +90,11 @@
 | rho_endpoint_scheme_needs_monotone / remainder_point_insufficient_right (остаток на отрезке шага) | `hagi/models/optimal_lm.py::certified_step` | Ρ — максимум по отрезку в шкале η₀ (конец шага и середина, если шаг правее η₀); шаг не правее η_cert |
 | AuditLedger.lean audit_consume_alpha_exact | `hagi/core/memory/audit.py::spend_anytime` | Возвращает (ok, hoeffding_radius) |
 | ALGORITHMS.md §14a anytime-гейт (gate_fixed_radius_unusable) | `hagi/core/memory/audit.py::spend_anytime`, `hagi/selfdev/cycle.py::commit` | AuditLedger и commit-гейт есть; commit дописывает сертифицированные цепочки в processor_netlist.json, логики anytime/δ не содержит; в Unified.ingest явного δ-бюджета нет (ANCHOR_ALPHA 0.05, paired_margin_eb) |
-| Azuma hoeffding_radius | `hagi/core/memory/audit.py::hoeffding_radius` | √(log(2/α)/(2n)) |
+| Azuma hoeffding_radius | `hagi/core/memory/audit.py::hoeffding_radius` | √(log(2/α)/(2n)) — радиус Хёфдинга для среднего n ограниченных слагаемых: любая пара «до/после» в допуске, если разность средних не превышает его. |
 | Concentration concRadius δ n | `hagi/core/memory/audit.py::hoeffding_radius` | Тождественен при δ = α/2 |
 | Concentration pm1-rescale | `hagi/core/memory/audit.py::hoeffding_radius` | Exp(−nη²/2) = exp(−2n(η/2)²) |
 | CertifiedEstimator certified_premise | `hagi/core/memory/audit.py::spend_anytime` | Α-бюджет + радиус в гейтах expert-add; в Unified.ingest не используется (ANCHOR_ALPHA, paired_margin_eb) |
-| BatchCEBudgetGuard empty-batch guard | `hagi/selfdev/unified.py::Unified.ingest` | Порог 4096 Б |
+| BatchCEBudgetGuard empty-batch guard | `hagi/selfdev/unified.py::Unified.ingest` | Порог 4096 Б — кусок короче 4096 байт не обучается (skipped = too_small): сертифицированное разбиение train/holdout невозможно. |
 | AdaptiveCycle.lean (N ≤ C_0/δ) | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/selfdev/unified.py::Unified.GROW_BLOCKS` (0), `hagi/selfdev/unified.py::ADMIT_MEM_COST` (0.1) | Правило «выигрыш − paired_margin_eb − λ_M·mem с правом вето опоры»; GROW_BLOCKS 0 — без потолка; бюджетной формы Σ mem ≤ C₀/δ нет |
 | AdapterGrowth LoRA, GrowTrunkBlock | `hagi/base/trunk_ops.py::LowRankAdapter` | B = 0 — нейтральность на старте РАСХОЖДЕНИЕ ЗАПИСИ (ревизия «в коде», .omc/rev_in_code.md): Пункт: B адаптера = 0 (точное тождество); код: `B = ε·шум`, `_ASYM_EPS=1e-3` (`hagi/base/trunk_ops.py:99, :111`). Действие: переписать пункт — асимметричный старт (Lu–Shin–Su), тождество неточное |
 | Concentration-канон (Hoeffding, Freedman, EmpiricalBernstein, anytime_safe_threshold) | `hagi/core/memory/audit.py::AuditLedger` | Α-spending, непересекающиеся потоки, радиус Хёфдинга, δ-бюджет loop-гейта |
@@ -112,7 +112,7 @@
 | TO-CODE 17n/17o, Ψ₅-потенциал (Ψ₅ = Ψ₄ + λ_R·R) | `hagi/selfdev/unified.py::Psi5Tracker`, `hagi/models/optimal_lm.py::cert_check` | Только запись, решений не меняет (λ_F = λ_m = 0); slack ≤ 0 в 120/291 записях книги |
 | TO-CODE 17t вес KKT-переноса = интерференция | `hagi/selfdev/unified.py::Unified._repair_forgetting` | Форма «вред другим»; переноса k → j нет |
 | TO-CODE 17j GPM-защита по сертифицированному приросту | `hagi/selfdev/unified.py::Unified._gpm_protect_candidates`, `hagi/selfdev/unified.py::_worst_cert` | Harm_clip − radius_clip |
-| TO-CODE 17k проекция всей матрицы шага | `hagi/models/optimal_lm.py::_proj_out`, `hagi/models/optimal_lm.py::_orthonormal_check` | Delta = upd + wd |
+| TO-CODE 17k проекция всей матрицы шага | `hagi/models/optimal_lm.py::_proj_out`, `hagi/models/optimal_lm.py::_orthonormal_check` | Delta = upd + wd — _proj_out проецирует сумму шага и затухания на дополнение GPM-базиса; без базиса — тот же тензор. |
 | TO-CODE 17p RSD мост (sound CertStep, acc_rate_t) | `hagi/models/optimal_lm.py::certified_step`, `hagi/selfdev/unified.py::acc_n` | Только запись (acc_rate, acc_n); RSD-цикла и порога p₀ нет |
 | TO-CODE 18d/18e/18g τ, закон шага, V* | `scripts/seed_common_laws.py::laws`, `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` | Train_optimal возвращает laws через _law — только для записи; lr для Muon из закона не берётся |
 | Клип логитов вывода (побочная находка аудита смеси) | `hagi/models/optimal_lm.py::forward_seq` | Клип относительный (зазор до максимума строки) на итоговых логитах |
