@@ -146,6 +146,7 @@ ETA_ARMIJO = int(os.environ.get("HAGI_ETA_ARMIJO", "0"))  # 1 — вместо �
 ETA_ARMIJO_KS = tuple(float(q) for q in os.environ.get("HAGI_ETA_ARMIJO_KS", "1,2,3").split(","))  # масштабы шага
 ETA_ARMIJO_SIGMA = float(os.environ.get("HAGI_ETA_ARMIJO_SIGMA", "0.8"))  # sigma правила Армихо (0 < sigma < 1)
 CERT_ETA_MULT = float(os.environ.get("HAGI_CERT_ETA_MULT", "2.0"))  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2; по умолчанию 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна). A/B, 8 доменов: сумма gain 0.0250 / 0.0422 / 0.0531 при k = 1 / 2 / 3, приёмов 0 / 1 / 0 (ns_1743: 0.0248 > margin 0.0182 + mem 0.0032, якорь 0.028); вред старым ≤ 0.03. За eta_cert мажоранта не верна — приём держится только на доказанном holdout-гейте  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна); A/B — gain и margin на holdout
+LAW_EVIDENCE_REFUTED = int(os.environ.get("HAGI_LAW_EVIDENCE_REFUTED", "16"))  # столько свидетелей хранится у опровергнутого закона REFUTED: сжатие реестра (3.5 МБ pickle, 72 % unified.pt), на логиты не влияет
 WARM_CLIP_C = float(os.environ.get("HAGI_WARM_CLIP_C", "1.0"))  # априорный клип c радиуса ПРИРОСТА прогрева (TO-CODE 21zo): член 4·c·L/n при 2048 окнах и 61 состоянии — 0.036 при c = 1, 0.0036 при c = 0.1; выбор c решает std(diff) прироста
 ADAPTER_VAL_WINDOWS = int(os.environ.get("HAGI_ADAPTER_VAL", "4096"))  # не более стольких проверочных окон на оценку адаптера (0 — все)
 ADMIT_MEM_COST = float(os.environ.get("HAGI_ARCH_LAMBDA", "0.10"))  # цена памяти при приёме блока роста: нат CE на единицу доли параметров (λ_B в правиле приёма) — ЕДИНАЯ с ценой битов Ψ₄ (HAGI_ARCH_LAMBDA, 659ba5a; TO-CODE 14f: при λ_B = 0.10 гейт gain >= 0.1·δB); прежняя калибровка 1.0 (полезный блок 0.57 ната при доле 0.30) относилась к большим блокам: текущие блоки 6 % параметров дают сертифицированный gain 0.006–0.028 нат против цены 0.061 — рост блоков был недостижим
@@ -3231,7 +3232,10 @@ class Unified:
                        "commit_id": e.get("commit_id"),  # ... идентификатор фиксации ...
                        "shift": e.get("shift"),  # ... сдвиг ...
                        "n_shifts": e.get("n_shifts"),  # ... число сдвигов ...
-                       "evidence": e.get("evidence", []),  # список свидетелей
+                       # список свидетелей; для опровергнутых (REFUTED) — первые LAW_EVIDENCE_REFUTED: 256 свидетелей по ~160 байт контекста давали 41 КБ на запись и 3.5 МБ pickle (72 % unified.pt) при 84 записях, все REFUTED;
+                       # критика переоценивает закон по свидетелям — 16 хватает проверить «ожил», оживший закон проверяется заново на полных данных (P2-21.2)
+                       "evidence": ((e.get("evidence") or [])[:LAW_EVIDENCE_REFUTED] if e.get("verify") == "REFUTED" else e.get("evidence", [])),  # REFUTED — усечённые свидетели, иначе — целиком
+
                        "promote": e.get("promote"), "promote_cert": e.get("promote_cert"), "refute_cert": e.get("refute_cert"), "law_risk_rem": e.get("law_risk_rem"), "law_risk_rem_rule": e.get("law_risk_rem_rule")}  # счётчики подтверждений на новых данных и сертификаты
                       for e in v]  # по записям домена
                 for dom, v in reg.items()}  # по доменам реестра
