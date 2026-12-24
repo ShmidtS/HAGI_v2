@@ -50,6 +50,21 @@ def main() -> None:
     """Выполнять итерации «просмотр -> приём -> ящик сообщений -> семантика -> схемы -> фиксация» до предельного времени.
 
     Аргумент 1: предельное время в минутах (по умолчанию 480)."""
+    # ЗАМОК на книгу: два цикла (ручной запуск и задача HAGI_CycleAuto через start_cycle.ps1) писали одну книгу параллельно —
+    # каждый перезаписывал unified_ledger.json своей версией self.domains; 24.12 затёрто 16 приёмов. Второй экземпляр выходит.
+    _lock = unified.CKPT_DIR / ".cycle.lock"  # файл замка в каталоге книги
+    _acq = lambda: (lambda _fd: (os.write(_fd, str(os.getpid()).encode()), os.close(_fd)))(os.open(str(_lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY))  # создать исключительно и записать PID владельца
+    try:  # занять замок
+        _acq()  # нормально — этот процесс владелец
+    except FileExistsError:  # замок уже есть
+        try: _pid = int(_lock.read_text().strip() or 0)  # PID владельца из замка
+        except Exception: _pid = 0  # нечитаемый замок — как «владелец неизвестен»
+        _alive = False  # владелец жив?
+        if _pid:  # PID известен: спросить систему
+            _tl = __import__("subprocess").run(["tasklist", "/FI", "PID eq %d" % _pid], capture_output=True); _alive = (str(_pid).encode() in (_tl.stdout or b""))  # tasklist перечисляет процесс с этим PID (байты: вывод в cp866, text=True падает на декодировании)
+        if _alive: print("cycle already running: PID %d — выход (два писателя портят книгу)" % _pid, flush=True); return  # не начинать второй цикл
+        _lock.unlink(); _acq()  # владелец умер (обрыв сессии): забрать замок себе
+    import atexit; atexit.register(lambda: _lock.unlink(missing_ok=True))  # снять замок при выходе
     max_minutes = ( float(sys.argv[1]) if len(sys.argv) > 1 else 480.0 )  # предел времени в минутах: аргумент или 480
     deadline = ( time.time() + max_minutes * 60 )  # момент окончания: сейчас + минуты·60 секунд
   # загрузить модель, если файл есть, иначе создать новую
