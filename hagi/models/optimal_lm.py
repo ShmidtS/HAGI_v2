@@ -990,11 +990,11 @@ class HagiOptimalLM:
         t5, tl, L = self.bypass_t5, self.bypass_l, BYPASS_L; out = {"t5": [0, 0, 0], "l": [0, 0, 0]}  # [попаданий, верных, позиций]
         step = max(1, (len(data) - L) // limit)  # шаг, чтобы не более limit проверок
         for i in range(L, len(data), step):  # по позициям
+            out["t5"][2] += 1; out["l"][2] += 1  # позиция (у обоих знаменатель — все проверенные позиции)
+            e = tl.get(data[i - L:i])  # дальний словарь — ПЕРВЫМ (порядок bypass_apply после dc18684; прежде t5 → L занижал попадания дальнего)
+            if e is not None and not e[2] and e[1] >= BYPASS_L_MIN: out["l"][0] += 1; out["l"][1] += int(e[0] == data[i]); continue  # ответил — 5-байтовый не спрашивается
             e = t5.get(data[i - 5:i])  # 5-байтовый
-            if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN: out["t5"][0] += 1; out["t5"][1] += int(e[0] == data[i]); out["t5"][2] += 1; continue  # ответил
-            e = tl.get(data[i - L:i])  # дальний
-            if e is not None and not e[2] and e[1] >= BYPASS_L_MIN: out["l"][0] += 1; out["l"][1] += int(e[0] == data[i])  # ответил
-            out["t5"][2] += 1; out["l"][2] += 1  # позиция
+            if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN: out["t5"][0] += 1; out["t5"][1] += int(e[0] == data[i])  # ответил
         return {"t5_hits": out["t5"][0] / max(out["t5"][2], 1), "t5_acc": out["t5"][1] / max(out["t5"][0], 1), "l_hits": out["l"][0] / max(out["l"][2], 1), "l_acc": out["l"][1] / max(out["l"][0], 1)}  # доли
 
     def bypass_start_mask(self, arr: np.ndarray, seq_len: int, covered_frac: float = 0.8) -> np.ndarray:  # маска стартов окон, НЕ покрытых словарём
