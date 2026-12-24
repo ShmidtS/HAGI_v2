@@ -654,6 +654,12 @@ class Unified:
                 else:  # окон нет (откатанные и подобные)
                     _cnt[why] = _cnt.get(why, 0) + 1  # учесть в счётчике причины
             worst_info["gate_unprotected"] = _cnt  # отчёт: свёртка причин; молчаливый пропуск не скрыт
+        _lone = getattr(self, "_anchor_lone", None)  # одиночный доказанный вред (WORST_LONE): приём не блокирует, но жертва прежде не попадала ни в отчёт, ни в ремонт
+        if _lone and _lone[1]:  # есть домен-жертва
+            _le = self.domains.get(_lone[1]) or {}; _le["lone_harm_hits"] = int(_le.get("lone_harm_hits", 0)) + 1  # сколько приёмов подряд этому домену доказанно вредили
+            worst_info["lone_harm"] = {"name": _lone[1], "drift": round(float(_lone[0]), 4), "hits": _le["lone_harm_hits"]}  # поимённо в отчёт приёма
+            if _le["lone_harm_hits"] >= LONE_HARM_FORGOT and _le.get("ce") is not None and not _le.get("forgotten"):  # вред повторяется — домен теряется
+                _le["forgotten"] = {"acc_ce": round(float(_le["ce"]), 4), "cur_ce": round(float(_le["ce"]) + float(_lone[0]), 4), "why": "lone_harm"}  # кандидат повтора (retry_queue)
             _an = self.domains.get("_anchor_rev") or {}; _tot = max(1, sum(1 for n_ in self.domains if n_.startswith("ns_")))  # запись последнего сброса опор и число доменов книги
             worst_info["gate_protection"] = {"protected_frac": round(sum(1 for n_, e_ in self.domains.items() if isinstance(e_, dict) and e_.get("gate_anchor") is not None and not e_.get("rolled_back")) / _tot, 4),  # доля книги под защитой якорного гейта
                                              "anchor_resets": int(_an.get("resets", 0)), "since_reset": int(_tot - int(_an.get("domains", _tot)))}  # сколько раз сбрасывались опоры и сколько доменов принято с последнего сброса
@@ -1245,6 +1251,7 @@ class Unified:
     WORST_LONE = os.environ.get("HAGI_WORST_LONE", "1") == "1"  # единичный домен с доказанным вредом не блокирует приём: максимум по ~600 доменам без поправки на их число превышает любой допуск (TO-CODE 20q/20ad); блокируют не меньше WORST_MIN_HARM_DOMAINS доменов или катастрофа
     ANCHOR_CAT_PROVEN = os.environ.get("HAGI_ANCHOR_CAT_PROVEN", "1") == "1"  # порог катастрофы якорного гейта — по доказанной доле окон (Хефдинг), а не сырой; 20bi
     ANCHOR_STEP = os.environ.get("HAGI_ANCHOR_STEP", "1") == "1"  # якорный гейт решает по парному приросту ЗА ПРИЁМ на тех же окнах (TO-CODE 20bh); накопленный сдвиг от опоры — только диагностика и приоритет ремонта
+    LONE_HARM_FORGOT = int(os.environ.get("HAGI_LONE_HARM_FORGOT", "2"))  # стольких приёмов с доказанным одиночным вредом (WORST_LONE) достаточно, чтобы считать домен теряемым и поставить его в очередь повтора
     FORGOTTEN_DRIFT = float(os.environ.get("HAGI_FORGOTTEN_DRIFT", "1.5"))  # забытый домен: текущий CE ствола выше приёмного не менее чем на столько (нат; 1.5 выше типичного вклада адаптера ~0.8 — иначе в повтор шли бы все домены)
     FORGOTTEN_MIN_CE = float(os.environ.get("HAGI_FORGOTTEN_MIN_CE", "1.0"))  # ...и текущий CE не ниже этого: иначе домен лишь немного хуже и в повторе не нуждается
     ANCHOR_REANCHOR = int(os.environ.get("HAGI_ANCHOR_REANCHOR", "3"))  # после стольких приёмов с катастрофой от опоры на одном домене его опора переносится на текущую CE (домен признан невосстановимым повтором; один раз); 0 — никогда
