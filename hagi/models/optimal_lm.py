@@ -742,7 +742,8 @@ class HagiOptimalLM:
                 rep = rep + 1 if b == last else 1; last = b  # повторы
                 low = low + 1 if pmax < 1.2 / 256 else 0  # низкая уверенность подряд
                 sentence_low = sentence_low + 1 if (b in (10, 46, 33, 63) and pmax < 0.3) else 0  # конец предложения при неуверенности
-                if soft_stop_at is not None and len(out) >= soft_stop_at and b in (10, 46, 33, 63, 125): break  # мягкий бюджет ask(n): после n байтов остановиться на границе предложения/блока (прежде n игнорировался: ask всегда выдавал 4096 байтов — самозавершение не срабатывало на уверенном повторе)
+                if soft_stop_at is not None and len(out) >= soft_stop_at:  # бюджет ask(n): после n байтов — стоп на границе предложения/блока
+                    if b in (10, 46, 33, 63, 125) or len(out) >= soft_stop_at + max(64, soft_stop_at): break  # на границе — мягко; иначе жёсткий потолок n + max(64, n) (уверенный повтор-мусор без границ прежде давал 4096 байтов)
                 if rep >= 8 or low >= 8 or sentence_low >= 3: break  # модель решила остановиться
         return bytes(out)  # продолжение
 
@@ -2058,7 +2059,7 @@ class MirrorHedgeStreamPredictor:
         out = mix if q is None else (1.0 - self.sem_last) * mix + self.sem_last * q  # смесь с калиброванной долей голоса соседей
         if self.model is not None:  # вклады экспертов в ИТОГОВУЮ вероятность (для честной метки источника, MVP-7): доля w_i·p_i[b] в out[b]
             _parts = [("neural", (1.0 - self.sem_last) * self.weights[0] * p_neu), ("ppm", (1.0 - self.sem_last) * self.weights[1] * p_ctx), ("lzp", (1.0 - self.sem_last) * self.weights[2] * p_lz)] + ([("neighbors", self.sem_last * q)] if q is not None else [])  # эксперты: нейромодель (с точным словарём внутри), PPM, LZP, соседи
-            self.last_attribution = lambda b: {nm: float(v[b] / out[b]) for nm, v in _parts if out[b] > 0}; self.last_exact = bool(getattr(self.st, "exact_answered", False))  # доли (в сумме 1) и флаг точного словаря внутри neural
+            self.last_attribution = lambda b: {"weights": {nm: float(w) for nm, w in zip(("neural", "ppm", "lzp"), self.weights)}, "p": {"neural": float(p_neu[b]), "ppm": float(p_ctx[b]), "lzp": float(p_lz[b])}, "share": {nm: float(v[b] / out[b]) for nm, v in _parts if out[b] > 0}}; self.last_exact = bool(getattr(self.st, "exact_answered", False))  # метка источника (MVP-7): вероятность каждого эксперта на выбранном байте, веса смеси и вклады в итог (в сумме 1)
         return out  # итоговое распределение
 
     @property  # доля позиций с потерей выше клипа
