@@ -5,10 +5,12 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (449)
+## в коде (451)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
+| PLBoundedRegion — у CE-головки нет глобального PL (градиент ограничен, потеря не ограничена); PL верен лишь в ограниченной области | `unified.py::_maybe_grow` (шаг_certified: η* = −4·Σa/ΣR² из мажоризатора) | Код на PL не опирается: рост идёт по диапазонной десцент-лемме (ceOneHot_alongNext_le) с проверкой парного выигрыша; PL как гарантия для softmax-головки не цитируется. P2-26 закрыт теорией: «только документация». |
+| GrowthByData — рост по данным: длинный домен с выигрышем даёт линейный рост, короткий — остановку | `hagi/base/trunk_ops.py::paired_gain_lcb`, `unified.py::_maybe_grow` | Правило допуска: блок добавляется, когда EB-радиус меньше запаса (выигрыш − цена блока); на живой книге рост блоков выключен — носитель правила есть, события роста нет. |
 | Probability/ZeroFailureCert.few_failures_cert (порог при k отказах: ln((k+1)·n^k/δ)/τ ≤ n−k) — верхняя граница, не точный Clopper–Pearson | `hagi/models/optimal_lm.py::HagiOptimalLM.bypass_rel` (при f = 0 — δ^(1/n), при отказах — точная нижняя Clopper–Pearson граница `_cp_lower_success`), `bypass_apply` (цель уверенности ε = 1 − w·c(n)) | Надёжность записи — точный Clopper–Pearson (`bypass_rel`), код точнее теоремы. BYPASS_T5_MIN = 3, BYPASS_DELTA = 0.05 — A/B нечувствительны в пределах 2…8 и 0.01…0.5 |
 | Data/NandComplete.ExactBypass / BypassMinK (точный словарь отвечает после MIN одинаковых наблюдений; ZeroFailureCert.zero_failure_count: n успехов без отказа ⇒ надёжность δ^(1/n); few_failures_cert при k отказах) | `hagi/models/optimal_lm.py::_trie_put`, `bypass_fit`, `bypass_journal_start`, `bypass_rollback`, `bypass_apply` | Словарь жив: успехи и отказы считаются только на свежих данных (не в реплее и не при no_fail); `bypass_rollback` восстанавливает `bypass_fail` по `_bj_fail`; откат точный. Реплей ×5 нейтрален |
 | AdapterGrowth.adapter_per_task_sound (волокно на замороженном носителе — нулевое забывание) — число шагов Адама волокна: primes PRIORITY-FIXES P2-16 (пик между 30 и 120, зависит от lr) | `hagi/selfdev/unified.py::Unified.FIBER_STEPS` (90) | FIBER_STEPS = 90 (HAGI_FIBER_STEPS). 60/90/120 дают одинаковый CE, 120 вреден по дрейфу третьего домена (0.56 против 0.17) |
