@@ -807,7 +807,7 @@ class HagiOptimalLM:
             self.bypass_boost = bb; self._trunk_mask = tm  # вернуть ПРЕЖНИЕ значения (маска шага — режим шага, TO-CODE 79)
         if bb == 0 or not (self.bypass_t5 or self.bypass_l):  # словаря нет
             return lg_trunk, lg_trunk  # одно и то же
-        return lg_trunk, lg_trunk + self.bypass_apply(ctx[:, -5:], t.zeros((ctx.shape[0], min(5, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device))[:, -1]  # ствол и ствол + прибавка словаря
+        return lg_trunk, lg_trunk + self.bypass_apply(ctx[:, -BYPASS_L:], t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device))[:, -1]  # ствол и ствол + прибавка словаря
 
     def logits(self, ctx: t.Tensor) -> t.Tensor:  # логиты следующего байта (B, 256) с адаптером, если задан
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
