@@ -2592,7 +2592,7 @@ class Unified:
         unprotected: list = []  # домены, которых проверка по опоре НЕ защищает (сообщается в отчёт, а не пропускается молча)
         _cat: list = []  # диагностика Катони по доменам с опорой: (дрейф, число окон, сумма квадратов отклонений, радиус решения)
         _paired: list = []  # диагностика парной опоры: (домен, окна, дрейф, парный радиус, СКО разности)
-        _n_st = (self.WORST_GATE_BONF or sum(1 for j, n_j in enumerate(names) if (self.domains.get(n_j) or {}).get("gate_anchor") is not None and j + 1 < len(bounds) and int(bounds[j + 1]) - int(bounds[j]) >= self.ANCHOR_MIN_WINDOWS))  # число проверяемых доменов: бюджет delta/_n_st на каждый (delta_budget_scaled)
+        _n_st = max(self.WORST_GATE_BONF, sum(1 for j, n_j in enumerate(names) if (self.domains.get(n_j) or {}).get("gate_anchor") is not None and j + 1 < len(bounds) and int(bounds[j + 1]) - int(bounds[j]) >= self.ANCHOR_MIN_WINDOWS))  # Бонферрони по ЧИСЛУ проверок: K = max(16, m); прежде K = 16 при m доменах давало уровень m·α/K вместо α (EmpiricalBernstein.union_bound_undercounted)  # число проверяемых доменов: бюджет delta/_n_st на каждый (delta_budget_scaled)
         for i, nm in enumerate(names):  # по доменам вектора
             anchor = (self.domains.get(nm) or {}).get("gate_anchor")  # опора домена
             if anchor is None or i + 1 >= len(bounds):  # опоры нет
@@ -2666,7 +2666,7 @@ class Unified:
         if _cat and self.ANCHOR_RADIUS:  # домены с опорой есть и гейт по радиусу включён
             _N = sum(c[1] for c in _cat)  # всего окон
             _s2 = sum(c[2] for c in _cat) / max(1, _N - len(_cat))  # дисперсия отклонения от опоры по всем окнам книги
-            _K = max(1, self.WORST_GATE_BONF or len(_cat))  # число проверок (Бонферрони)
+            _K = max(self.WORST_GATE_BONF, len(_cat), 1)  # число проверок (Бонферрони): не меньше числа сравниваемых доменов (union_bound_undercounted)
             _sig_up = _s2 * (1.0 + 2.0 / max(1, _N) ** 0.5)  # верхняя оценка дисперсии с запасом 1 + 2/√N
             _r_cat = [(_sig_up * 2.0 * float(np.log(_K / 0.05)) / c[1]) ** 0.5 for c in _cat]  # радиус Катони на домен: σ_upper·√(2·ln(K/α)/n)
             _flag = [(round(c[0], 4), c[1]) for c, r in zip(_cat, _r_cat) if c[0] - r > self.WORST_TOL_ROLLBACK]  # домены, которые Катони пометил бы
@@ -2820,7 +2820,7 @@ class Unified:
         v_pre, b_pre, n_pre = pre_layout  # вектор «до», границы и имена доменов
         a, b = int(b_pre[n_pre.index(_nm)]), int(b_pre[n_pre.index(_nm) + 1])  # срез окон наихудшего домена
         _d = v_pre[a:b] - v_post[a:b]  # разность CE окон наихудшего домена (до − после)
-        _n_st = (min(len(n_pre), self.WORST_GATE_BONF) if self.WORST_GATE_BONF else len(n_pre))  # число кандидатов в поправке Бонферрони
+        _n_st = (max(self.WORST_GATE_BONF, len(n_pre)) if self.WORST_GATE_BONF else len(n_pre))  # Бонферрони: K = max(16, m) — прежний min(16, m) занижал радиус при m > 16 (union_bound_undercounted)  # число кандидатов в поправке Бонферрони
         # Радиус шума разности — эмпирический Бернстайн с поправкой Бонферрони;
         # эвристика без возвращения удалена: выборочная дисперсия и подряд идущие окна не дают сертификата.
         radius = paired_margin_eb(_d, n_states=_n_st, delta=0.05)  # радиус шума разности
