@@ -529,7 +529,7 @@
 | TO-CODE 20f Taylor-2 p₂(s) | `hagi/models/optimal_lm.py::muon_orth` | muon_orth нормирует по Фробениусу; s_max-нормировки нет; A/B на обучении не делался |
 | 20be/20bf раскладки ремонта sqrt и wf | `hagi/selfdev/unified.py::Unified.REPAIR_SHARE` (wf) | раскладки sqrt и wf на 4 доменах дают одинаковый исход; дефолт wf |
 | Рост 3 → 4 блоков | `hagi/selfdev/unified.py::Unified.GROW_BLOCKS` (0) | потолка блоков нет; максимум blocks в книге 11 |
-| Окупаемость роста параметров (potential_reject_no_certificate) | `hagi/selfdev/unified.py::Unified._maybe_grow` | 43 принятых с params: < 1M n = 37, median l_new 0.547; ≥ 1M n = 6, median 1.133; corr l_new~params 0.295, l_new~tail_ce 0.59; A/B не проводился |
+| Окупаемость роста параметров (potential_reject_no_certificate) | `hagi/selfdev/unified.py::Unified._maybe_grow` | На живой книге роста параметров нет: 226 приёмов при params = 22 250, widen_tried 0 — носителя для A/B нет. Прежнее наблюдение (книга 1883 домена): < 1M params — median l_new 0.547, ≥ 1M — 1.133, corr l_new~params 0.295, l_new~tail_ce 0.59. |
 | §3.9 certified step (ре-верификация) | `hagi/models/optimal_lm.py::certified_step` | «CE 5.52 → 4.66, cert 0.43»: в книге psi5 ce_ref median %.3f → %.3f, поля cert нет (числа — в ta2/remeas) |
 | Venn 64/64 (ре-верификация) | `hagi/core/synthesis/venv_anf.py` (assert anf_checks == 64 — вне живого пути) | «Venn 64/64 после консолидации»: счётчиков Venn в книге нет |
 | ANF 98/98 (ре-верификация) | `hagi/data/skill_engine.py::ProofCarryingANFLearner` | «ANF 98/98»: нет теста с 98, поля в книге нет |
