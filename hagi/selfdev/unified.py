@@ -658,7 +658,7 @@ class Unified:
         if _lone and _lone[1]:  # есть домен-жертва
             _le = self.domains.get(_lone[1]) or {}; _le["lone_harm_hits"] = int(_le.get("lone_harm_hits", 0)) + 1  # сколько приёмов подряд этому домену доказанно вредили
             worst_info["lone_harm"] = {"name": _lone[1], "drift": round(float(_lone[0]), 4), "hits": _le["lone_harm_hits"]}  # поимённо в отчёт приёма
-            if _le["lone_harm_hits"] >= LONE_HARM_FORGOT and _le.get("ce") is not None and not _le.get("forgotten"):  # вред повторяется — домен теряется
+            if _le["lone_harm_hits"] >= self.LONE_HARM_FORGOT and _le.get("ce") is not None and not _le.get("forgotten"):  # вред повторяется — домен теряется
                 _le["forgotten"] = {"acc_ce": round(float(_le["ce"]), 4), "cur_ce": round(float(_le["ce"]) + float(_lone[0]), 4), "why": "lone_harm"}  # кандидат повтора (retry_queue)
             _an = self.domains.get("_anchor_rev") or {}; _tot = max(1, sum(1 for n_ in self.domains if n_.startswith("ns_")))  # запись последнего сброса опор и число доменов книги
             worst_info["gate_protection"] = {"protected_frac": round(sum(1 for n_, e_ in self.domains.items() if isinstance(e_, dict) and e_.get("gate_anchor") is not None and not e_.get("rolled_back")) / _tot, 4),  # доля книги под защитой якорного гейта
