@@ -3111,9 +3111,10 @@ class Unified:
     # ---- вывод ----
 
     def ask(self, prompt: str, n: int = 400,  # ответ на prompt: до n новых байтов
-            domain: str | None = None) -> str:  # домен, чей адаптер может примениться
+            domain: str | None = None, explain: bool = False):  # домен, чей адаптер может примениться
         with self._DomainScope(self, domain):  # с адаптером домена, прошедшим живой гейт
-            r = self.model.generate_stream(prompt, max_bytes=max(n, 4096))  # модель сама решает, сколько отвечать (самозавершение по её уверенности); ВЕСЬ prompt читается через перенос состояния; n — лишь нижняя граница потолка безопасности
+            _ex = ([] if explain else None); r = self.model.generate_stream(prompt, max_bytes=max(n, 4096), explain=_ex, soft_stop_at=n)  # модель сама решает, сколько отвечать (самозавершение по её уверенности); ВЕСЬ prompt читается через перенос состояния; n — лишь нижняя граница потолка безопасности
+        if explain: return (bytes(r).decode("utf-8", errors="replace").strip(), _ex)  # (текст, метки источников по байтам) — честное различение нейро/PPM/LZP/точный словарь (MVP-7)
         return bytes(r).decode("utf-8", errors="replace").strip()  # байтовая модель: декодироватьом
 
     def ask_auto(self, prompt: str, max_bytes: int = 4096,  # ответ длиной, которую выбирает сама модель

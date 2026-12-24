@@ -711,7 +711,7 @@ class HagiOptimalLM:
         Позиция i даёт предсказание байта i+1 по ctx[:, :i+1]."""
         return self.forward_seq(ctx)  # forward_seq причинный: позиция i видит только ctx[:, :i+1]
 
-    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None, sym_mix=None):  # потоковая генерация (chunk, sym_mix — совместимость сигнатуры, не используются)
+    def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None, sym_mix=None, explain: list | None = None, soft_stop_at: int | None = None):  # потоковая генерация (chunk, sym_mix — совместимость сигнатуры, не используются)
         """Модель сама решает, сколько читать и сколько отвечать.
         Читать: ВЕСЬ prompt прогоняется смешанным предиктором (Mirror-Hedge: модель + PPM 0..4 + LZP; состояние
         модели — StreamState с CUDA-graph), контекст не ограничен окном k: состояние несёт всё прочитанное.
@@ -737,10 +737,12 @@ class HagiOptimalLM:
                 pr = t.softmax(t.as_tensor(q, dtype=t.float64, device=self.device).log() / float(max(temp, 1e-3)), dim=-1)  # по температуре
                 b = int(pr.argmax()) if temp <= 1e-6 else int(t.multinomial(pr, 1, generator=g))  # выбрать
                 pmax = float(pr[b]); prd.update(b)  # уверенность; предиктор учится сгенерированному байту
+                if explain is not None: explain.append({"byte": b, "pmax": pmax, "sources": prd.last_attribution(b), "exact_dict": bool(prd.last_exact)})  # метка источника байта (MVP-7): доли экспертов в итоговой вероятности и флаг точного словаря
                 out.append(b)  # добавить
                 rep = rep + 1 if b == last else 1; last = b  # повторы
                 low = low + 1 if pmax < 1.2 / 256 else 0  # низкая уверенность подряд
                 sentence_low = sentence_low + 1 if (b in (10, 46, 33, 63) and pmax < 0.3) else 0  # конец предложения при неуверенности
+                if soft_stop_at is not None and len(out) >= soft_stop_at and b in (10, 46, 33, 63, 125): break  # мягкий бюджет ask(n): после n байтов остановиться на границе предложения/блока (прежде n игнорировался: ask всегда выдавал 4096 байтов — самозавершение не срабатывало на уверенном повторе)
                 if rep >= 8 or low >= 8 or sentence_low >= 3: break  # модель решила остановиться
         return bytes(out)  # продолжение
 
@@ -1134,6 +1136,7 @@ class HagiOptimalLM:
                 vals = _add.tolist()  # применяемая прибавка по позициям
         delta = t.zeros_like(lg)  # прибавка — тензор той же формы
         delta[rows, cols, preds] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # записать прибавки
+        if rows: self._bypass_last = int(cols[-1] == (xs.shape[1] - 1))  # точный словарь ответил на последней позиции входа (0/1) — метка источника для генерации (MVP-7); на логиты не влияет
         return lg + delta  # логиты с обходом
 
     def _spike(self, hn: t.Tensor) -> t.Tensor:  # нормированный вход SwiGLU (B, T, d)
@@ -2052,7 +2055,11 @@ class MirrorHedgeStreamPredictor:
         self._sem_model_top = None  # выбор нейромодели (для калибровки)
         if q is not None:  # позиция предсказана с голосом
             srt = np.sort(p_neu)[-2:]; self._sem_model_top = int(p_neu.argmax()) if float(srt[1] - srt[0]) >= self._sem_gap else -1  # при ничьей — не считается угаданным
-        return mix if q is None else (1.0 - self.sem_last) * mix + self.sem_last * q  # смесь с калиброванной долей голоса
+        out = mix if q is None else (1.0 - self.sem_last) * mix + self.sem_last * q  # смесь с калиброванной долей голоса соседей
+        if self.model is not None:  # вклады экспертов в ИТОГОВУЮ вероятность (для честной метки источника, MVP-7): доля w_i·p_i[b] в out[b]
+            _parts = [("neural", (1.0 - self.sem_last) * self.weights[0] * p_neu), ("ppm", (1.0 - self.sem_last) * self.weights[1] * p_ctx), ("lzp", (1.0 - self.sem_last) * self.weights[2] * p_lz)] + ([("neighbors", self.sem_last * q)] if q is not None else [])  # эксперты: нейромодель (с точным словарём внутри), PPM, LZP, соседи
+            self.last_attribution = lambda b: {nm: float(v[b] / out[b]) for nm, v in _parts if out[b] > 0}; self.last_exact = bool(getattr(self.st, "exact_answered", False))  # доли (в сумме 1) и флаг точного словаря внутри neural
+        return out  # итоговое распределение
 
     @property  # доля позиций с потерей выше клипа
     def clip_rate(self) -> float:  # 0, если позиций не было
@@ -2237,7 +2244,7 @@ class StreamState:
         self.h_buf = f(2, d)  # скрытые для короткой свёртки: [-2], [-1]
         self.h_prev = f(d)  # скрытое предыдущего шага (гейт границ)
         self.x_prev = 0  # предыдущий байт (для хэша биграмм)
-        self.hist = bytearray()  # последние 5 байтов истории (для словарей точного обхода)
+        self.hist = bytearray()  # последние max(16, BYPASS_L) = 24 байта истории (дальнему словарю нужен ключ 24; до dc18684 хранил 5 — был слеп) (для словарей точного обхода)
         self.S1 = f(H, hd, hd)  # состояние GDN уровня 1
         self.S2 = f(H, hd, hd)  # состояние GDN уровня 2
         self.n = 0  # число шагов
@@ -2308,6 +2315,7 @@ class StreamState:
                 lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,))
             if m.bypass_boost != 0:  # включён  # точный обход включён — как в forward_seq (по последним 5 байтам истории)
                 lg = lg + m.bypass_apply(t.as_tensor(list(self.hist), dtype=t.long, device=h_out.device)[None], t.zeros((1, len(self.hist), 256), device=h_out.device))[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция (1, 1, 256)
+                self.exact_answered = bool(getattr(m, "_bypass_last", 0)) if m.bypass_boost != 0 else False  # точный словарь ответил на этой позиции (MVP-7)
         self.n += 1  # счётчик шагов
         return lg  # логиты следующего байта
 
