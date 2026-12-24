@@ -384,7 +384,8 @@ class Unified:
         if _dup is not None:  # байты уже в книге
             return {"source": source, "bytes": len(data), "new": False, "skipped": "duplicate", "duplicate_of": _dup}  # итог без обучения и без записи
         _first = not self.domains  # первый домен книги (до регистрации записи)
-        is_new = (self.domains.get(source) or {}).get("sha") != sha  # данные новые: прежний отпечаток отличается (СЧИТАТЬ ДО setdefault: тот создаёт запись с тем же sha, и новый домен всегда получал is_new=False — bypass_stat не писался ни разу в 208 приёмов)
+        _pe = self.domains.get(source) or {}  # прежняя запись домена (до setdefault)
+        is_new = _pe.get("sha") != sha or _pe.get("ce") is None  # данные новые: иной отпечаток ЛИБО домен ещё не обучен (ce is None). Признака по sha недостаточно: скан domains/*.bin и повторный load регистрируют домен с тем же sha ДО приёма, и bypass_stat не писался (0 из 213 приёмов)
         entry = self.domains.setdefault(source, {"sha": sha, "bytes": 0, "ce": None})  # запись домена; нового — создать с этими полями
         if is_new: entry["bypass_stat"] = (self.model.bypass_stat(data) if hasattr(self.model, "bypass_stat") else None)  # честная проверка словарей на новых данных ДО их обучения (доля попаданий, точность)
         entry["sha"], entry["bytes"] = sha, len(data)  # обновить отпечаток и число байт
