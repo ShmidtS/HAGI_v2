@@ -1712,6 +1712,7 @@ class Unified:
                 if worst is None or r < worst[1]:  # минимум
                     worst = (nm, r)  # самый насыщенный
         for q in m.params(): q.grad = None  # градиенты пробы не нужны обучению
+        self._rho_worst = {"name": (worst[0] if worst else None), "min": (float(worst[1]) if worst else None), "rho": (None if tot <= 0 else free / tot)}  # минимум насыщения ЧИСЛОМ: прежде вычислялся и выбрасывался (P1-2: агрегат rho смешивает «насколько заблокирован вес» с «насколько велик его градиент» и может скрыть полностью замороженный вес)
         return (None if tot <= 0 else free / tot), (worst[0] if worst else None)  # доля вне защиты и самый насыщенный вес
 
     def _snapshot_wide(self) -> dict:  # снимок структур ширины ствола (банк адаптеров, волокна доменов, базисы GPM, dim) до grow_width_optimal
