@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (451)
+## в коде (450)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -179,7 +179,7 @@
 | Позиции пар в потоке (стратификация invent_multi) | `hagi/invent/invention_multi.py` | Символьная половина: стратификация позиций пар в потоке |
 | FunctionPreservingGrowth (identity-блок, Wo = 0) | `hagi/models/optimal_lm.py::grow_depth`, `hagi/selfdev/unified.py::Unified._maybe_grow` | Блок роста: W_down = ε·шум, W_up = 0.06·шум (GROW_EPS 0.001); выход не меняется. zero_factor_identity, frozen_when_other_zero, active_factor_moves: SwiGLU-блок обнуляется любым из нулей; при GROW_EPS > 0 код обнуляет W_up (Lu–Shin–Su: обучается W_up, dL/dW_down = 0), при GROW_EPS = 0 — W_down. Docstring grow_depth приведён к факту (P2-32); FirstLayerGrad к SwiGLU-блоку неприменим — он доказан для relu-блока lm.py. |
 | AdamDirection.lean (шаг Адама не безусловный спуск) | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/models/optimal_lm.py::MUON_LR_THEOREM` (1) | Клип шага lr ← c_eff/L̂ и cert_check muon.lr_in_theorem; лучший снимок по holdout в train_optimal |
-| NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved) | `hagi/selfdev/unified.py::Unified._maybe_widen`, `hagi/models/optimal_lm.py::grow_width` | Расширение ширины с масштабированием rms_eps d0/d1; HNetByteLM.grow_width в коде отсутствует (rg: 0) |
+NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | `hagi/selfdev/unified.py::Unified._maybe_widen`, `hagi/models/optimal_lm.py::grow_width` | Расширение ширины с масштабированием rms_eps d0/d1; HNetByteLM.grow_width в коде отсутствует (rg: 0). WidthGrowGate (widen_keep_iff, widen_rollback_iff, widen_keep_strict_increase, widen_keep_reaches_min, widen_rollback_of_no_increase): расширение сохраняется только при строгом росте rhoFree (GPMFreeRatio), иначе полная реставрация; пустых принятий нет, кроме пограничного widen_keep_at_eq_eps_zero (eps = 0, rho ≥ rmin). |
 | TO-CODE 17q SVD_r(PMI) по построчному критерию | `hagi/models/optimal_lm.py`, `scripts/bigram_skip_audit.py::pmi_rowwise` | Ранг скипа берётся из bigram_skip_audit.json в каталоге книги HAGI_CKPT_DIR (DERIVED) |
 | TO-CODE 19g tail_energy при усечении базиса | `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/base/gpu.py` | Update_gpm_bases читает LAST_TAIL_ENERGY (ставит consolidate_subspace); при отсутствии — «GPM protect: усечение…» не печатается; tail_energy = Σ S[k_new:]²/Σ S² при обрезке не считается |
 | Data/AnfTransform | `hagi/data/skill_engine.py`, `hagi/core/synthesis/venv_anf.py::anf_transform` | ANF: mobius, ProofCarryingANFLearner, anf_transform — hagi/data/skill_engine.py, venv_anf.py; символьная половина, HAGI_SYMBOLIC по умолчанию «1» |
