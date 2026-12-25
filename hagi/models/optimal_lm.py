@@ -260,6 +260,7 @@ MUON_KAPPA_L = float(os.environ.get("HAGI_MUON_KAPPA_L", "2.0"))  # запас �
 MUON_SECANT_SPAN = int(__import__("os").environ.get("MUON_SECANT_SPAN", "50"))  # расстояние точек секущей L̂ в шагах (секущая соседних шагов — шум батча, не гладкость); 1 — соседние
 DUAL_TRUST = os.environ.get("HAGI_DUAL_TRUST", "0") == "1"  # DualTrust-демпфер нормы буфера момента (CeLedgerRel.dual_trust_damp_l1, dual_trust_beta_bound_l1; A/B — default по замеру)
 DUAL_TRUST_LAM = float(os.environ.get("HAGI_DUAL_TRUST_LAM", "1.0"))  # λ полной цели E + λ·‖буфер‖₁ (в теореме λ = 1)
+MUON_GUARD = int(os.environ.get("HAGI_MUON_GUARD", "1"))  # пропуск матричного шага Muon при ⟨g, upd⟩ ≤ 0 (посылка hd теорем storm_step_dir, MuonDual; прежде — только счётчик upd_flip)
 CAUTIOUS = int(os.environ.get("HAGI_CAUTIOUS", "0"))  # 1 — занулять компоненты шага против градиента (CautiousOptimizer; A/B)
 LR_DECAY = os.environ.get("HAGI_LR_DECAY", "linear")  # расписание шага после разогрева: cosine | linear (TO-CODE 18b: линейное затухание хуже-случайно оптимально, вариационный член <= 2T/(T+1); Defazio et al. 2310.07831)
 MUON_LR_THEOREM = int(os.environ.get("HAGI_MUON_LR_THEOREM", "1"))  # клип шага Muon по теореме lr·21·L ≤ ‖G‖+ε (MuonEpsGain.muon_direction_descent); 0 — только запись cert_check (A/B)
@@ -499,6 +500,8 @@ class HybridMuonAdamW:
                 _gu = float((upd * g).sum())  # ⟨g, upd⟩: посылка hd (⟨g, d⟩ ≥ 0) теоремы storm_step_dir
                 if _gu <= 0.0:  # шаг против градиента
                     self.upd_flip = getattr(self, "upd_flip", 0) + 1  # счётчик матриц-шагов с ⟨g, upd⟩ ≤ 0 (диагностика всегда)
+                    if MUON_GUARD:  # посылка hd (⟨g, d⟩ ≥ 0) теорем storm_step_dir / MuonDual: шаг матрицы против градиента не выполняется (прежде — только счётчик)
+                        continue  # эта матрица шага не получает
                 self._gu_n = getattr(self, "_gu_n", 0) + 1  # всего матриц-шагов
                 W = p.float()  # веса
                 delta = upd + (self.wd * W if self.wd > 0 else 0.0)  # шаг + затухание: ОДНА проекция линейной комбинации — decay проецируется (wd_proj_preserves: непроецируемый decay масштабирует защищённые строки и рушит память GPM); Armijo ниже — по фактическому gain Δ (TO-CODE 81 п.1) + wd·P(W)) (WeightDecay: не трогает защищённое); прежде две проекции — профиль: _proj_out 1.08 млн вызовов = 108 с/ingest

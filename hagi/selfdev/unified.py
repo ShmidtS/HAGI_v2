@@ -1119,7 +1119,7 @@ class Unified:
         # порог НЕ глушит адаптер: 107 HOLD / 4 GROW потому, что медианный выигрыш всего 0.0021 нат (75 % 0.0077, max 0.184),
         # > радиуса + 0.005 лишь в 3 из 111 — выигрыш низкорангового адаптера реально мал.
         _vi = np.arange(cut, n)  # все проверочные позиции
-        val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[np.linspace(0, len(_vi) - 1, ADAPTER_VAL_WINDOWS, dtype=int)])  # равномерная выборка проверочных окон
+        val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # шаг ≥ k: окна не перекрываются, разности независимы (посылка indep_threshold EB-радиуса); прежний linspace давал шаг < k и занижал радиус
         before = self._adapter_val_ce(LowRankAdapter(bank.d, 1), *val)  # базовая CE: адаптер ранга 1 без обучения (B = 0, тождество)
         best, report = None, {"status": "HOLD", "baseline_ce": float(before.mean()),  # лучший кандидат и итог: статус HOLD, средняя базовая CE ...
                               "attempts": []}  # ... и пустой список попыток
@@ -2261,7 +2261,7 @@ class Unified:
         from hagi.base.trunk_ops import LowRankAdapter as _LRA  # адаптер ранга 1 без обучения — тождество (ствол)
         if not (rolled_back and (entry.get("adapter") or {}).get("status") == "GROW" and getattr(self, "adapter_bank", None) is not None and source in self.adapter_bank._adapters):  # ствол не откатан или волокно не сертифицировало выигрыш
             return None  # волокно не участвует
-        _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi[np.linspace(0, len(_vi) - 1, min(len(_vi), ADAPTER_VAL_WINDOWS), dtype=int)])  # окна домена
+        _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi if len(_vi) <= ADAPTER_VAL_WINDOWS else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # шаг ≥ k: окна не перекрываются, разности независимы (посылка indep_threshold; прежний linspace давал шаг < k и занижал радиус)  # окна домена
         from hagi.base.trunk_ops import paired_margin_eb  # парная EB-граница (как в trunk-гейте)
         _v_ad = self._adapter_val_ce(self.adapter_bank._adapters[source], *_val); _v_tr = self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val)  # CE по окнам: с волокном и ствола
         _d = _v_tr - _v_ad; _ce_ad, _ce_tr = float(_v_ad.mean()), float(_v_tr.mean())  # парная разность (> 0 — волокно лучше) и средние

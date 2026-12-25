@@ -495,7 +495,7 @@ def promote_hold_laws(u: Any, data: bytes, max_positions: int = 40000) -> dict[s
             # Статус остаётся PARTIAL_LAW (область — один домен, не вся вселенная); правило фиксирует, откуда взята точность.
             if len(data) <= max_positions and pm["f"] == 0 and pm["n"] >= LAW_REFUTE_MIN and entry.get("verify") != "PROVEN_EXACT":  # вся область просканирована, отказов нет, наблюдений достаточно — точный закон области
                 entry["law_risk_rem"] = 0.0; entry["law_risk_rem_rule"] = "WholeDomain.exact"; entry["whole_domain_exact"] = True  # точный закон на всей наблюдённой области
-                pm["n"] = max(int(pm["n"]), n_need); pm["f"] = 0  # успехи на всей области засчитываются как полный сертификат
+                pm["whole_domain"] = True  # точность на всём домене — метка области, а не повышение: успехи не дорисовываются до n_need (ZeroFailureCert считает РЕАЛЬНЫЕ наблюдения; дорисовка повышала закон до PROVEN_EXACT на несуществующих успехах)
             # Остаток риска ЗАКОНА (статистическая граница, не бюджет шага processor.risk_rem): нижняя Clopper–Pearson граница точности на новых данных;
             # при нуле отказов — 1 − δ^(1/n) (ZeroFailureCert), при отказах — 1 − нижняя граница успеха. HOLD держит рискRem > 0.
             try:  # граница может не посчитаться (нет scipy)
