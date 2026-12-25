@@ -1557,6 +1557,7 @@ class Unified:
         Адаптеры частей сохраняются в записи (merged_from); байты частей удаляются, .bak остаётся."""
         import numpy as _np  # массивы
         from hagi.base.trunk_ops import paired_margin_eb  #радиус
+        split = self._split_bad_merges()  # откат слитых доменов по факту: составной устойчиво хуже сертификата — расщепить
         cands = [(n, e) for n, e in self.domains.items() if isinstance(e, dict) and not e.get("rolled_back") and 0 < int(e.get("bytes") or 0) <= self.MERGE_MAX_BYTES and e.get("ce") is not None and (CKPT_DIR / "domains" / f"{n}.bin").exists()]  # кандидаты
         if len(cands) < 2:  # нечего объединять
             return {"status": "SKIP", "reason": "few", "candidates": len(cands)}  # отказ
@@ -1588,13 +1589,43 @@ class Unified:
         if not ok: return rec  # не объединять
         # применить: файл, запись (опора = свежий вектор), удалить части
         self.write_domain(new, data)  # байты (диск + кэш)
-        entry = {"sha": _sha(data), "bytes": total, "ce": ce_new, "rolled_back": False, "weights": "merged", "tail_ce": ce_new, "gate_anchor": ce_new, "gate_anchor_vec": [float(x) for x in vec], "merged_from": [{"name": n, "bytes": int(e["bytes"]), "ce": float(e["ce"]), "adapter": e.get("adapter"), "trained_at": e.get("trained_at")} for n, e in group], "trained_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # запись с сохранением адаптеров частей
+        entry = {"sha": _sha(data), "bytes": total, "ce": ce_new, "rolled_back": False, "weights": "merged", "tail_ce": ce_new, "gate_anchor": ce_new, "gate_anchor_vec": [float(x) for x in vec], "merged_from": [{"name": n, "bytes": int(e["bytes"]), "ce": float(e["ce"]), "adapter": e.get("adapter"), "trained_at": e.get("trained_at")} for n, e in group], "merge_ref": {"ce": ce_ref, "rad": rad, "merge_bad": 0}, "merge_entries": {n: json.loads(json.dumps(e, default=str)) for n, e in group}, "trained_at": time.strftime("%Y-%m-%d %H:%M:%S")}  # запись с сохранением адаптеров частей
         self.domains[new] = entry  # добавить
         for n, _ in group:  # удалить части
             type(self).drop_domain(n); (CKPT_DIR / "domains" / f"{n}.bin").rename(CKPT_DIR / "domains" / f"{n}.bin.merged")  # переименовать (обратимо)
             self.domains.pop(n, None)  # из книги
         self._last_vec = None  # раскладка изменилась
         return rec  # итог
+
+    def _split_bad_merges(self, tol: float = 0.25, strikes: int = 2) -> dict:  # tol — запас на дрейф ствола, strikes — нарушений подряд
+        """Откат слияния по факту (единственная структурная операция, не имевшая обратного пути). Сертификат слияния —
+        |ce_new − ce_ref| ≤ rad на сетке составного домена; радиус описывает разброс ЧАСТЕЙ, неопределённость ce_new (стыки,
+        другая сетка) в него не входит, поэтому сертификат мог пройти ложно. Здесь составной домен переизмеряется на приёме
+        (той же сеткой): если CE устойчиво выше ce_ref + rad (tol — запас на дрейф ствола, strikes — число подряд), он
+        расщепляется: части возвращаются из .bin.merged с их записями (merge_entries), составной удаляется. При хорошем
+        исходе счётчик сбрасывается. Вернуть список расщеплённых."""
+        done: list = []  # расщеплённые
+        for n, e in list(self.domains.items()):  # по слитым доменам
+            ref = e.get("merge_ref") if isinstance(e, dict) else None  # опора сертификата слияния
+            if not ref or not e.get("merge_entries") or e.get("rolled_back"):  # не слитый либо уже откатан
+                continue  # не слитый либо уже откатан
+            v = self._domain_gate_ce_vec(n)  # CE составного на его сетке
+            if v is None:  # короче контекста
+                continue  # короче контекста — не мерить
+            lim = float(ref["ce"]) + float(ref["rad"]) + tol  # порог: сертификат с запасом
+            bad = float(v.mean()) > lim  # выше сертификата
+            ref["merge_bad"] = int(ref.get("merge_bad", 0)) + 1 if bad else 0  # счётчик подряд
+            if not bad or int(ref["merge_bad"]) < strikes:  # не хуже либо одно наблюдение
+                continue  # не хуже либо одно наблюдение — не расщеплять
+            for pn, pe in e["merge_entries"].items():  # вернуть части
+                f = CKPT_DIR / "domains" / (pn + ".bin.merged")  # файл части, отложенный при слиянии
+                if f.exists(): f.rename(CKPT_DIR / "domains" / (pn + ".bin"))  # байты на место
+                self.domains[pn] = pe; type(self).drop_domain(pn)  # запись части — как была до слияния; кэш сброшен
+                print(f"    [merge] откат: {n} CE {float(v.mean()):.3f} > {lim:.3f} x{ref['merge_bad']} — часть {pn} возвращена")  # след в журнале приёма
+            (CKPT_DIR / "domains" / (n + ".bin")).rename(CKPT_DIR / "domains" / (n + ".bin.split"))  # составной — в сторону
+            self.domains.pop(n, None); type(self).drop_domain(n); done.append(n)  # из книги; кэш сброшен; в список
+        if done: self._last_vec = None  # раскладка вектора изменилась
+        return {"status": "SPLIT" if done else "SKIP", "split": done}  # итог
 
     def _fiber_top_victims(self) -> dict:  # O28: волокна для топ-жертв без шага ствола — улучшение CE доменов книги (защитой не является: O30)
         """Для доменов с измеренным ce и без защиты (accept_via пуст): _gate_fiber(sampled=True) — сертификат выборочной EB;
