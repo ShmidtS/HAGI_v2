@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (457)
+## в коде (458)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -13,7 +13,8 @@
 | Отзыв волокон после trunk-приёма (O34) | `hagi/selfdev/unified.py::Unified._prune_fiber_bank` | _prune_fiber_bank (max_fibers 64, tail_bytes 16384) выполняется безусловно после каждого trunk-приёма (unified.py:880). |
 | Периодическая самотрассировка приёма | `hagi/selfdev/selftrace.py::maybe_selftrace` | SELFTRACE_EVERY = 24 (0 — выключено): 2 полных ingest за запуск; тест удалён (bf7543e). |
 | Эволюция генома обучения | `hagi/selfdev/evolve.py::SPACE`, `hagi/selfdev/evolve.py::current` | HAGI_EVOLVE = 1: эволюция lr_adam / momentum / warmup_frac (популяция 4, 40 шагов на кандидата); lr_muon, batch, β₂, wd — теорема/константа, не эволюционируют (evolve.py:27–33); SIGMA 0.25, PERIOD 8. |
-| Growth/IntegrationOrder.lean:47 positive_selection_dominates | `hagi/selfdev/unified.py::Unified._revoke_harmful_adapter` (unified.py:2953, вызов :2388) | Отзыв адаптера, ухудшающего CE: удаление отрицательного члена отбора увеличивает сумму — рабочая форма теоремы. |
+| Growth/IntegrationOrder.lean:47 positive_selection_dominates | `hagi/selfdev/unified.py::Unified._revoke_harmful_adapter` | Отзыв адаптера, ухудшающего CE: удаление отрицательного члена отбора увеличивает сумму — рабочая форма теоремы. |
+| Growth/IntegrationOrder negative_expert_hurts_any_order | `hagi/selfdev/unified.py::Unified._revoke_harmful_adapter` | Удаление отрицательного слагаемого увеличивает сумму при любом порядке: адаптер, чей CE хуже ствола, снимается (вызов на живом пути приёма) — имя теоремы в коде 0 вхождений |
 | Step/LazyAdam.lean:54 lazyDecay_exact | `hagi/models/optimal_lm.py::HybridMuonAdamW` (optimal_lm.py:569–573) | AdamW: затухание веса применяется только к строкам с ненулевым градиентом (таблицы эмбеддингов) — плотное затухание эквивалентно β₂^d·v; replay-композиция не формализована. |
 | точный корень уравнения n·klBern(a, b) = ln(2m/δ) как радиус доли в гейте катастрофы | `hagi/base/trunk_ops.py::bernoulli_excess_radius`, `hagi/selfdev/unified.py::Unified.ingest` | Точный корень klBern бисекцией (klBern_strict_antitone, kl_tail_upper); вызывается в гейте катастрофы якоря (unified.py:2655, ANCHOR_CAT_PROVEN = 1 по умолчанию) с минимумом с Хефдингом. |
 | Слияние мелких доменов (P2-37): составной домен по сертификату \|ce_new − ce_ref\| ≤ rad; откат по факту | `hagi/selfdev/unified.py::Unified._merge_small_domains`, `hagi/selfdev/unified.py::Unified._split_bad_merges` | Сертификат описывает разброс частей, а не неопределённость ce_new (стыки, другая сетка), поэтому мог пройти ложно, и это была единственная структурная операция без обратного пути. Теперь в записи слитого хранятся merge_ref (ce_ref, rad, счётчик) и merge_entries (полные записи частей); на каждом приёме составной переизмеряется его сеткой и после двух нарушений подряд CE > ce_ref + rad + 0.25 расщепляется: части возвращаются из .bin.merged с прежними записями, составной откладывается в .bin.split. При хорошем исходе счётчик сбрасывается. В живой книге слияние недостижимо: кандидаты — домены ≤ MERGE_MAX_BYTES = 8192, а таких 1 из 263 (куски приёма по 200000 байтов), 267 записей SKIP/few. |
@@ -640,7 +641,7 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | Блок роста как обязательная фаза приёма (ёмкость для нового домена) | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/models/optimal_lm.py::HagiOptimalLM.grow` | не принято как безусловный шаг: копия 19.12, ns_1786 — выигрыш блока до основного обучения 0.092 ната (CE нового 2.8407 -> 2.7487), после train_optimal CE нового 0.428 с блоком против 0.427 без; вред старым от блока 196 / 111 / worst +1.512. Блок допускается только безвредным для всех старых |
 | Качество живой книги (переизмерено 21.12 06:05, копия save 05:23; прежняя запись «путь гейта median 0.47, 35 % хуже 3 нат» от 20.12 не воспроизводится) | `hagi/selfdev/unified.py::Unified._old_domains_ce_vec`, `scripts/live_chat.py` | Книга (246 доменов, после объединения двух веток журнала): CE median 0.901, p90 1.295, > 3 nat 0.012, > 2 nat 0.024. CE при приёме — ствол + адаптер, вектор гейта — голый ствол (разница ~0.8 nat — вклад адаптеров). Худшие: ns_0412 3.06 (обучен на собственном unified_ledger.json — самопитание), ns_0419/0414 3.0. |
 
-## не применимо (567)
+## не применимо (566)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -903,7 +904,6 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | Foundations/Telescope telescope_le_sub | Носителя нет (telescope_le_sub: 0 вхождений). telescope_le_sub — субаддитивная форма границы телескопа, шаг доказательства; живые гейты выполняют телескоп без именованной функции (paired_margin_eb, `_anchor_exceeds`) |
 | Foundations/Ortho ortho_norm_sq | Носителя нет (ortho_norm_sq: 0 вхождений). ortho_norm_sq : //Px//^2=//x//^2 for orthogonal P — Live: GPM projection _proj_out (uses it implicitly) |
 | Foundations/Potential sq_decomp | Носителя нет (sq_decomp: 0 вхождений). Potential.sq_decomp: variance decomposition — pure identity. Live: paired variance in trunk_ops.paired_gain |
-| Growth/IntegrationOrder negative_expert_hurts_any_order | Носителя нет (negative_expert_hurts_any_order: 0 вхождений). negative_expert_hurts_any_order — удаление отрицательного слагаемого увеличивает сумму при любом порядке; рабочая форма — `_revoke_harmful_adapter` () |
 | Growth/IntegrationOrder sum_perm_invariant | Носителя нет (sum_perm_invariant: 0 вхождений). IntegrationOrder.sum_perm_invariant: сумма инвариантна к перестановке identity. Live: school.curriculum_total (off-live) implements order-free sum; anchor_total=30 constant: 0 hits in code |
 | FiberNecessity (configs_injective_on_separated → fiber_params_floor) | Носителя нет (configs_injective_on_separated, fiber_params_floor: 0 вхождений). FiberNecessity — дубликаты не добавляют покрытия, обоснование MDL-отсечения; следствие в коде — DEDUP_EXACT=1 (и гейт MDL_PRICE (:1083)) |
 | Spectral/Sparsity sparse_step0 | Носителя нет (sparse_step0: 0 вхождений). sparse_step0: zero step on unselected directions — property of masked gradient. Live: GPM projection _proj_out (zeroes protected directions. No separate algorithm) |
