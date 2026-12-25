@@ -161,7 +161,7 @@ TAIL_MEAN_SLACK = float(os.environ.get("HAGI_TAIL_SLACK", "inf"))  # допус�
 PREDICT_MAX_RISK_REM = float(os.environ.get("HAGI_PREDICT_MAX_RISK_REM", "0.5"))  # наибольший остаток риска закона (law_risk_rem, Clopper–Pearson на новых данных), при котором закон из HOLD ещё отвечает; выше — HOLD без догадки
 FIBER_MIN_GAIN = 0.01  # минимальный выигрыш волокна на отложенной части домена, ноль и меньше — отказ
 FIBER_ON_ROLLBACK = os.environ.get("HAGI_FIBER_ON_ROLLBACK", "1") == "1"  # спасать выученное при откате волокном (TO-CODE 21zz; A/B 29 откатов: нижняя граница > 0 у 29 из 29)
-GROW_PROPENSITY = int(os.environ.get("HAGI_GROW_PROPENSITY", "0"))  # каждые столько шагов прогрева батч набирается по q ∝ ‖g_b‖ (взвешивание обратной склонностью); 0 — равномерно (живой путь)
+GROW_PROPENSITY = int(os.environ.get("HAGI_GROW_PROPENSITY", "0"))  # каждые столько шагов прогрева батч набирается по q ∝ ‖g_b‖ (importance sampling БЕЗ обратного веса 1/(B·q) — теорема batchLoss_expectedStochasticStep_le о несмещённом шаге stochasticStepDraw с весом (B·q(b))⁻¹ здесь НЕ выполнена: оценка смещена, на что и был расчёт по строке 612 таблицы); 0 — равномерно (живой путь)
 def _rng_choice(q, size, rng):  # выбор без возвращения по весам q (взвешенная выборка Эфроимидиса: ключ u^(1/w), u ~ U(0,1))
     u = rng.random(len(q))  # равномерные числа от генератора шага
     key = np.where(q > 0, u ** np.where(q > 0, 1.0 / np.maximum(q, 1e-300), 0.0), 0.0)  # u^(1/w): больше — вероятнее
