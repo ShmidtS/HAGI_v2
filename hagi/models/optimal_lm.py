@@ -1924,7 +1924,7 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
         lg_f = lg_base[idx] + fib.logits_delta(h_all[idx].detach(), bx[idx])  # логиты с волокном
         loss = t.nn.functional.cross_entropy(lg_f.reshape(-1, 256), by[idx].reshape(-1))  # по всем позициям
         opt.zero_grad(); loss.backward(); opt.step(); sched.step()  # шаг
-    _fiber_corrective(fib, h_all, bx, by, lg_base)  # совместный Ньютон по масштабам компонент + backfitting (HAGI_FIBER_NEWTON)
+    _fiber_corrective(fib, h_all, bx, by, lg_base)  # совместный Ньютон по масштабам компонент (HAGI_FIBER_NEWTON=1; backfitting не внедрялся)
     return fib  # обученное волокно
 
 
