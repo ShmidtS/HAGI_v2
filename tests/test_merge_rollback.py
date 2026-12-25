@@ -20,7 +20,7 @@ import pytest  # фикстуры
 class _Fake:  # минимальный носитель состояния Unified, нужного методу отката
     def __init__(self, ckpt: Path) -> None:  # каталог книги во временной папке
         from hagi.selfdev import unified as U  # импорт после подмены HAGI_CKPT_DIR
-        self._U = U; U.CKPT_DIR = ckpt; U.Unified._book_ram = {}  # изолированная книга
+        self._U = U  # модуль книги
         self.domains: dict = {}; self._last_vec = None; self.ce: dict = {}  # книга и измеренный CE по имени
 
     @classmethod  # как Unified.drop_domain: кэш книги не используется фиктивным носителем
@@ -33,6 +33,13 @@ class _Fake:  # минимальный носитель состояния Unifi
 
     def run(self, **kw):  # вызов метода отката на фиктивном носителе
         return self._U.Unified._split_bad_merges(self, **kw)  # тот же код, что в цикле
+
+
+@pytest.fixture(autouse=True)  # изоляция книги: каталог и кэш подменяются на время теста и восстанавливаются
+def _isolated_book(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:  # фикстура действует для каждого теста файла
+    from hagi.selfdev import unified as U  # модуль книги
+    monkeypatch.setattr(U, "CKPT_DIR", tmp_path)  # книга во временной папке
+    monkeypatch.setattr(U.Unified, "_book_ram", {})  # пустой кэш байтов
 
 
 def _book(ckpt: Path, bad: bool) -> tuple:  # слитый домен из двух частей + один обычный
