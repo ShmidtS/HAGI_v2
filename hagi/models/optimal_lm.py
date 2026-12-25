@@ -1358,7 +1358,7 @@ class HagiOptimalLM:
         _n_val = min(VAL_WINDOWS, max(1, len(va_arr) // seq_len))  # число контрольных окон (VAL_WINDOWS из среды HAGI_VAL_WINDOWS)
         if len(va_arr) < seq_len + 1:  # хвост контроля короче окна + цель (короткий текст): дополнить нулями, иначе входы и цели разной длины
             va_arr = np.concatenate([va_arr, np.zeros(seq_len + 1 - len(va_arr), dtype=va_arr.dtype)])  # до длины окно + 1
-        v_starts = (np.arange(0, max(1, len(va_arr) - seq_len - 1), seq_len)[:_n_val] if len(va_arr) // seq_len <= VAL_WINDOWS else (np.linspace(0, len(va_arr) - seq_len - 1, _n_val)).astype(np.int64))  # старты: подряд, если окон не больше лимита, иначе равномерно по хвосту
+        v_starts = (np.arange(0, max(1, len(va_arr) - seq_len - 1), seq_len)[:_n_val] if len(va_arr) // seq_len <= VAL_WINDOWS else (np.arange(0, max(1, len(va_arr) - seq_len - 1), seq_len)[::max(1, -(-len(va_arr) // (seq_len * _n_val)))][:_n_val]).astype(np.int64))  # старты: подряд, если окон не больше лимита, иначе равномерно по хвосту
         vx = t.as_tensor(np.stack([va_arr[s: s + seq_len] for s in v_starts]), dtype=t.long, device=self.device)  # входы
         vy = t.as_tensor(np.stack([va_arr[s + 1: s + 1 + seq_len] for s in v_starts]), dtype=t.long, device=self.device)  # цели
 
