@@ -641,7 +641,7 @@
 | Блок роста как обязательная фаза приёма (ёмкость для нового домена) | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/models/optimal_lm.py::HagiOptimalLM.grow` | не принято как безусловный шаг: копия 19.12, ns_1786 — выигрыш блока до основного обучения 0.092 ната (CE нового 2.8407 -> 2.7487), после train_optimal CE нового 0.428 с блоком против 0.427 без; вред старым от блока 196 / 111 / worst +1.512. Блок допускается только безвредным для всех старых |
 | Качество живой книги (переизмерено 21.12 06:05, копия save 05:23; прежняя запись «путь гейта median 0.47, 35 % хуже 3 нат» от 20.12 не воспроизводится) | `hagi/selfdev/unified.py::Unified._old_domains_ce_vec`, `scripts/live_chat.py` | Книга (246 доменов, после объединения двух веток журнала): CE median 0.901, p90 1.295, > 3 nat 0.012, > 2 nat 0.024. CE при приёме — ствол + адаптер, вектор гейта — голый ствол (разница ~0.8 nat — вклад адаптеров). Худшие: ns_0412 3.06 (обучен на собственном unified_ledger.json — самопитание), ns_0419/0414 3.0. |
 
-## не применимо (566)
+## не применимо (567)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1058,7 +1058,7 @@
 | SafeQP spectral_tail_energy, three_stage_error_budget | Носителя нет (spectral_tail_energy, three_stage_error_budget: 0 вхождений). dropped=Σcoeff_outside² и triangle |
 | PairwiseCategorical coordinate_kl_identity | Носителя нет (coordinate_kl_identity: 0 вхождений). soft coordinate updates не повышают F_i |
 | EnergyCoordinateStep meanfield_decomposition | Носителя нет (meanfield_decomposition: 0 вхождений). факторизованная форма энергии |
-Runtime/TernaryExact ternary_split_bound, quant_scale_sign_is_mean_abs, quant_sign_stage_unexplained | Носителя нет (ternary_split_bound: 0 вхождений). split in-range+saturation и глобальный bound. P2-31: остаток одной знаковой стадии = 1 − (Σ|w|)²/(n·Σw²) (дефект Коши–Буняковского) — геометрической скорости в общем случае нет; код на неё не опирается (отбор по фактическому остатку), `_best_mse_scale` — лишь один из кандидатов масштаба, поэтому первая стадия даёт ~0.19, а не 0.354. Дефекта нет; живой приём весов не квантует. |
+| Runtime/TernaryExact ternary_split_bound, quant_scale_sign_is_mean_abs, quant_sign_stage_unexplained | Носителя нет (ternary_split_bound: 0 вхождений). split in-range+saturation и глобальный bound. P2-31: остаток одной знаковой стадии = 1 − (Σ\|w\|)²/(n·Σw²) (дефект Коши–Буняковского) — геометрической скорости в общем случае нет; код на неё не опирается (отбор по фактическому остатку), `_best_mse_scale` — лишь один из кандидатов масштаба, поэтому первая стадия даёт ~0.19, а не 0.354. Дефекта нет; живой приём весов не квантует. |
 | GaugeQuotient quotientResidual | Носителя нет (quotientResidual: 0 вхождений). gauge-инвариант и эквивариантность точны |
 | Data/Distill ce_gap_kl_identity | Носителя нет (ce_gap_kl_identity: 0 вхождений). master identity дистилляции |
 | Semantics/StateUnification KV-cache demo | Cached_total_work и kv_work_ratio |

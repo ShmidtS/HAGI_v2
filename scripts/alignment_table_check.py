@@ -22,6 +22,9 @@ def main(argv: list[str]) -> int:  # точка входа
         for q in rows:  # по строкам
             if len(re.findall(r"(?<!\\)\|", L[q])) != k:  # ширина не та — палка рвёт таблицу
                 print(f"сломана строка {q + 1}: {L[q][:90]}"); bad += 1  # замечание
+        orphan = [q for q in range(sep + 1, b) if L[q].strip() and not L[q].startswith("| ") and "|" in L[q]]  # строки с палками, но без ведущей "| ": выпали из таблицы и не считаются
+        for q in orphan:  # по выпавшим
+            print(f"строка без ведущей |: {q + 1}: {L[q][:70]}"); bad += 1  # замечание
         m = re.match(r"## (.*?) \((\d+)\)", L[a])  # заявленное число
         if m and int(m.group(2)) != len(rows):  # счётчик врёт
             print(f"счётчик {L[a]}: заявлено {m.group(2)},фактически {len(rows)}"); bad += 1  # замечание
