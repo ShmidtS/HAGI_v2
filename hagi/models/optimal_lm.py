@@ -703,7 +703,7 @@ class HagiOptimalLM:
     def train_guarded(self, data: bytes, epochs: int = 60, holdout: float = 0.15, batch: int | None = None, log_every: int = 0, holdout_seed: int | None = None, lr: float | None = None, **_ignored) -> dict:  # синоним train_certified (интерфейс Rope/HNet)
         return self.train_certified(data, epochs=epochs, holdout=holdout, batch=batch, log_every=log_every, holdout_seed=holdout_seed, lr=lr)  # делегировать
 
-    def grow(self, seed: int = 0) -> int:  # рост глубины (интерфейс Unified): блок-тождество, W_down = 0
+    def grow(self, seed: int = 0) -> int:  # рост глубины (интерфейс Unified): блок-тождество, один сомножитель нулевой (W_up = 0 при GROW_EPS > 0)
         return grow_depth(self, seed)  # делегировать функции модуля
 
     def full_logits(self, ctx: t.Tensor) -> t.Tensor:
@@ -1683,7 +1683,9 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
 
 
 def grow_depth(model: "HagiOptimalLM", seed: int = 0) -> int:
-    """Точный рост глубины: SwiGLU-блок с W_down = 0 — функция не меняется (FirstLayerGrad: первый шаг ненулевой)."""
+    """Точный рост глубины: SwiGLU-блок с нулевым сомножителем — функция не меняется, первый шаг ненулевой.
+    При GROW_EPS > 0 обнуляется W_up (Lu–Shin–Su: первым обучается W_up, dL/dW_down = 0), при GROW_EPS = 0 — W_down;
+    блок h + (silu(h·Wg) ⊙ (h·Wu))·Wd обнуляется любым из нулей (zero_factor_identity, frozen_when_other_zero)."""
     g = t.Generator().manual_seed(model.seed + 500 + len(model.blocks) + seed)  # зерно
     model.blocks.append((t.nn.Parameter(t.randn((model.dim, model.hidden), generator=g) * 0.06),  # вентиль
                          t.nn.Parameter((t.zeros((model.dim, model.hidden)) if GROW_EPS > 0 else t.randn((model.dim, model.hidden), generator=g) * 0.06)),  # подъём: при ε-старте — нули (u = 0: Lu–Shin–Su, GaugeBalance.asym_step_output_quad)
