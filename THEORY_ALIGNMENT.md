@@ -784,29 +784,29 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | EF21Quantizer ternary/TopK | Экспорт трёхзначной полезной нагрузки (только Unified.save); в гейтах приёма не участвует, контракт сжатия к обучению не относится |
 | GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | Носителя нет (merge_is_mean, deviations_cancel, decompose_reconstruct: 0 вхождений). GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct: слияния экспертов усреднением в коде нет (в его нет), живой _merge_small_domains конкатенирует байты; объект теоремы отсутствует |
 | GainDecomposition pairwise_variance_identity | Носителя нет (pairwise_variance_identity: 0 вхождений). GainDecomposition pairwise_variance_identity: парного разложения дисперсии для слияния экспертов в коде нет — слияния усреднением нет, живой merge — конкатенация байтов |
-| Theory/MasterTheorem master_union_bound | Носителя нет (master_union_bound: 0 вхождений). master_union_bound: anytime-бюджет — (l.165, remaining = delta_total − Σ spent, l.107) |
+| Theory/MasterTheorem master_union_bound | Носителя имени нет (master_union_bound: 0 вхождений); anytime-бюджет — alpha_rem (unified.py:733–737), AuditLedger.spend_anytime (hagi/core/memory/audit.py); бюджета master-теоремы как отдельного объекта нет. |
 | Model/Routing ratchet_advantage_step | Носителя нет (ratchet_advantage_step: 0 вхождений). Model/Routing ratchet_advantage_step: экспоненциальные веса с ограниченным regret — ( самого имени ratchet_advantage_step в коде нет |
 | Model/HypothesisCompetition DHC step | Носителя нет (HypothesisCompetition, DHC: 0 вхождений). маршрутизатора гипотез нет |
 | Semantics/MemorySemantics RamWriteCert, GDN bridge | Semantics/MemorySemantics RamWriteCert, GDN bridge: (l.49-73: mem[addr] ← (1−decay)·mem·(1−β) + β·val, прочие слоты не тронуты) |
 | Benchmarks/TernaryWitness | TernaryWitness — Unified.to_symbolic (единственный вызов в мёртвом evolve_step, читает несуществующий W1) |
-| Cert/Telescope additive_ledger_telescope | Носителя нет (additive_ledger_telescope: 0 вхождений). additive_ledger_telescope: имени и телескопа аддитивной книги в коде нет (rg: 0); ближайшее — CertStepGen и AuditLedger ядра, но телескопирования суммы они не проверяют |
+| Cert/Telescope additive_ledger_telescope | Носителя имени нет (additive_ledger_telescope: 0 вхождений), механизм аддитивного телескопа δ-бюджета есть: unified.py::Unified (alpha_rem = DELTA_TOTAL − Σ шагов·α/n_dom, unified.py:733–737) и hagi/core/memory/audit.py::AuditLedger.spend_anytime; двойное присваивание alpha_rem (вторая строка игнорировала steps_accepted) удалено. |
 | Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | Носителя нет (concRadius: 0 вхождений). Смесь: CortexFiber/фабрика/ANF/AuditLedger.hoeffding_radius; concRadius 0 попаданий. Регрессионный набор — tests/, это не механизм живого пути |
 | Cert/Core CertStep COMMIT | Cert/Core CertStep COMMIT: (и (spend_anytime, record_floor) |
 | OOS-бенчмарк | Отдельный измерительный скрипт (замер 3.45/3.87/5.05 → 2.91/3.74/3.76 нат), в цикл не входит; механизма для переноса нет |
-| EF21 in-step quantized training | Train_ef21/_ef21_step в без внешних вызовов, класс мёртвый; ef21_qat (тоже без вызовов. Квантование на шаге для одиночного GPU не нужно) |
+| EF21 in-step quantized training | Носителя нет (train_ef21, _ef21_step, ef21_qat: 0 вхождений — классов нет, а не мертвы). Реальный EF21: hagi/base/gpu.py::train_task_ef21_muon_gpu (GPM), hagi/models/lm.py (_ef21_s — масштаб EF21 в ByteLM, мёртвая модель). |
 | / budget allocation + Fisher tolerances | /fisher_tolerances — вне модуля вызовов нет; распределение бюджета по экспертам/допуски Фишера для byte-LM не нужны |
 | NonlinearMerge | Вызов только из тестов; слияние базисов/моделей с сертифицированной границей на живом пути не выполняется |
 | STEStep per-row ternary (b1.58) | STEStep per-row ternary (ByteLM/CertifiedStepLM.ternary_) — мёртвые модели; живой приём весов не квантует |
 | reifier save/restore_reified_ops_state | Носителя нет (restore_reified_ops_state: 0 вхождений). реификатор состояния (--resume) удалён |
 | AnytimeMartingale | AnytimeMartingale: anytime-расход значимости и радиус — и; в приёме ствола — δ-бюджет alpha_rem |
 | GrowthState potential_joint | Носителя нет (potential_joint: 0 вхождений). MIN_RELIEF=0.02 в; potential_joint в коде 0 попаданий |
-| loop.py двойное применение diff | Двойное применение diff и fresh-slot skip — механика |
+| loop.py двойное применение diff | Носителя нет: файла loop.py в hagi/ и scripts/ нет (selfdev/__init__.py перечисляет модуль loop, файла нет); двойного применения diff и fresh-slot skip в коде нет. |
 | lm.train_minibatch утечка holdout | Train_minibatch — только в hagi/models/lm.py (вне живого пути); holdout train_optimal — сплошной хвост |
 | Unified.to_symbolic payload | Unified.to_symbolic payload — тот же мёртвый evolve_step, читает несуществующий W1 |
-| selfedit._gate_tests | Selfedit._gate_tests — прогон characterization-тестов перед правкой кода selfmodel; к обучению ствола не относится |
-| ContinualGPMMemoryV9 zero-forgetting | ContinualGPMMemoryV9 zero-forgetting: (l.142-253: полный диапазон при energy_thresh ≥ 1.0, l.232; consolidate_subspace l.207) |
+| selfedit._gate_tests | Носителя нет (selfedit, _gate_tests: 0 вхождений); SelfModel в hagi/data/skill_engine.py — другой объект, тестовых гейтов не запускает. |
+| ContinualGPMMemoryV9 zero-forgetting | Класс — hagi/core/neural/neural.py::ContinualGPMMemory (neural.py:142), суффикса V9 нет; _consolidate_subspace_cpu (neural.py:207), energy_thresh ≥ 1.0 (neural.py:232); zero-forgetting не гарантировано и не проверяется. |
 | HoldoutWithoutReplacement | HoldoutWithoutReplacement: радиус Хёфдинга — (l.160; консервативен и для выборки без возвращения) |
-| CapabilityMeter | И rollback — метры старого процессора, вне модуля вызовов нет |
+| CapabilityMeter | Носителя нет (CapabilityMeter: 0 вхождений, якорь файла утрачен); откат — по снимкам весов в Unified, «метров» старого процессора в коде нет. |
 | reifier HMAC integrity tag | HMAC-тег состояния — 0 вхождений в hagi/, scripts/; восстановление с тегом не выполняется |
 | SandwichMonotone | Рациональный сэндвич для символьного argmax, вызовов нет |
 | RationalSoftmax Bernoulli mono | Bernoulli-мономонотонность рационального softmax, вызовов вне модуля нет; на живом пути гейты по парному радиусу EB |
@@ -815,7 +815,7 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | (range coder) и — кодек сжатия, не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 на живом пути не проверяется и не нужно для приёма |
 | TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | B_eff ≈ B(1+μ)/(1−μ) записывается как диагностика beff_mom ( β₂ = 0.999 — фиксированная константа TO-CODE, применения B_eff к шагу нет и не предписано) |
 | TO-CODE 17s BitAlloc после Fisher-эквализации | TO-CODE 17s BitAlloc после Fisher-эквализаци: и |
-| TO-CODE 17w(1) importance по входным активациям | _quantize_rows с importance (— экспорт квантованной модели; к гейтам приёма не относится) |
+| TO-CODE 17w(1) importance по входным активациям | Носителя нет (_quantize_rows, importance: 0 вхождений). Реальный экспорт квантованной модели — hagi/core/neural/neural.py::quantize_bitalloc_exact; важности по входным активациям нет. |
 | quad_form_second_moment (второй момент квадратичной формы Радемахера) | Носителя нет (quad_form_second_moment: 0 вхождений). Инструмент анализа случайных проекций (второй момент квадратичной формы Радемахера); алгоритма нет, применения на живом пути нет |
 | compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | Носителя нет (compute_scaling_allocation_price: 0 вхождений). Гарантированная доля худшему домену выключена (REPAIR_TOP_SHARE=0): объекта «отклонение от оптимума» на живом пути нет, цену оценивать не на чем |
 | ALGORITHMS.md §9 thermostat_stop | Носителя нет (thermostat_stop: 0 вхождений). остановка — anytime-стоп и плато в train_optimal, термостата нет |
@@ -827,7 +827,7 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | KVCache (путь обучения) | KV-кэш на пути обучения отсутствует (живая модель — ByteLM без кэша, генерация k=96 один слой) |
 | Budget/ (BitAlloc, RDAlloc, ResidualVQ) | Budget/BitAlloc: точная бит-аллокация — и |
 | FlopsEconomy.pipeline_beats_baseline_iff | Носителя нет (pipeline_beats_baseline_iff: 0 вхождений). «Пайплайн бьёт базу» — теорема с эмпирической премизой (нетто-гейн), Lean решения не даёт, алгоритма нет |
-| Architecture/ (AlignedMerge, FactorizedMerge, Heterarchy) | Слияние нейро-ядер (AlignedMerge, FactorizedMerge, Heterarchy) — на живом пути нет; сливаются байты маленьких доменов (Unified._merge_small), а не ядра |
+| Architecture/ (AlignedMerge, FactorizedMerge, Heterarchy) | Слияние нейро-ядер (AlignedMerge, FactorizedMerge, Heterarchy) — на живом пути нет; сливаются байты маленьких доменов (Unified._merge_small_domains (unified.py:1551, вызов :877)), а не ядра |
 | LLRD / NeuronAlloc | LLRD (послойное затухание шага) — фронт при скейле, послойной иерархии шага в стволе нет; часть NeuronAlloc этой строки уже на живом пути (Unified._repair_bytes, _old_domains_ce_vec — строка «в коде») |
 | EnergyReasoning/CRAM | EnergyReasoning/CRAM |
 | KVCache | KV-кэш — фронт при скейле; на живом пути объекта нет (см. строку 14) |
@@ -855,14 +855,14 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | Insight.experience_cycle_bound | Носителя нет (experience_cycle_bound: 0 вхождений). Лемма Ляпунова о бюджете цикла: алгоритма нет; операционная запись цикла есть (Psi5Tracker, только запись, решений не меняет) |
 | TTTStability.ttt_bibo | Носителя нет (ttt_bibo: 0 вхождений). TTTStability: модуля TTT (test-time training) на живом пути нет; утверждение /W/<=1 — тест-проверка, не алгоритм обучения |
 | CanaryRamp linearRamp | Носителя нет (linearRamp: 0 вхождений). CanaryRamp linearRamp — рампа доли canary-выката; объекта поэтапного выката доли на живом пути нет (ADAPTER_STEPS — прогрев адаптера, не рампа доли) |
-| Dynamics/ProxyGap BudgetAlive / guarantee_horizon_bound | Носителя нет (guarantee_horizon_bound: 0 вхождений). BudgetAlive/guarantee_horizon_bound: объекта горизонта BudgetAlive на живом пути нет; лемма без алгоритма (рабочий планировщик — _replay_quotas + best_feasible_plan) |
+| Dynamics/ProductiveTransition.lean:208 BudgetAlive / guarantee_horizon_bound | Носителя нет (guarantee_horizon_bound: 0 вхождений). BudgetAlive/guarantee_horizon_bound: объекта горизонта BudgetAlive на живом пути нет; лемма без алгоритма (рабочий планировщик — _replay_quotas + best_feasible_plan) |
 | Dynamics/ProxyGap budget_consumed | Budget_consumed («бюджет только растёт»): в коде счётчика нет, и по книге посылка не воспроизводится — alpha_rem не возрастает лишь в 203 из 541 соседних пар (сбросы); лемма без алгоритма |
 | Generalization/ModeState generalization_safe_step / hagiPotential | Носителя нет (generalization_safe_step, hagiPotential: 0 вхождений). Generalization/ModeState safe_step/hagiPotential — паттерн Ляпунова; Psi5Tracker только записывает (решений не меняет), именованного объекта нет и алгоритма нет |
-| HRCN cross_talk_zero | Носителя нет (cross_talk_zero: 0 вхождений). HRCN cross_talk_zero: ортогональные проекторы Адамара — и |
+| HRCN cross_talk_zero | Носителя нет (cross_talk_zero: 0 вхождений; теорема — hrcn_cross_talk_zero, Learning/HRCN.lean:54). |
 | Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | Носителя нет (noisy_pareto_select: 0 вхождений). ParetoController (dirTau_char/noisy_pareto_select): контроллера Парето на живом пути нет; распределитель нескольких целей уже работает (_replay_quotas + best_feasible_plan). Замера потребности нет |
 | CertifiedLoopKernel legacy_obj_anti | Носителя нет (legacy_obj_anti: 0 вхождений). legacy_obj_anti (measured != legacy objective): запись в книге есть (psi5: in_theorem False в 143 из 249 записей), решений она не меняет; именованный assert — тест, не алгоритм |
-| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | Носителя нет (seed_only_grow_stop, cycle_decay_mono: 0 вхождений). GreedyTermination (seed_only_grow_stop, cycle_decay_mono): имени нет даже в primes (по записи строки); монитора inj>0 нет, лемма без алгоритма |
-| BatchRangeBF16Cert | BatchRangeBF16Cert: autocast bf16 нет, счёт везде float32 (— сертификат верен тем более; объекта bf16 нет) |
+| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | Носителя в коде нет; теоремы есть в primes: Research/SeedOnly.lean:39 cycle_decay_mono, :185 seed_only_grow_stop. |
+| BatchRangeBF16Cert | autocast bf16 нет, в стволе счёт float32; объект BF16 есть только как гард в GPM — hagi/core/neural/neural.py::bf16_nearest_float (neural.py:32), use_bf16_guard (neural.py:54, 115): проверка, что округление BF16 не съедает убывание EF21-Muon. |
 | EC group law (N*G=O) | EC group law: «group law» 0 попаданий в primes, EC-модуля в коде нет |
 | Architecture/CascadeLeak cascade_leak_bound | Носителя нет (cascade_leak_bound: 0 вхождений). CascadeLeak (граница утечки через каскад): сертифицируется шаг (certified_step: C = R^2/8 + 2ρD^2), композиции радиусов по блокам нет; польза не измерялась, готового алгоритма нет |
 | Capacity router K ≤ 2^B | Capacity router K <= 2^B: AdapterBank — не маршрутизатор с B-битным адресом, B на живом пути не определено; проверять нечего |
@@ -914,8 +914,8 @@ NadyaOptimal.lean §WidthGrowth (wlogits_width_preserved); Step/WidthGrowGate | 
 | EnergyCoordinateStep serial_divergence_cap | Носителя нет (serial_divergence_cap: 0 вхождений). EnergyCoordinateStep serial_divergence_cap: thermodynamic bound on parallel workers — No worker-pool divergence cap in code |
 | EnergyCoordinateStep coordinate_kl_nonneg | Носителя нет (coordinate_kl_nonneg: 0 вхождений). coordinate_kl_nonneg — KL не убывает при шаге по координате |
 | MergePrice price_zero_iff_ker | Носителя нет (price_zero_iff_ker: 0 вхождений). price_zero_iff_ker — цена дубликата эксперта нулевая; DEDUP_EXACT (отбрасывает точные дубликаты, объекта цены нет) |
-| Probability/CertifiedEstimator prodPq ≤ 1 | Носителя нет (prodPq: 0 вхождений). Probability/CertifiedEstimator prodPq <= 1 : e-process product bound — Live: paired_margin_eb delta=0.05 |
-| Dynamics/ControllerPolicy budget_allocation_dominance | Dynamics/ControllerPolicy budget_allocation_dominance: budget to dominant direction — lemma. Live: indivisible.greedy_ratio_plan / best_feasible_plan implement allocation; no "dominance" object |
+| Probability/CertifiedEstimator prodPq ≤ 1 | Носитель — δ-реестр: alpha_rem (unified.py:733–737), audit_false_harm_bounded / audit_alpha_spends_radius (Contracts/AuditLedger.lean). Расхождение с теоремой: книга тратит α/шаг = DELTA_TOTAL/n_dom, а гейты шага считают радиусы при фиксированных δ (0.05 в worst-гейте, якоре, Катони; 0.01 в двух); согласование δ = α сделано только в unified.py:2270. Σδ за шаг превышает списываемое α, поэтому alpha_rem — заниженная граница ложного приёма. Кандидат: брать δ каждого гейта из того же списка α. |
+| Dynamics/ControllerPolicy budget_allocation_dominance | Dynamics/ControllerPolicy budget_allocation_dominance: budget to dominant direction — lemma. Live: best_feasible_plan implement allocation; no "dominance" object |
 | Configuration config_storage_beats_dense | Носителя нет (config_storage_beats_dense: 0 вхождений). (N·r)·d < d² — арифметика; рабочая форма — LowRankAdapter по доменам |
 | Configuration selector_never_flips_verdict | Носителя нет (selector_never_flips_verdict: 0 вхождений). selector_never_flips_verdict — селектор не меняет вердикт; `_route_fiber` (только маршрутизирует, вердикт за гейтами) |
 | Configuration switchable_beats_naive_dense | Носителя нет (switchable_beats_naive_dense: 0 вхождений). Configuration switchable_beats_naive_dense: N*r<d arithmetic hypothesis |

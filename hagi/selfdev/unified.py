@@ -735,7 +735,6 @@ class Unified:
         entry["steps_accepted"] = int(_prev.get("steps_accepted") or (0 if _prev.get("rolled_back", True) else 1)) + (0 if rolled_back else 1)  # счётчик принятых шагов домена (ledger_spend_le_total: ровно α/n_dom за шаг)
         _spent = _alpha_step * sum(int(e_.get("steps_accepted") or 0) for e_ in self.domains.values() if isinstance(e_, dict) and e_ is not _prev)  # потрачено всеми доменами (кроме текущего — его счётчик в entry)
         entry["alpha_rem"] = round(max(0.0, self.DELTA_TOTAL - _spent - _alpha_step * entry["steps_accepted"]), 6)  # остаток δ-бюджета после этого шага
-        entry["alpha_rem"] = round(max(0.0, self.DELTA_TOTAL - _spent - (_alpha_step if not rolled_back else 0.0)), 6)  # остаток δ-бюджета после этого шага
         if accept_ad is not None: entry["accept_adapter"] = accept_ad  # диагностика приёма через волокно
         entry["weights"] = " ".join(str(r.get("weights")) for r in reps)  # веса по повторам обучения (snapshot | ema): какие в модели
         entry["ce"] = (self._tail_ce(data) if rolled_back else ce) if accept_ad is None else entry["ce"]  # (через волокно — CE уже задан)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
