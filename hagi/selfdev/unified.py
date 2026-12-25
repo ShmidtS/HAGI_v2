@@ -1917,7 +1917,8 @@ class Unified:
         prev_vec = base_before.copy()  # вектор CE предыдущего ЛУЧШЕГО состояния блока — для радиуса ПРИРОСТА (TO-CODE 21zf)
         _armijo_ks = []  # масштабы, выбранные правилом Армихо (диагностика 21zu)
         _wd_stats = []  # (std, max) разности соседних состояний по шагам прогрева — диагностика разброса прироста
-        _warm_steps = 0  # счётчик шагов прогона (потолок GROW_WARM_STEPS: с радиусом ПРИРОСТА (21zf) серия значимых приростов может быть длинной — у цикла нужен явный бюджет)
+        _warm_steps = 0  # счётчик шагов прогона
+        _step_pairs = []; _covs = []  # (gain_pred, gain, eta_linear, eta) по шагам; λ_min ковариации блока по прогонам с пулом (P2-39/P2-40) (потолок GROW_WARM_STEPS: с радиусом ПРИРОСТА (21zf) серия значимых приростов может быть длинной — у цикла нужен явный бюджет)
         while stall < 3 and _warm_steps < self.GROW_WARM_STEPS:  # три подряд шага без значимого прироста — стоп; либо исчерпан бюджет прогона
             _warm_steps += 1  # шаг прогона
             _blk_before = [q.detach().clone() for q in blk_params]  # состояние блока до шага (точка отсчёта множителя)
@@ -1927,13 +1928,23 @@ class Unified:
                 _Xp, _yp = batch(_pool)  # батч пула
                 _lb = _t.nn.functional.cross_entropy(m.logits(_Xp), _yp, reduction="none")  # потери по примерам
                 _norms = []  # нормы частных градиентов примеров пула  # нормы градиентов примеров пула
+                _Gvecs = []  # векторы частных градиентов пула (P2-40: ковариация S = GᵀG/256 блока — λ_min против trace; прежде сохранялась только норма, т.е. trace)
                 for _i in range(len(_pool)):  # по примерам: норма градиента блока
                     _gi = _t.autograd.grad(_lb[_i], blk_params, retain_graph=(_i < len(_pool) - 1))  # частный градиент примера по параметрам блока
                     _norms.append(float(sum(float(q.pow(2).sum()) for q in _gi)) ** 0.5)  # норма частного градиента примера
+                    _gvec = _t.cat([q.reshape(-1) for q in _gi])  # вектор частного градиента примера (P2-40: норма — это trace(covQ), направление выбрасывалось; trace не гарантирует покрытия)
+                    _Gvecs.append(_gvec.detach().cpu().numpy())  # вектор в пространстве параметров блока; спектр ниже считается в меньшем измерении (n=256), проекция не нужна                _cov = None  # нет ковариации (пул из ≤1 примера)
+                if len(_Gvecs) > 1:  # ковариация градиентов блока по пулу (P2-40, диагностика отбора — не критерий): trace(S), λ_min(S), доля от изотропного
+                    _Gm = _np.stack(_Gvecs).astype(_np.float64); _Gm = _Gm - _Gm.mean(axis=0, keepdims=True)  # центрированные векторы пула (n × P)
+                    _n_, _P_ = _Gm.shape; _r_ = min(_n_, _P_); _tr = float((_Gm * _Gm).sum()) / float(_n_)  # размеры, ранг и след ковариации: trace(S) = ‖G‖²_F/n
+                    _lmin = float(_np.linalg.eigvalsh(((_Gm @ _Gm.T) if _n_ <= _P_ else (_Gm.T @ _Gm)) / float(_n_)).min())  # спектр S = GᵀG/n в ненулевой части совпадает со спектром GGᵀ/n: считаю в меньшем измерении (256³ вместо P³) — точно, без проекции
+                    _cov = {"trace": _tr, "lambda_min": _lmin, "lambda_min_frac": (_lmin / (_tr / float(_r_)) if _tr > 0 else None)}  # три числа отчёта (P2-40): след, λ_min и доля от изотропного λ_min / (trace/rank)                _q = _np.asarray(_norms); _q = (_q / _q.sum()) if _q.sum() > 0 else _np.full(len(_pool), 1.0 / len(_pool))  # вероятности выбора пропорциональны норме частного градиента; все нули — равномерно (условие носителя)
                 _q = _np.asarray(_norms); _q = (_q / _q.sum()) if _q.sum() > 0 else _np.full(len(_pool), 1.0 / len(_pool))  # вероятности выбора пропорциональны норме частного градиента; все нули — равномерно (условие носителя)
                 sel = _pool[_rng_choice(_q, min(64, len(_pool)), rng)]  # начала по q
+                if _cov is not None: _covs.append(_cov)  # диагностика покрытия блока по шагу прогона
             Xb, yb = batch(sel)  # батч
             r = certified_step(m, m.logits, blk_params, Xb, yb)  # сертифицированный шаг (η* из теории)
+            _step_pairs.append((float(r.get("gain_pred", 0.0)), float(r.get("gain", 0.0)), float(r.get("eta_linear", 0.0)), float(r.get("eta", 0.0))))  # пара «прогноз → факт» шага (P2-39: A_recorded = A_executed; прежде пары терялись после приёма)
             if ETA_ARMIJO and r["eta"] > 0.0 and len(ETA_ARMIJO_KS) > 1:  # удлинение с отбором по масштабу (TO-CODE 21zu, noisy_armijo_select): пробные шаги k на БАТЧЕ (forward, не holdout)
                 _D, _R = {}, {}  # убывание CE батча и EB-радиус по окнам для каждого масштаба
                 _dir_step = None  # направление шага (шаг eta_cert, делённый на первый масштаб)
@@ -2003,7 +2014,9 @@ class Unified:
         #   gain − margin − λ_M · mem > 0,   mem = numel(блока) / Σ numel(модели),
         # т. е. измеренный выигрыш должен перекрыть и статистическую границу,
         # и цену хранения блока (нат CE на единицу доли параметров).
-        _diag = {"n_eval": n_eval, "inc_std_median": (round(float(np.median([q[0] for q in _wd_stats])), 4) if _wd_stats else None), "inc_std_max": (round(max(q[0] for q in _wd_stats), 4) if _wd_stats else None), "inc_max_abs": (round(max(q[1] for q in _wd_stats), 4) if _wd_stats else None), "diff_std": round(float(diff.std()), 4), "diff_max": round(float(np.abs(diff).max()), 4), "diff_tail": round(float((np.abs(diff) > 0.1).mean()), 4), "armijo_ks": (dict((str(k), int(_armijo_ks.count(k))) for k in ETA_ARMIJO_KS) if _armijo_ks else None)}  # разброс парной разности holdout (TO-CODE 21zo): выбор c для радиуса решает std(diff), а не gain
+        _diag = {"n_eval": n_eval,  # диагностика прогрева: разброс прироста, масштабы Армихо, пары «прогноз → факт» шага (P2-39), покрытие блока λ_min/trace (P2-40) "inc_std_median": (round(float(np.median([q[0] for q in _wd_stats])), 4) if _wd_stats else None), "inc_std_max": (round(max(q[0] for q in _wd_stats), 4) if _wd_stats else None), "inc_max_abs": (round(max(q[1] for q in _wd_stats), 4) if _wd_stats else None), "diff_std": round(float(diff.std()), 4), "diff_max": round(float(np.abs(diff).max()), 4), "diff_tail": round(float((np.abs(diff) > 0.1).mean()), 4), "armijo_ks": (dict((str(k), int(_armijo_ks.count(k))) for k in ETA_ARMIJO_KS) if _armijo_ks else None),
+         "step_pairs": [list(q) for q in _step_pairs[-200:]],  # пары «прогноз → факт» (gain_pred, gain, eta_linear, eta) последних ≤200 шагов прогона (P2-39: прежде пары терялись после приёма; калибровка gain_pred/gain и доля eta < eta_linear)
+         "blk_cov": ({"trace": round(float(_np.mean([q["trace"] for q in _covs])), 6), "lambda_min": round(float(_np.mean([q["lambda_min"] for q in _covs])), 8), "lambda_min_frac": round(float(_np.mean([q["lambda_min_frac"] for q in _covs if q["lambda_min_frac"] is not None])), 4) if any(q["lambda_min_frac"] is not None for q in _covs) else None, "n": len(_covs)} if _covs else None)}  # диагностика прогрева (_diag): разброс прироста, масштабы Армихо, пары «прогноз → факт» (P2-39) и покрытие блока (P2-40): trace(S), λ_min(S), доля от изотропного — среднее по прогонам с пулом; ожидание: у принятого блока отношение ≈ 1, у блока с вредом старым — заметно меньше  # разброс парной разности holdout (TO-CODE 21zo): выбор c для радиуса решает std(diff), а не gain
         if not (gain > margin + mem_cost):  # holdout уже отверг блок: вердикт — конъюнкция holdout и якоря (admit_two_conditions_false_le), якорный проход вердикт не изменит (TO-CODE 21zr); при смеси прогрева якорь меряется всегда — предмет A/B
             self._drop_block_bases(m, len(m.blocks) - 1); m.blocks.pop()  # снять блок и его базисы GPM (TO-CODE 21zw) — снять блок
             return {"status": "HOLD_UNCERTAIN", "sigma_old": (None if _sigma_old is None else round(_sigma_old, 4)), "ce_before": before, "ce_after": after, "gain": round(gain, 4), "margin": round(margin, 4), "mem_cost": round(mem_cost, 4), "anchor_worst": None, "anchor_skipped": True, "blocks": len(getattr(m, "blocks", [])), **_diag}  # якорь не мерился — помечено, чтобы не смешивать с «несравнимо»
