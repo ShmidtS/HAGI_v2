@@ -594,8 +594,9 @@ class Unified:
             # неразличимы в гроссбухе.
             _best = max(adapter_rep["attempts"], key=lambda a: a["lower_bound"], default=None)  # лучшая попытка по нижней границе
             entry["adapter"] = ({"status": adapter_rep["status"], "rank": int(_best["rank"]), "gain": round(float(_best["gain"]), 5),  # итог: статус, ранг, выигрыш ...
-                                 "lower": round(float(_best["lower_bound"]), 5), "radius": round(float(_best["gain"] - _best["lower_bound"]), 5)}  # ... нижняя граница и радиус
-                                if _best is not None else {"status": adapter_rep["status"], "rank": None, "gain": None, "lower": None, "radius": None})  # попыток не было
+                                 "lower": round(float(_best["lower_bound"]), 5), "radius": round(float(_best["gain"] - _best["lower_bound"]), 5),  # ... нижняя граница и радиус ...
+                                 **{k: _best.get(k) for k in ("n", "sig2", "b", "rho1")}, "cands": int(adapter_rep.get("cands", 1))}  # ... множители радиуса лучшей попытки: число окон, дисперсия, max|d|, зависимость окон; и число кандидатов
+                                if _best is not None else {"status": adapter_rep["status"], "rank": None, "gain": None, "lower": None, "radius": None, "n": None, "sig2": None, "b": None, "rho1": None, "cands": 0})  # попыток не было
         # Гейт «кандидат против текущей модели»: измеренная CE на выборке СТАРЫХ
         # доменов — принимается только без недопустимой регрессии по ним
         # (улучшения на новом домене недостаточно: книга — ОДНА модель). Откат =
@@ -1081,15 +1082,19 @@ class Unified:
         """Обучить доменный адаптер и принять его только по парному гейту.
 
             Данные домена делятся: cut = int(0.85·n) — обучение, позиции cut..n−1 —
-            проверка (n = len(d) − k − 1). Кандидаты: при повторном ingest один
-            адаптер прежнего ранга, при свежем — ранги 1, 2, 4. Каждый кандидат:
-            3 шага adapter_head_step по 128 случайным окнам обучающей части,
-            затем CE на проверке. Выигрыш d_i = before_i − after_i; нижняя граница
-            = mean(d) − 2.4·SE(d). Кандидат принят, если нижняя граница >
-            ADAPTER_MIN_GAIN и его CE меньше, чем у лучшего из принятых.
-            Возвращает словарь: status (GROW/HOLD), baseline_ce, attempts; при GROW
-            ещё rank и ce."""
-        from hagi.base.trunk_ops import LowRankAdapter, paired_gain, paired_margin_eb  # адаптер низкого ранга и парный выигрыш
+            проверка (n = len(d) − k − 1). Задумано: при повторном ingest один адаптер
+            прежнего ранга, при свежем — ранги из ADAPTER_RANKS (1, 2, 4). ФАКТИЧЕСКИ
+            с ε-стартом (HAGI_ASYM_EPS ≠ 0, 05.12) необученный адаптер тоже имеет B ≠ 0,
+            проверка «B ≠ 0» ниже всегда читается как «повторный», и кандидат один — ранга
+            base.r = 2 (по книге 26.12: 376 из 377 записей). Восстановление выбора ранга —
+            кандидат A/B (цена: шагов обучения ×|R|, Bonferroni K = |R|).
+            Каждый кандидат: ADAPTER_STEPS шагов adapter_head_step по 128 случайным окнам
+            обучающей части, затем CE на проверке. Выигрыш d_i = before_i − after_i; решение —
+            нижняя граница mean(d) − paired_margin_eb(d) с объединением по числу кандидатов.
+            Кандидат принят, если нижняя граница > ADAPTER_MIN_GAIN и его CE меньше, чем у
+            лучшего из принятых. Возвращает словарь: status (GROW/HOLD), baseline_ce, cands
+            (число кандидатов), attempts; при GROW ещё rank и ce."""
+        from hagi.base.trunk_ops import LowRankAdapter, paired_gain, paired_margin_eb, lag1_autocorr  # адаптер низкого ранга, парный выигрыш, зависимость соседних окон
         bank = getattr(self, "adapter_bank", None)  # банк адаптеров или None
         if bank is None:  # банка ещё нет
             from hagi.base.trunk_ops import AdapterBank  # банк доменных адаптеров
@@ -1120,9 +1125,9 @@ class Unified:
         # порог НЕ глушит адаптер: 107 HOLD / 4 GROW потому, что медианный выигрыш всего 0.0021 нат (75 % 0.0077, max 0.184),
         # > радиуса + 0.005 лишь в 3 из 111 — выигрыш низкорангового адаптера реально мал.
         _vi = np.arange(cut, n)  # все проверочные позиции
-        val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # шаг ≥ k: окна не перекрываются, разности независимы (посылка indep_threshold EB-радиуса); прежний linspace давал шаг < k и занижал радиус
-        before = self._adapter_val_ce(LowRankAdapter(bank.d, 1), *val)  # базовая CE: адаптер ранга 1 без обучения (B = 0, тождество)
-        best, report = None, {"status": "HOLD", "baseline_ce": float(before.mean()),  # лучший кандидат и итог: статус HOLD, средняя базовая CE ...
+        val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # проверочных позиций не больше ADAPTER_VAL_WINDOWS — все подряд (шаг 1, окна перекрываются; домены короче ~27 КБ); больше — прореживание с шагом ≥ k, окна не перекрываются (посылка indep_threshold EB-радиуса); прежний linspace давал шаг < k и занижал радиус
+        before = self._adapter_val_ce(LowRankAdapter(bank.d, 1), *val)  # базовая CE: адаптер ранга 1 без обучения — практически тождество (старт B = ε·шум при HAGI_ASYM_EPS = 1e-3: сдвиг CE ≤ 0.002 nat, замер 26.12 на 24 доменах)
+        best, report = None, {"status": "HOLD", "baseline_ce": float(before.mean()), "cands": int(len(cands)),  # лучший кандидат и итог: статус HOLD, средняя базовая CE, число кандидатов ...
                               "attempts": []}  # ... и пустой список попыток
         for c in cands:  # по кандидатам
             self.model.domain_adapter = c  # поставить кандидата на модель
@@ -1134,10 +1139,12 @@ class Unified:
             # Граница — эмпирический Бернштейн (paired_margin_eb), а не нормальная эвристика mean − 2.4·SE:
             # последняя не даёт конечной гарантии и при n = 1 даёт SE = 0; здесь K = len(cands) кандидатов
             # оценены на одних окнах — объединение по K (объединение вероятностей ложного приёма по K).
+            _d = before - after  # парные разности по проверочным окнам (> 0 — адаптер лучше); тот же массив, что прежде передавался радиусу
             gain, lower = paired_gain(before, after)  # выигрыш = mean(before − after) (для журнала); нормальная нижняя граница — тоже для журнала
-            lower = gain - paired_margin_eb(before - after, n_states=len(cands), delta=0.01)  # сертифицированная нижняя граница: выигрыш − радиус EB
+            lower = gain - paired_margin_eb(_d, n_states=len(cands), delta=0.01)  # сертифицированная нижняя граница: выигрыш − радиус EB
+            _rho = float(lag1_autocorr(_d))  # зависимость соседних окон (диагностика честности радиуса)
             report["attempts"].append({"rank": c.r, "ce": float(after.mean()),  # записать попытку: ранг и средняя CE после ...
-                                        "gain": gain, "lower_bound": lower})  # ... выигрыш и нижняя граница
+                                        "gain": gain, "lower_bound": lower, "n": int(len(_d)), "sig2": round(float(np.var(np.asarray(_d, dtype=float), ddof=1)), 8), "b": round(float(np.abs(_d).max()), 5), "rho1": (round(_rho, 4) if np.isfinite(_rho) else None)})  # ... выигрыш, нижняя граница и множители радиуса (число окон, выборочная дисперсия, max|d|): без них широкий радиус не отличить от зависимых окон
             # Нижняя граница обязана превысить минимальный выигрыш (0.005): на
             # равномерно слабом теле каждая парная разность — шум чисел с плавающей
             # точкой ~1e-7, и условие «> 0» принимало пустышку (измерено, зерно 1).
@@ -2348,7 +2355,12 @@ class Unified:
             мала. Это эмпирический статистический фильтр с оценкой радиуса по выборке, а не
             безусловная вероятностная гарантия на реальном корпусе. У честной модели
             зависимых наблюдений (блочная поправка BlockDependence: N_eff ≥ N(1−ρ)/(1+ρ))
-            радиус больше; ρ для реальных окон не измерен — кандидат на замер."""
+            радиус больше. ρ ИЗМЕРЕН — на этой сетке он мал: 22.12 (169 доменов) ρ₁ парных
+            разностей между окнами медиана 0.025, p90 0.112, max 0.554; 26.12 (копия книги,
+            372 домена по 564 окон, d = текущая CE − опора) медиана 0.001, p90 0.056,
+            max 0.250. Перекрытие байтов 50 % есть у другой сетки — _tail_ce_windows
+            (шаг k//2, гейт TAIL_WORST); там ρ₁ самих уровней CE соседних окон (160
+            доменов панели) медиана −0.021, p90 0.086."""
         names = [n for n in self.domains if n != exclude]  # все домены, кроме exclude
         if not names:  # старых доменов нет
             return None, None  # пустой результат
@@ -2472,11 +2484,16 @@ class Unified:
         with _t.no_grad():  # без графа
             return round(float(_t.nn.functional.cross_entropy(self.model.logits(_t.as_tensor(X, dtype=_t.long, device=dev)), _t.as_tensor(y, dtype=_t.long, device=dev))), 4)  # средняя CE
     def _tail_ce_windows(self, data: bytes, n: int = 8192) -> np.ndarray | None:  # CE по окнам хвоста (те же окна, что _tail_ce): вектор для радиуса EB
+        """Окна идут с шагом k//2 = 32 при ширине k = 64: соседние делят 50 % байтов, и iid-посылка
+        EB-радиуса (_tail_worst_exceeds) нарушена по построению. Замер 26.12 (копия книги, панель 160
+        доменов): ρ₁ самих уровней CE соседних окон медиана −0.021, p90 0.086 (шаг 64: −0.028, 0.108) —
+        перекрытие байтов зависимости не добавляет; ρ₁ разности «до − после» не измерен (нужно второе
+        состояние модели)."""
         if getattr(self.model, "ARCH", "") != "optimal": return None  # метрика определена для причинной модели optimal
         import numpy as _np, torch as _t  # массивы и тензоры
         k = self.k; b = data[-n:]  # контекст и хвост
         if len(b) < k + 64: return None  # мало
-        a = _np.frombuffer(b, dtype=_np.uint8).astype(_np.int64); pos = _np.arange(0, len(a) - k, max(1, k // 2))  # начала окон
+        a = _np.frombuffer(b, dtype=_np.uint8).astype(_np.int64); pos = _np.arange(0, len(a) - k, max(1, k // 2))  # начала окон с перекрытием 50 %
         X = _t.as_tensor(_np.stack([a[p: p + k] for p in pos]), dtype=_t.long, device=getattr(self.model, "device", "cpu")); y = _t.as_tensor(a[pos + k], dtype=_t.long, device=X.device)  # окна и ответы
         with _t.no_grad(): return _t.nn.functional.cross_entropy(self.model.logits(X), y, reduction="none").float().cpu().numpy()  # CE каждого окна
     def _restore_blocks(self, nblocks: int, frozen: set) -> None:  # вернуть число блоков роста и набор замороженных к значениям до приёма
@@ -2522,7 +2539,7 @@ class Unified:
             if len(d) < 8256:  # короткий домен — хвост не меряется (как прежде)
                 continue  # пропустить
             a = _np.frombuffer(d[-8192:], dtype=_np.uint8).astype(_np.int64)  # хвост
-            pos = _np.arange(0, len(a) - k, step)  # начала окон с перекрытием — как в _tail_ce
+            pos = _np.arange(0, len(a) - k, step)  # начала окон: шаг k, без перекрытия (step выше); _tail_ce идёт с шагом k//2
             if len(pos) == 0:  # нет окон
                 continue  # пропустить
             batch.append((_np.stack([a[p: p + k] for p in pos]), a[pos + k])); n_cur += len(pos)  # домен в батч
@@ -2976,20 +2993,24 @@ class Unified:
 
     ADAPTER_REVOKE = 2  # число замеров подряд с доказанным вредом волокна своему домену до отзыва
     def _revoke_harmful_adapter(self, name: str, ce_trunk: np.ndarray, ce_ad: np.ndarray, out: np.ndarray) -> bool:  # отзыв волокна, которое вредит своему домену (ствол научился: добавка волокна лишь усиливает ошибку)
-        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница с клипом
+        """Серия из ADAPTER_REVOKE замеров подряд с доказанным вредом: фильтр преходящего вреда, а не усиление
+        уверенности — замеры зависимы (одна модель, одна сетка), серия даёт ≈ δ, а не δ·δ (пояснение —
+        в docstring метода _prune_fiber_bank)."""
+        from hagi.base.trunk_ops import paired_margin_eb_clipped, lag1_autocorr  # парная граница с клипом и зависимость соседних окон
         d = ce_ad - ce_trunk; n = len(d)  # вред волокна по окнам: CE с волокном минус CE ствола (положительный = вредит)
         if len(d) < 32: return False  # окон мало — не решаем
         r, _ = paired_margin_eb_clipped(d, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница вреда
+        _rho = float(lag1_autocorr(d))  # зависимость соседних окон (диагностика честности радиуса)
         e = self.domains.get(name)  # запись домена
         if e is None: return False  # записи нет
         e["adapter_harm_n"] = (int(e.get("adapter_harm_n", 0)) + 1) if (d.mean() - r > 0.0) else 0  # счётчик замеров подряд с доказанным вредом
-        e["adapter_harm"] = round(float(d.mean()), 4); e["adapter_harm_lcb"] = round(float(d.mean() - r), 4)  # диагностика
+        e["adapter_harm"] = round(float(d.mean()), 4); e["adapter_harm_lcb"] = round(float(d.mean() - r), 4); e["adapter_harm_radius"] = round(float(r), 4); e["adapter_harm_rho1"] = (round(_rho, 4) if np.isfinite(_rho) else None)  # диагностика: вред, нижняя граница, радиус, зависимость окон
         if e["adapter_harm_n"] < self.ADAPTER_REVOKE: out[:] = ce_ad; return False  # вред не доказан дважды: домен мерится с волокном
         bank = self.adapter_bank; ad = bank._adapters.pop(name)  # снять волокно с банка
         _A = ad.A.detach().cpu().numpy() if hasattr(ad.A, "detach") else np.asarray(ad.A, dtype=np.float64); _B = ad.B.detach().cpu().numpy() if hasattr(ad.B, "detach") else np.asarray(ad.B, dtype=np.float64)  # веса отозванного волокна
         revoked = getattr(self, "adapter_revoked", None); revoked = ({} if revoked is None else revoked); self.adapter_revoked = revoked  # хранилище отозванных (в состоянии, не в книге)
         revoked[name] = {"A": _A, "B": _B}  # копия весов — переживает перезапуск (unified.pt)
-        e["adapter_revoked"] = {"harm": e["adapter_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # в записи книги — только метаданные: книга пишется как JSON, массивы туда нельзя
+        e["adapter_revoked"] = {"harm": e["adapter_harm"], "lcb": e["adapter_harm_lcb"], "radius": e["adapter_harm_radius"], "rho1": e["adapter_harm_rho1"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # в записи книги — только метаданные: книга пишется как JSON, массивы туда нельзя
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
         out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
         return True  # волокно отозвано
@@ -2998,9 +3019,19 @@ class Unified:
         """Каждое волокно банка меряется на хвосте (последние tail_bytes байтов) своего домена: вред = CE(ствол + волокно) − CE(ствола)
         по окнам 64; доказанный вред (mean − r > 0, тот же критерий, что у _revoke_harmful_fiber) → отзыв. Домен не трогается:
         на живом пути ingest его CE считается стволом (волокно — только при accept_via == "fiber", те отзываются в гейте).
-        Зачем: вредное волокно раздувает K селектора _route_fiber (порог окна 4·ln K / G²) и объём чекпоинта. Возвращает итог."""
+        Зачем: вредное волокно раздувает K селектора _route_fiber (порог окна 4·ln K / G²) и объём чекпоинта. Возвращает итог.
+
+        Два пути отзыва одной сущности (модуль теории RevokeStreak) различаются не строгостью, а назначением:
+        этот — по ОДНОМУ замеру (streak_revoke_subset_single: «доказан дважды подряд» ⊆ «доказан
+        один раз»), ловит сломанную форму волокна после роста ствола; _revoke_harmful_fiber — серия
+        из двух (ADAPTER_REVOKE), фильтр преходящего вреда, а НЕ усиление уверенности: оба замера
+        идут по одному хвосту одной моделью, они зависимы, и серия даёт ≈ δ, а не δ·δ
+        (streak_revoke_indep требует независимости). Для реальной устойчивости нужен второй замер
+        на другом хвосте или после следующего приёма.
+        Радиус вреда сформулирован для iid-окон; ρ₁ соседних разностей пишется в итог
+        (rho1_median, rho1_p90) и в fiber_pruned.rho1 — по ним видно, где посылка радиуса нарушена."""
         from hagi.models.optimal_lm import eval_with_fiber  # CE ствола с волокном и без
-        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница вреда
+        from hagi.base.trunk_ops import paired_margin_eb_clipped, lag1_autocorr  # парная граница вреда и зависимость соседних окон
         fibs = getattr(self, "fibers", None) or {}  # банк
         names = [nm for nm in fibs if nm in self.domains and (self.domains[nm] or {}).get("accept_via") != "fiber"]  # волокна вне гейта отзыва
         names.sort(key=lambda nm: str((self.domains[nm] or {}).get("trained_at") or ""))  # старые первыми: вред растёт с возрастом
@@ -3011,7 +3042,7 @@ class Unified:
             res_notes = True  # порция по кругу
         else:  # банка в пределах лимита
             res_notes = False  # мера всех волокон
-        res = {"status": "RAN", "fibers_rechecked": 0, "fibers_removed": 0, "harm_median": None, "before": len(fibs), "partial": bool(res_notes)}; harms: list = []  # итог
+        res = {"status": "RAN", "fibers_rechecked": 0, "fibers_removed": 0, "harm_median": None, "rho1_median": None, "rho1_p90": None, "before": len(fibs), "partial": bool(res_notes)}; harms: list = []; rhos: list = []  # итог
         for nm in names[:max_fibers]:  # не более max_fibers за проход
             data = self._domain_bytes(nm, self.domains[nm])  # байты домена
             if len(data) < 8192:  # коротко
@@ -3025,28 +3056,31 @@ class Unified:
                 if wo is None: fibs.pop(nm, None); res["fibers_removed"] += 1  # сломанное волокно — удалить
                 continue  # следующее
             d = wf - wo; r, _ = paired_margin_eb_clipped(d, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница вреда
-            harms.append(float(d.mean())); res["fibers_rechecked"] += 1  # учёт
-            if float(d.mean()) - r > 0.0:  # вред доказан
+            _rho = float(lag1_autocorr(d))  # зависимость соседних окон: радиус выше сформулирован для iid, а вклад волокна гладок по позициям — посылка нарушена (замер 26.12, копия книги, 40 волокон: ρ₁ медиана 0.253, p90 0.465, ρ₂ медиана 0.279 — зависимость длиннее AR(1); перекрытия байтов здесь нет)
+            harms.append(float(d.mean())); rhos.append(_rho); res["fibers_rechecked"] += 1  # учёт
+            if float(d.mean()) - r > 0.0:  # вред доказан (при iid-посылке радиуса)
                 fibs.pop(nm, None); res["fibers_removed"] += 1  # отзыв: в книге только метаданные
-                self.domains[nm]["fiber_pruned"] = {"harm": round(float(d.mean()), 4), "lcb": round(float(d.mean() - r), 4), "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # диагностика
-        res["harm_median"] = round(float(np.median(harms)), 4) if harms else None; res["after"] = len(fibs)  # итог
+                self.domains[nm]["fiber_pruned"] = {"harm": round(float(d.mean()), 4), "lcb": round(float(d.mean() - r), 4), "radius": round(float(r), 4), "rho1": (round(_rho, 4) if np.isfinite(_rho) else None), "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # диагностика: вред, нижняя граница, радиус, зависимость окон
+        _ok = [x for x in rhos if np.isfinite(x)]  # определённые ρ₁
+        res["harm_median"] = round(float(np.median(harms)), 4) if harms else None; res["rho1_median"] = (round(float(np.median(_ok)), 4) if _ok else None); res["rho1_p90"] = (round(float(np.percentile(_ok, 90)), 4) if _ok else None); res["after"] = len(fibs)  # итог
         return res  # журнал приёма
 
     def _revoke_harmful_fiber(self, name: str, ce_trunk: np.ndarray, ce_fib: np.ndarray) -> bool:  # отзыв волокна при откате, которое вредит своему домену после дрейфа ствола (TO-CODE 220b)
-        from hagi.base.trunk_ops import paired_margin_eb_clipped  # парная граница с клипом (как у отзыва адаптера)
+        from hagi.base.trunk_ops import paired_margin_eb_clipped, lag1_autocorr  # парная граница с клипом (как у отзыва адаптера) и зависимость соседних окон
         d = ce_fib - ce_trunk; n = len(d)  # вред волокна по окнам сетки гейта: CE с волокном минус CE ствола (положительный = вредит)
         self._fiber_vec_after_revoke = getattr(self, "_fiber_vec_after_revoke", {}); self._fiber_vec_after_revoke.pop(name, None)  # по умолчанию — с волокном
         if n < 32:  # окон мало — не решаем
-            return False  # домен мерится с волокном
+            return False  # домен меряется с волокном
         r, _ = paired_margin_eb_clipped(d, c=1.0, n_states=1, delta=self.ANCHOR_ALPHA)  # нижняя граница вреда
+        _rho = float(lag1_autocorr(d))  # зависимость соседних окон (диагностика честности радиуса)
         e = self.domains.get(name); fibs = getattr(self, "fibers", None) or {}  # запись домена и банк
         if e is None or name not in fibs:  # записи или волокна нет
             return False  # нечего отзывать
         e["fiber_harm_n"] = (int(e.get("fiber_harm_n", 0)) + 1) if (float(d.mean()) - r > 0.0) else 0  # счётчик замеров подряд с доказанным вредом
-        e["fiber_harm"] = round(float(d.mean()), 4); e["fiber_harm_lcb"] = round(float(d.mean()) - float(r), 4)  # диагностика
-        if e["fiber_harm_n"] < self.ADAPTER_REVOKE:  # вред не доказан дважды: волокно остаётся
+        e["fiber_harm"] = round(float(d.mean()), 4); e["fiber_harm_lcb"] = round(float(d.mean()) - float(r), 4); e["fiber_harm_radius"] = round(float(r), 4); e["fiber_harm_rho1"] = (round(_rho, 4) if np.isfinite(_rho) else None)  # диагностика: вред, нижняя граница, радиус, зависимость окон
+        if e["fiber_harm_n"] < self.ADAPTER_REVOKE:  # вред не доказан дважды: волокно остаётся (серия — фильтр преходящего вреда, не усиление уверенности: замеры зависимы, пояснение — в docstring метода _prune_fiber_bank)
             return False  # домен мерится с волокном
-        fibs.pop(name); e["fiber_revoked"] = {"harm": e["fiber_harm"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # отзыв: в книге только метаданные
+        fibs.pop(name); e["fiber_revoked"] = {"harm": e["fiber_harm"], "lcb": e["fiber_harm_lcb"], "radius": e["fiber_harm_radius"], "rho1": e["fiber_harm_rho1"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # отзыв: в книге только метаданные
         e["accept_via"] = None; e["rolled_back"] = True; e["ce"] = None  # домен снова откатанный с малым l_new: вернётся в retry_queue
         self._fiber_vec_after_revoke[name] = ce_trunk  # домен мерится стволом
         return True  # волокно отозвано
