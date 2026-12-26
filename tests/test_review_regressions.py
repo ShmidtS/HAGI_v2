@@ -397,3 +397,22 @@ def test_catoni_diag_reports_window_cap() -> None:  # свойство 17
     assert cd["n_median"] == 255 and cd["n_max"] == 255 and cd["n_total"] == 20 * 255  # окна доменов в отчёте
     assert cd["window_cap"] == int(Unified.WINDOW_GRID_REF) and cd["budget"] == int(Unified.OLD_GATE_WINDOWS)  # потолок и бюджет видны
     assert cd["n_total"] <= cd["budget"]  # сумма n_i не превышает бюджет
+
+
+def test_accept_via_adapter_all_windows_no_zero_division(monkeypatch) -> None:  # свойство 18
+    """ADAPTER_VAL_WINDOWS = 0 документирован как «все проверочные окна», но в _accept_via_adapter
+    не было охраны `<= 0`: при GROW адаптера и откате ствола _vi[::max(k, -(-len(_vi) // 0))]
+    падало ZeroDivisionError. Проверка: с ADAPTER_VAL_WINDOWS = 0 и проходящим гейтом приём через
+    адаптер возвращает COMMIT, а не падает."""
+    monkeypatch.setattr(U, "ADAPTER_VAL_WINDOWS", 0)  # значение «все окна»
+    u = object.__new__(Unified)  # без конструктора
+    u.model = _EmptyModel()  # модель-заглушка (k, t, device, domain_adapter)
+    class _Bank:  # банк адаптеров: один адаптер ранга 2
+        d = 8; _adapters = {"ns_x": type("Ad", (), {"r": 2})()}  # ширина банка и адаптер ранга 2 для домена ns_x
+    u.adapter_bank = _Bank()  # банк
+    monkeypatch.setattr(u, "_windows", lambda source, pos: (pos, pos))  # окна-заглушка: длина = число позиций
+    monkeypatch.setattr(u, "_adapter_val_ce", lambda ad, X, y: (np.full(len(X), 0.5) if getattr(ad, "r", None) == 2 else np.full(len(X), 1.0)))  # адаптер лучше ствола на 0.5 нат
+    entry = {"adapter": {"status": "GROW"}}  # гейт адаптера пропустил
+    data = bytes(400)  # домен длиной больше k + 2
+    res = u._accept_via_adapter("ns_x", data, entry, rolled_back=True)  # реальный метод
+    assert res is not None and res["gain"] == 0.5 and res["rank"] == 2  # COMMIT через адаптер, не ZeroDivisionError

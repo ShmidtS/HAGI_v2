@@ -2309,7 +2309,7 @@ class Unified:
         from hagi.base.trunk_ops import LowRankAdapter as _LRA  # адаптер ранга 1 без обучения — тождество (ствол)
         if not (rolled_back and (entry.get("adapter") or {}).get("status") == "GROW" and getattr(self, "adapter_bank", None) is not None and source in self.adapter_bank._adapters):  # ствол не откатан или волокно не сертифицировало выигрыш
             return None  # волокно не участвует
-        _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi if len(_vi) <= ADAPTER_VAL_WINDOWS else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # шаг ≥ k: окна не перекрываются, разности независимы (посылка indep_threshold; прежний linspace давал шаг < k и занижал радиус)  # окна домена
+        _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # шаг ≥ k: окна не перекрываются, разности независимы (посылка indep_threshold; прежний linspace давал шаг < k и занижал радиус); ADAPTER_VAL_WINDOWS = 0 (все окна) — без деления на ноль  # окна домена
         from hagi.base.trunk_ops import paired_margin_eb  # парная EB-граница (как в trunk-гейте)
         _v_ad = self._adapter_val_ce(self.adapter_bank._adapters[source], *_val); _v_tr = self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val)  # CE по окнам: с волокном и ствола
         _d = _v_tr - _v_ad; _ce_ad, _ce_tr = float(_v_ad.mean()), float(_v_tr.mean())  # парная разность (> 0 — волокно лучше) и средние
