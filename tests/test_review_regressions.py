@@ -416,3 +416,15 @@ def test_accept_via_adapter_all_windows_no_zero_division(monkeypatch) -> None:  
     data = bytes(400)  # домен длиной больше k + 2
     res = u._accept_via_adapter("ns_x", data, entry, rolled_back=True)  # реальный метод
     assert res is not None and res["gain"] == 0.5 and res["rank"] == 2  # COMMIT через адаптер, не ZeroDivisionError
+
+
+def test_ingest_report_has_tail_transfer() -> None:  # свойство 19
+    """P2-57: отчёт приёма несёт честный перенос хвоста tail_transfer = tail_ce / ce_before (одни окна —
+    последние 8192 байта) и флаг no_transfer (хвост не улучшился после обучения); прежде перенос
+    пересчитывали глазами по двум полям, а строка cycle.log смешивала окна (хвост до → holdout обучения)."""
+    tree = _ingest_tree()  # дерево ingest
+    assigns = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and any(isinstance(t_, ast.Subscript) and isinstance(t_.slice, ast.Constant) and t_.slice.value == "tail_transfer" for t_ in n.targets)]  # присваивания entry["tail_transfer"]
+    assert assigns, "entry['tail_transfer'] не присваивается в ingest"  # честный перенос хвоста пишется
+    rep = [n for n in ast.walk(tree) if isinstance(n, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "tail_transfer" for k in n.keys)]  # словарь отчёта с ключом
+    assert rep, "отчёт ingest не содержит tail_transfer"  # ключ в отчёте
+    assert any(isinstance(k, ast.Constant) and k.value == "no_transfer" for n in rep for k in n.keys), "отчёт ingest не содержит no_transfer"  # флаг нулевого переноса

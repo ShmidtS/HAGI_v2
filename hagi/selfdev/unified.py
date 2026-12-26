@@ -753,6 +753,7 @@ class Unified:
         # обучения). Поле ce — CE на хвосте склеенного потока повторов всех доменов; оно
         # не измеряет перенос: в рабочей книге ce 0.78..1.63 при tail_ce 3.2..4.9.
         entry["tail_ce"] = self._tail_ce(data)  # CE на хвосте нового домена после обучения
+        _cb_tr = entry.get("ce_before"); entry["tail_transfer"] = (round(float(entry["tail_ce"]) / float(_cb_tr), 4) if (entry.get("tail_ce") is not None and _cb_tr is not None and float(_cb_tr) > 0.0) else None)  # P2-57: честный перенос хвоста tail_ce / ce_before (одни окна — 8192 последних байтов); прежде пересчить его приходилось глазами
         if widen.get("status") == "GROW" and new_ce_before is not None and entry["tail_ce"] is not None:  # рост принят по потенциалу (rho_free): TO-CODE 14p требует, чтобы он был оплачен
             # последующим обучением: dE >= 2·λ_B·δB (составное widen → opt; widen с gain = 0 поднимает Ψ₄ ровно на λ_B·δB — не шаг).
             # δB в натах — как цена блока роста: λ_M·Δnumel/numel (ADMIT_MEM_COST); dE — перенос на хвосте домена (до − после).
@@ -924,6 +925,8 @@ class Unified:
             "replay_bytes": len(combined),  # длина обучающей выборки
             "holdout_ce": ce,  # CE последнего повтора на отложенных данных
             "tail_ce": entry.get("tail_ce"),  # CE на хвосте самого нового домена после обучения (перенос)
+            "tail_transfer": entry.get("tail_transfer"),  # P2-57: честный перенос хвоста tail_ce / ce_before (одни окна)
+            "no_transfer": (True if (entry.get("tail_ce") is not None and entry.get("ce_before") is not None and float(entry["tail_ce"]) >= float(entry["ce_before"])) else False),  # P2-57: хвост не улучшился после обучения (кандидат в критерий; пока только флаг в отчёте)
             "old_ce": entry.get("old_ce"),  # CE на старых доменах
             "old_ce_pre": old_ce_pre,  # CE на старых доменах ДО приёма (накопление знаний: должна снижаться от чанка к чанку)
             "new_ce_before": new_ce_before,  # CE нового домена до обучения (перенос)
