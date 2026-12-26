@@ -933,6 +933,7 @@ class Unified:
             "widen_paid": entry.get("widen_paid"),  # оплачен ли рост обучения (TO-CODE 14p): dE против 2·λ_B·δB
             "growth": growth,  # итог роста ёмкости
             "widen": widen,  # итог авто-роста ширины по насыщению GPM
+            "widen_unpaid": int(getattr(self, "_WIDEN_UNPAID", 0)),  # P2-59: счётчик неоплаченных widen (dE < 2·λ_B·δB) — прежде только считался, в отчёт не попадал
             "replay_per_domain": round(len(replay_bytes) / n_past, 1),  # байт повтора на старый домен за шаг: ~175 при равной раскладке — признак голодания повтора (поломка приёма с ростом книги) байт повтора на старый домен за шаг: ~175 при равной раскладке — признак голодания повтора (поломка приёма с ростом книги)
             "merge": merge,  # итог слияния доменов
             "shrink": shrink,  # итог сокращения глубины (MDL по сертификату)
@@ -2709,6 +2710,7 @@ class Unified:
                 unprotected.append((nm, len(seg), "few_windows"))  # записать: окон меньше порога, радиус больше любого урона
                 continue  # пропустить
             drift = float(seg.mean() - anchor); se = float(seg.std() / len(seg) ** 0.5)  # прирост от опоры и ошибка среднего
+            _b_d = _r_eb = _r_clip = None  # P2-60: b = max|d|, радиус EB и радиус клипа раздельно (заполняются в ветке решения)
             _afull = (self.domains.get(nm) or {}).get("gate_anchor_vec")  # опора на ПОЛНОЙ сетке (если записана)
             _pos, _nf = ((self._gate_window_positions(len(self._domain_bytes(nm, self.domains[nm])) - self.model.k, len(seg), self.model.k)) if _afull is not None else (None, None))  # позиции окон seg в полной сетке — только если опора есть
             if _afull is not None and _nf == len(_afull) and len(_pos) == len(seg):  # опора и сегмент — на одних окнах: парная разность «после − до»
@@ -2716,11 +2718,11 @@ class Unified:
                 drift = float(_pd.mean()); se = float(_pd.std() / len(_pd) ** 0.5)  # прирост — среднее парных разностей
                 _paired.append((nm, len(seg), drift, float(paired_margin_eb(_pd, n_states=_n_st, delta=self.ANCHOR_ALPHA)), float(_pd.std())))  # диагностика парного радиуса
                 _ps_dec = (_pd if v_pre is None else np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float))  # разность РЕШЕНИЯ: накопленная от опоры либо за приём — одна и та же для среднего и радиуса
-                scored = float(np.mean(_ps_dec)) - paired_margin_eb(_ps_dec, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус парный радиус ТОЙ ЖЕ разности: прежде среднее бралось за приём, а радиус — от накопленной от опоры (b = max|после − опора| вдвое-втрое больше) — с заниженным свободным членом EB это сходило, с радиусом Maurer–Pontil вред +2 ната на 64 окнах перестал блокироваться
+                _r_eb = float(paired_margin_eb(_ps_dec, n_states=_n_st, delta=self.ANCHOR_ALPHA)); _b_d = float(np.abs(_ps_dec).max()); scored = float(np.mean(_ps_dec)) - _r_eb  # P2-60: радиус EB и b = max|d| пишутся раздельно (c[3] смешивает EB и клип); прирост минус парный радиус ТОЙ ЖЕ разности: прежде среднее бралось за приём, а радиус — от накопленной от опоры (b = max|после − опора| вдвое-втрое больше) — с заниженным свободным членом EB это сходило, с радиусом Maurer–Pontil вред +2 ната на 64 окнах перестал блокироваться
                 if self.ANCHOR_CLIPPED:  # clipped-EB на парной разности (как в worst-гейте): при тяжёлом хвосте EB-радиус с b = max|d| слеп (замер: дрейф 2.1 при радиусе 1.12)
                     from hagi.base.trunk_ops import paired_margin_eb_clipped as _pmc  # импорт
                     _pd_c = (_pd if v_pre is None else np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float))  # разность для решения: накопленная от опоры либо за приём
-                    _r_c, _t_c = _pmc(-_pd_c, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _h_c = float(np.clip(_pd_c, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd_c > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_cat_c, 4), "n_windows": int(len(_pd_c)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_pd_c, -1.0, 1.0).mean()), 4)}  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
+                    _r_c, _t_c = _pmc(-_pd_c, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _r_clip = float(_r_c); _h_c = float(np.clip(_pd_c, -1.0, 1.0).mean()); _cat_c = float(np.mean(_pd_c > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_cat_c, 4), "n_windows": int(len(_pd_c)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_pd_c, -1.0, 1.0).mean()), 4)}  # здесь _pd = «после − до» (прирост): вред = +_pd (в worst-гейте _d = «до − после», вред = −_d); знак был перевёрнут (f773743): улучшение опоры на 19 nat считалось катастрофой -> 8 откатов подряд (ns_0965–0971)  # радиус по вреду, клипнутый вред, доля катастроф
                     scored = max(scored, _h_c - _r_c)  # строгое из двух
                     self._anchor_step_worst = max(self._anchor_step_worst, _h_c - _r_c)  # наихудший прирост за приём по книге
                     if self.ANCHOR_CAT_PROVEN:  # доказанная доля: точный корень klBern (TO-CODE 21zh) с минимумом Хефдинга и a — та же функция, что в _worst_exceeds (21t); прежний Хефдинг был слеп к долям 0.06–0.19 при пороге 0.02
@@ -2738,7 +2740,7 @@ class Unified:
                             scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # откат
 
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
-                scored = drift - paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост минус радиус (b — по выборке): априорный клип c=1 здесь НЕПРИМЕНИМ — аддитивный член 2·c·L/n = 0.40 нат при 64 окнах и 0.22 при 117 (больше допуска 0.25) даёт ложные откаты на шуме 300/300 и слепоту к разбросу окон до 24 нат (tests/test_anchor_gate.py)
+                _r_eb = float(paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)); _b_d = float(np.abs(seg - anchor).max()); scored = drift - _r_eb  # прирост минус радиус (b — по выборке): априорный клип c=1 здесь НЕПРИМЕНИМ — аддитивный член 2·c·L/n = 0.40 нат при 64 окнах и 0.22 при 117 (больше допуска 0.25) даёт ложные откаты на шуме 300/300 и слепоту к разбросу окон до 24 нат (tests/test_anchor_gate.py)
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
                     _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус (b — по выборке; априорный клип неприменим — ветка ANCHOR_RADIUS выше)
                     _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_ps, -1.0, 1.0).mean()), 4)}  # диагностика катастрофы
@@ -2746,7 +2748,7 @@ class Unified:
             else:  # прежний запас
                 scored = drift - self.ANCHOR_SE_MULT * se  # прирост от опоры за вычетом запаса на шум
             _dd = seg - anchor  # разность CE окон «текущая − опора» этого домена (для диагностики Катони)
-            _cat.append((drift, len(seg), float(((_dd - _dd.mean()) ** 2).sum()), max(0.0, drift - scored)))  # дрейф, окна, сумма квадратов, радиус решения = дрейф − запас
+            _cat.append((drift, len(seg), float(((_dd - _dd.mean()) ** 2).sum()), max(0.0, drift - scored), _b_d, _r_eb, _r_clip))  # дрейф, окна, сумма квадратов, радиус решения = дрейф − запас; P2-60: b = max|d|, r_EB, r_clip раздельно
             _n_cmp += 1  # сравниваемый домен
             if scored > self.WORST_TOL_ROLLBACK: _n_hit += 1  # доказанный дрейф от опоры
             if scored > worst:  # хуже
@@ -2776,7 +2778,10 @@ class Unified:
             self._catoni_diag = {"domains": len(_cat), "sigma2": round(_s2, 4), "catoni_radius_median": round(float(np.median(_r_cat)), 4), "eb_radius_median": round(float(np.median([c[3] for c in _cat])), 4),  # доменов, дисперсия, медианные радиусы
                                 "eb_blind": int(sum(1 for c in _cat if c[3] > self.WORST_TOL_ROLLBACK)), "eb_flagged": int(sum(1 for c in _cat if c[0] - c[3] > self.WORST_TOL_ROLLBACK)),  # Бернстайн: слепых доменов и помеченных
                                 "catoni_flagged": len(_flag), "catoni_top": sorted(_flag, reverse=True)[:5],  # Катони: число помеченных и крупнейшие дрейфы
-                                "n_median": int(np.median([c[1] for c in _cat])), "n_max": int(max(c[1] for c in _cat)), "n_total": int(_N), "budget": int(self.OLD_GATE_WINDOWS), "window_cap": int(self.WINDOW_GRID_REF)}  # окна на домен (P2-58): потолок сетки виден, сумма n_i против бюджета
+                                "n_median": int(np.median([c[1] for c in _cat])), "n_max": int(max(c[1] for c in _cat)), "n_total": int(_N), "budget": int(self.OLD_GATE_WINDOWS), "window_cap": int(self.WINDOW_GRID_REF),  # окна на домен (P2-58): потолок сетки виден, сумма n_i против бюджета
+                                "b_median": (round(float(np.median([c[4] for c in _cat if c[4] is not None])), 4) if any(c[4] is not None for c in _cat) else None),  # P2-60: b = max|d| по домену (член размаха EB)
+                                "r_eb_median": (round(float(np.median([c[5] for c in _cat if c[5] is not None])), 4) if any(c[5] is not None for c in _cat) else None),  # P2-60: радиус EB (сырой, без клипа)
+                                "r_clip_median": (round(float(np.median([c[6] for c in _cat if c[6] is not None])), 4) if any(c[6] is not None for c in _cat) else None)}  # P2-60: радиус клипа (c = 1, b = 2c); c[3] — использованный в решении запас = min(r_EB, r_clip)
         self._anchor_hits = _n_hit; self._anchor_reanchored = getattr(self, "_anchor_reanchored", None); worst_out = getattr(self, "_anchor_worst_cum", worst) if v_pre is not None else worst  # наружу — накопленный сдвиг наихудшего по решению домена
         self._anchor_hits = _n_hit; self._anchor_reanchored = getattr(self, "_anchor_reanchored", None)  # диагностика: сколько доменов с доказанным дрейфом и пере-опора этого вызова
         if self._anchor_step_worst > float("-inf"): self._anchor_step_worst = round(float(self._anchor_step_worst), 4)  # прирост за приём (для отчёта)

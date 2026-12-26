@@ -428,3 +428,38 @@ def test_ingest_report_has_tail_transfer() -> None:  # свойство 19
     rep = [n for n in ast.walk(tree) if isinstance(n, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "tail_transfer" for k in n.keys)]  # словарь отчёта с ключом
     assert rep, "отчёт ingest не содержит tail_transfer"  # ключ в отчёте
     assert any(isinstance(k, ast.Constant) and k.value == "no_transfer" for n in rep for k in n.keys), "отчёт ingest не содержит no_transfer"  # флаг нулевого переноса
+
+
+def test_catoni_diag_reports_b_and_radii() -> None:  # свойство 20 (P2-60)
+    """P2-60: catoni_diag пишет b = max|d|, r_EB и r_clip раздельно (c[3] = min(r_EB, r_clip) смешивает два режима:
+    радиус решения — запас, использованный в решении, а не сырой EB). Книга: домены с опорой на полной сетке
+    (296 окон — столько даёт домен-заглушка при k = 64 и WINDOW_GRID_REF = 564), парная ветка и клип работают."""
+    rng = np.random.default_rng(0)  # зерно фиксировано
+    u = object.__new__(Unified); u.model = _EmptyModel(); u._anchor_lone = None  # без конструктора
+    txt = b"the quick brown fox jumps over the lazy dog while the model reads bytes of a plain text domain " * 200  # байты домена-заглушки (19000)
+    u._domain_bytes = (lambda txt: (lambda name, entry: txt))(txt)  # один и тот же текст для всех доменов
+    k = u.model.k; n = len(txt) - k; nf = len(range(0, n, max(k, n // Unified.WINDOW_GRID_REF)))  # полная сетка окон
+    names = ["ns_00", "ns_01", "ns_02"]  # три домена
+    u.domains = {}; u._vec_names = names; u._vec_bounds = [i * nf for i in range(4)]  # раскладка вектора
+    v_pre = 2.0 + rng.standard_normal(3 * nf) * 0.5; v_post = v_pre.copy()  # CE до и после приёма
+    for i, nm in enumerate(names):  # по доменам: сдвиг и опора на ПОЛНОЙ сетке
+        sl = slice(i * nf, (i + 1) * nf)  # срез домена
+        v_post[sl] += 0.3 + rng.standard_normal(nf) * 0.1  # дрейф домена
+        u.domains[nm] = {"ce": 2.0, "gate_anchor": float(v_pre[sl].mean()), "gate_anchor_vec": [float(x) for x in v_pre[sl]]}  # приёмный CE, опора и вектор
+    u._anchor_exceeds(v_post, v_pre)  # реальный гейт по опоре (парная ветка + клип)
+    cd = u._catoni_diag  # диагностика
+    assert cd is not None and cd["domains"] == 3  # домены с опорой
+    assert cd["b_median"] is not None and cd["b_median"] > 0  # b = max|d| пишется
+    assert abs(cd["b_median"] - float(np.median([np.abs(v_post[i * nf:(i + 1) * nf] - v_pre[i * nf:(i + 1) * nf]).max() for i in range(3)]))) < 1e-3  # b_median — действительно медиана max|d| по доменам
+    assert cd["r_eb_median"] is not None and cd["r_eb_median"] > 0  # радиус EB пишется
+    assert cd["r_clip_median"] is not None and cd["r_clip_median"] > 0  # радиус клипа (ANCHOR_CLIPPED = 1) пишется
+    assert (cd["r_clip_median"] <= cd["r_eb_median"]) == (cd["b_median"] > 2.0)  # клип не шире EB ⟺ b > 2c (c = 1); здесь b ≈ 0.57 < 2 — клип шире
+
+
+def test_ingest_report_reads_widen_unpaid() -> None:  # свойство 21 (P2-59)
+    """P2-59: счётчик неоплаченных widen (_WIDEN_UNPAID) прежде только инкрементировался и нигде не читался.
+    Теперь он попадает в отчёт приёма (widen_unpaid) — иначе «модель может только расти» не видно в журнале."""
+    tree = _ingest_tree()  # дерево ingest
+    rep = [n for n in ast.walk(tree) if isinstance(n, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "widen_unpaid" for k in n.keys)]  # словарь отчёта с ключом
+    assert rep, "отчёт ingest не содержит widen_unpaid"  # ключ в отчёте
+    assert any(isinstance(k, ast.Constant) and k.value == "_WIDEN_UNPAID" for n in ast.walk(tree) for k in [n] if isinstance(n, ast.Constant))  # счётчик читается в ingest

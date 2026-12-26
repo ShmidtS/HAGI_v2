@@ -327,6 +327,8 @@ def main() -> None:
         wd = r.get("widen") or {}  # итог авто-роста ширины по насыщению защиты или пустой словарь
         if wd.get("status") == "GROW":  # ширина ствола расширена
             print( f"    widen: {wd.get('d', ['?','?'])[0]}->{wd.get('d', ['?','?'])[1]} rho_free={wd.get('rho')} worst={wd.get('worst')}", flush=True, )  # печать роста ширины, доли свободного градиента и самого насыщенного веса
+        if r.get("widen_unpaid"):  # P2-59: неоплаченные widen накоплены (dE < 2·λ_B·δB) — прежде счётчик _WIDEN_UNPAID нигде не читался
+            print( f"    widen unpaid: {r.get('widen_unpaid')} (dE < 2·λ_B·δB; откат widen необратим при RMSNorm)", flush=True, )  # печать счётчика неоплаченных расширений
         _unp = (u.domains.get(r.get("source")) or {}).get("gate_unprotected")  # старые домены вне защиты гейта: причина -> число (запись книги)
         _cd = (u.domains.get(r.get("source")) or {}).get("catoni_diag")  # расхождение радиусов Бернстайна и Катони (запись книги)
         if _cd and _cd.get("catoni_flagged"):  # Катони видит дрейфы, которые пропускает радиус решения
