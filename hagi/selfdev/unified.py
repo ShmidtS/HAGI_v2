@@ -361,6 +361,7 @@ class Unified:
             Возвращает словарь: source, bytes, new, replay_domains, replay_bytes,
             holdout_ce, old_ce, growth, repair, regression, seconds. Для куска
             короче 4096 байт обучение не идёт, возвращается skipped="too_small"."""
+        self._anchor_lone = None  # событие одиночного вреда живёт один приём: без сброса повторно увеличивает lone_harm_hits на следующем приёме без вреда
         self._INGEST_T0 = time.time()  # начало приёма (для timing.ingest_sec)
         _th0 = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # веса до приёма по именам: step_norm = ‖Δθ‖ и step_norm_cover — доля параметров, вошедших в норму (21zz add.50, 21zz-G)
         import numpy as np  # численные массивы
@@ -2337,7 +2338,17 @@ class Unified:
             начала 0, step, 2·step, ...; окно i — байты [i, i+k), ответ idx[i+k].
             Возвращает (имена, конкатенация векторов CE) либо (None, None).
             Вектор нужен парному гейту: граница эмпирического Бернштейна
-            применяется к разностям по окнам, а не к среднему средних."""
+            применяется к разностям по окнам, а не к среднему средних.
+
+            ПОСЫЛКА, которую эта сетка НЕ доказывает: теоремы PairedGain (admit_false_le и
+            производные) сформулированы для произведений q × q × … — независимых одинаково
+            распределённых наблюдений. Непересекающиеся окна не пересекаются БАЙТАМИ
+            (ValWindows), но в тексте и исходном коде зависимости живут дальше окна k = 64.
+            Значит сертификат гейта условен: он верен в той мере, в какой зависимость окон
+            мала. Это эмпирический статистический фильтр с оценкой радиуса по выборке, а не
+            безусловная вероятностная гарантия на реальном корпусе. У честной модели
+            зависимых наблюдений (блочная поправка BlockDependence: N_eff ≥ N(1−ρ)/(1+ρ))
+            радиус больше; ρ для реальных окон не измерен — кандидат на замер."""
         names = [n for n in self.domains if n != exclude]  # все домены, кроме exclude
         if not names:  # старых доменов нет
             return None, None  # пустой результат
@@ -2723,7 +2734,7 @@ class Unified:
         self._anchor_hits = _n_hit; self._anchor_reanchored = getattr(self, "_anchor_reanchored", None)  # диагностика: сколько доменов с доказанным дрейфом и пере-опора этого вызова
         if self._anchor_step_worst > float("-inf"): self._anchor_step_worst = round(float(self._anchor_step_worst), 4)  # прирост за приём (для отчёта)
         if _cat_hit: return True, (None if worst_name is None else worst_out), worst_name  # катастрофа от опоры на каком-либо домене — блокирует всегда
-        if _n_cmp >= 16 and self.WORST_LONE and _n_hit < self.WORST_MIN_HARM_DOMAINS and not _cat_hit: self._anchor_lone = (worst, worst_name); return False, (None if worst_name is None else worst), worst_name  # одиночный дрейф от опоры в большой книге приём не блокирует (максимум по ~600 доменам без поправки на их число); жертва — в защиту
+        if _n_cmp >= 16 and self.WORST_LONE and worst > 0.0 and _n_hit < self.WORST_MIN_HARM_DOMAINS and not _cat_hit: self._anchor_lone = (worst, worst_name);  # worst > 0: вред доказан только при положительной оценке (иначе счётчик забывания растёт без ухудшения, P2-46) return False, (None if worst_name is None else worst), worst_name  # одиночный дрейф от опоры в большой книге приём не блокирует (максимум по ~600 доменам без поправки на их число); жертва — в защиту
         return (worst > self.WORST_TOL_ROLLBACK), (None if worst_name is None else worst_out), worst_name  # превышение, величина, домен
 
     def emb_row_weight(self) -> "np.ndarray | None":

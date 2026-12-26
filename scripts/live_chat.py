@@ -88,7 +88,10 @@ def sample_mixture(P: MirrorHedgeStreamPredictor, n_bytes: int, temp: float, see
 def main() -> None:  # главный цикл чата
     u = load_readonly()  # загрузить модель (копия в памяти)
     m = u.model  # модель
-    P = MirrorHedgeStreamPredictor(m)  # нейро-символьная смесь (один предиктор на модель: он держит состояние модели)
+    P = MirrorHedgeStreamPredictor(m)  # нейро-символьная смесь: ДЕРЖАТЕЛЬ ВЕСОВ экспертов. Сам потоковый предиктор создаётся заново на каждую реплику
+    # (контракт: один предиктор = один прогон ровно нужного контекста на ТЕКУЩИХ весах). Прежде P был один на все реплики: история подавалась повторно
+    # (PPM/LZP/Hedge считали одни байты много раз), а после train_certified рекуррентное состояние и семантическая память оставались от прежних весов.
+    MIN_LEARN = None  # минимальная длина реплики для обучения (вычисляется ниже по m.k и доле контроля)
     doms = sum(1 for s in u.domains if s.split("_")[-1].isdigit())  # число доменов в книге
     log = CKPT / "inbox" / ("live_" + time.strftime("%Y%m%d_%H%M%S") + ".chat")  # файл диалога для цикла
     log.parent.mkdir(parents=True, exist_ok=True)  # каталог ящика
@@ -145,7 +148,8 @@ def main() -> None:  # главный цикл чата
         turn += 1  # счётчик реплик
         t0 = time.time()  # начало замера
         ce0 = ce_text(m, msg) if len(msg.encode("utf-8")) >= m.k + 2 else float("nan")  # CE нейрона до (если текст длиннее окна)
-        w0 = P.weights.copy()  # веса экспертов до
+        w0 = P.weights.copy()  # веса экспертов до (переносятся в новый предиктор)
+        P = MirrorHedgeStreamPredictor(m); P.weights = w0.copy()  # свежий потоковый предиктор: пустая история, состояние на текущих весах (веса экспертов сохранены)
         ce_mix0 = ce_mixture(MirrorHedgeStreamPredictor(m), msg) if state["sym"] and len(msg.encode("utf-8")) >= 8 else float("nan")  # CE смеси на свежем предикторе (до опыта диалога)
         if reply:  # ответ модели
             prompt = (hist + "\n" + msg)[-m.k:] if hist else msg  # контекст: история + реплика, не длиннее окна
@@ -158,13 +162,17 @@ def main() -> None:  # главный цикл чата
             print("МОДЕЛЬ> " + ans.replace("\x00", "·").replace("\n", " ⏎ "), flush=True)  # печать ответа
         else:  # без ответа
             ans = ""  # пусто
-        if learn and state["epochs"] > 0 and len(msg.encode("utf-8")) >= 40:  # нейронное дообучение (текст не короче 40 байт)
+        _nb = len(msg.encode("utf-8"))  # длина реплики в байтах
+        if MIN_LEARN is None:  # обе части разбиения (обучение 1 − holdout, контроль holdout) должны вместить окно k + цель без дополнения нулями:
+            _ho = 0.15  # доля контроля train_certified (holdout по умолчанию)
+            MIN_LEARN = next(n_ for n_ in range(1, 100000) if int(n_ * (1.0 - _ho)) >= m.k + 1 and n_ - int(n_ * (1.0 - _ho)) >= m.k + 1)  # наименьшая такая длина (k = 64: 427)
+        if learn and state["epochs"] > 0 and _nb >= MIN_LEARN:  # нейронное дообучение (обе части разбиения длиннее окна + цель; короче — цели дополнялись нулями)
             r = m.train_certified(msg.encode("utf-8"), epochs=state["epochs"])  # дообучение на реплике (GPM-проекция внутри)
             ce1 = ce_text(m, msg) if ce0 == ce0 else float("nan")  # CE после
             print("[учится: {:.1f}s | CE нейро на реплике {:.3f} -> {:.3f} | контроль {:.3f} -> {:.3f} | веса: {}]".format(  # итог нейронного обучения
                 time.time() - t0, ce0, ce1, r["val_ce_before"], r["holdout_ce"], r.get("weights")), flush=True)  # итог нейронного обучения
         elif learn:  # текст слишком короткий для обучения
-            print("[реплика короче 40 байт — нейрону учиться не на чем]", flush=True)  # сообщение
+            print("[реплика {} байт < {} — короче окна с контролем: части разбиения пришлось бы дополнять нулями; нейрон не учится]".format(_nb, MIN_LEARN), flush=True)  # сообщение
         print("[символьная смесь: веса [нейро, PPM, LZP] {} -> {} | CE смеси на реплике (до опыта) {:.3f}]".format(  # итог символьного обучения
             np.round(w0, 3), np.round(P.weights, 3), ce_mix0), flush=True)  # итог символьного обучения
         hist = (hist + "\n" + msg + "\n" + ans)[-m.k:]  # обновить историю (не длиннее окна)

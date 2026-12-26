@@ -2250,7 +2250,8 @@ class StreamState:
         self.h_buf = f(2, d)  # скрытые для короткой свёртки: [-2], [-1]
         self.h_prev = f(d)  # скрытое предыдущего шага (гейт границ)
         self.x_prev = 0  # предыдущий байт (для хэша биграмм)
-        self.hist = bytearray()  # последние max(16, BYPASS_L) = 24 байта истории (дальнему словарю нужен ключ 24; до dc18684 хранил 5 — был слеп) (для словарей точного обхода)
+        self._HIST_L = max(5, BYPASS_L)  # нейросети хватает 5 (как forward_seq), дальнему словарю нужен ключ BYPASS_L
+        self.hist = bytearray()  # последние _HIST_L = 24 байта истории (дальнему словарю нужен ключ 24; до dc18684 хранил 5 — был слеп) (для словарей точного обхода)
         self.S1 = f(H, hd, hd)  # состояние GDN уровня 1
         self.S2 = f(H, hd, hd)  # состояние GDN уровня 2
         self.n = 0  # число шагов
@@ -2264,7 +2265,7 @@ class StreamState:
         на одну позицию (прогноз байта i сравнивался с прогнозом байта i + 1)."""
         m = self.m; d, H, hd = self.d, self.H, self.hd  # размеры
         with t.no_grad():  # без графа
-            self.hist.append(b); del self.hist[:-5]  # история: последние 5 байтов, включая текущий (как в forward_seq)
+            self.hist.append(b); del self.hist[:-self._HIST_L]  # история: последние max(5, BYPASS_L) = 24 байта, включая текущий; до правки 5 — дальний словарь (ключ 24) в потоке молчал, тогда как forward_seq подаёт ctx[:, -BYPASS_L:]
             e = m.emb[b]  # вложение байта, (d)
             acc = t.zeros(d, device=self.e_buf.device)  # взвешенная сумма лагов
             for li, lag in enumerate(m.LAGS):  # по лагам
@@ -2320,7 +2321,7 @@ class StreamState:
             if fib is not None:  # задано
                 lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,))
             if m.bypass_boost != 0:  # включён  # точный обход включён — как в forward_seq (по последним 5 байтам истории)
-                lg = lg + m.bypass_apply(t.as_tensor(list(self.hist), dtype=t.long, device=h_out.device)[None], t.zeros((1, len(self.hist), 256), device=h_out.device))[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция (1, 1, 256)
+                lg = lg + m.bypass_apply(t.as_tensor(list(self.hist)[-BYPASS_L:], dtype=t.long, device=h_out.device)[None], t.zeros((1, min(len(self.hist), BYPASS_L), 256), device=h_out.device))[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция (1, 1, 256)
                 self.exact_answered = bool(getattr(m, "_bypass_last", 0)) if m.bypass_boost != 0 else False  # точный словарь ответил на этой позиции (MVP-7)
         self.n += 1  # счётчик шагов
         return lg  # логиты следующего байта
