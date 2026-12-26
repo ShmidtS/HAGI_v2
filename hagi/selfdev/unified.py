@@ -676,7 +676,7 @@ class Unified:
         if _wd:  # решение есть
             worst_info["gate"] = dict(_wd)  # причина отката: anchor (накопленный дрейф от опоры) / worst_growth (прирост) / ok; прежде сохранялся только прирост по среднему, и откат по опоре выглядел как откат при приросте 0.08
         if pre_layout_diag is not None:  # раскладка «до» есть
-            v_diag = _post_vec if _post_vec is not None else self._old_domains_ce_vec(exclude=source)[1]  # вектор «после»: переданный (если был) либо один проход (модель между проверкой и диагностикой не менялась)
+            v_diag = _post_vec if _post_vec is not None else (self._last_vec[2] if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source and self._last_vec[1] is None and self._last_vec[2] is not None) else self._old_domains_ce_vec(exclude=source)[1])  # вектор «после»: переданный (если был), иначе кэш прохода после обучения (та же модель и раскладка) и лишь при его отсутствии — один проход: каждый проход по книге заново меряет вред волокон и считает его в серию отзыва, и второй проход того же состояния считал бы один замер дважды
             w_g, w_n = self._worst_domain_growth(pre_layout_diag, (v_diag, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))))  # наихудший прирост
             worst_info.update(worst_growth=w_g, worst_name=w_n, mean_gate_blind=bool(w_g is not None and w_g > self.WORST_TOL_ROLLBACK and not regression))  # средний гейт пропустил, домен просел; update, а не присваивание: gate_unprotected и gate (записаны выше) сохраняются
         if locals().get("w_n") is not None:  # наихудший домен этого приёма найден
@@ -984,15 +984,40 @@ class Unified:
             entry["h1"] = h; entry["entropic"] = bool(h >= frac * float(np.log(256)))  # запомнить оценку и решение (порог зависит от длины домена)
         return h  # энтропия
 
+    RETRY_MAX = int(os.environ.get("HAGI_RETRY_MAX", "2"))  # сколько узлов одного текста (по отпечатку байтов) могут быть в книге, чтобы забытый ещё повторялся; всего узлов не более RETRY_MAX + 1 (0 — забытые не повторяются)
+
+    def _retry_family(self, name: str) -> list[str]:  # узлы книги с тем же отпечатком байтов: один текст, принятый несколько раз
+        sha = (self.domains.get(name) or {}).get("sha")  # отпечаток домена
+        return [nm for nm, e in self.domains.items() if isinstance(e, dict) and not nm.startswith("_") and e.get("sha") == sha] if sha else [name]  # все узлы текста (без отпечатка семейство — сам домен)
+
+    def mark_retry(self, new: str, old: str) -> None:  # пометка повтора в записи: предок, попытка, глубина цепочки и её корень
+        """Глубина — число прежде принятых узлов того же текста (цепочки забытых ветвятся: корень помечается заново
+        и повторяется снова, поэтому по ссылке retry_of глубину не посчитать); корень — самый ранний узел текста."""
+        e = self.domains.get(new)  # запись повтора
+        if not isinstance(e, dict): return  # домен не записан
+        fam = self._retry_family(new)  # узлы того же текста
+        fam.sort(key=lambda nm: str((self.domains.get(nm) or {}).get("trained_at") or ""))  # по времени приёма
+        e["retry_of"] = old; e["retry_attempt"] = 1; e["retry_depth"] = max(0, len(fam) - 1); e["chain_root"] = (fam[0] if fam else old)  # аудит повтора
+
+    def retry_summary(self) -> dict:  # повторы по книге: узлов, повторно забыты, наибольшее семейство текста, предел
+        es = [e for e in self.domains.values() if isinstance(e, dict)]  # записи книги
+        fam: dict = {}  # отпечаток -> число узлов
+        for e in es:  # по записям
+            if e.get("sha"): fam[e["sha"]] = fam.get(e["sha"], 0) + 1  # учесть узел текста
+        rt = [e for e in es if e.get("retry_attempt")]  # узлы-повторы
+        return {"nodes": len(rt), "reforgotten": sum(1 for e in rt if e.get("forgotten")), "largest_family": (max(fam.values()) if fam else 0), "limit": self.RETRY_MAX + 1}  # итог
+
     def retry_queue(self, max_ce: float = 0.5) -> list[tuple[str, float]]:  # очередь повторов: откатанные домены, хорошо выученные, ещё не повторявшиеся (TO-CODE 20bj)
         """Откатанный приём с малым обученным CE — данные, которые модель умеет, но не хранит; возврат — один обычный приём
-        через те же гейты. Не более одного повтора на текст: по записи (retry_of) и по отпечатку."""
+        через те же гейты. Не более одного повтора на текст: по записи (retry_of) и по отпечатку. Забытый текст повторяется,
+        пока узлов с его отпечатком в книге не больше RETRY_MAX (всего узлов ≤ RETRY_MAX + 1): повтор лечит запись, а не ствол —
+        по книге 26.12 второй и дальнейшие повторы одного текста снова забыты в 8 из 8 случаев, а каждый стоит полного приёма."""
         done = {(e.get("retry_of") or "") for e in self.domains.values() if isinstance(e, dict)} | {(e.get("sha") or "") for e in self.domains.values() if isinstance(e, dict) and e.get("retry_attempt")}  # уже повторенные
         q = []  # кандидаты
         for nm, e in self.domains.items():  # ЗАБЫТЫЕ домены — первыми: приняты, но ствол их потерял (опора перенесена)
             if not isinstance(e, dict) or nm.startswith("_") or e.get("retry_attempt") and (e.get("retry_of") or "") == nm: continue  # повтор самого себя (цикл) запрещён; прежний повтор НЕ блокирует восстановление забытого
             fg = e.get("forgotten")  # пометка забытого
-            if fg and not e.get("degenerate") and self._not_degenerate(nm): q.append((nm, float(fg["cur_ce"])))  # хуже выученные сейчас — первыми (сортировка по убыванию ниже)
+            if fg and not e.get("degenerate") and len(self._retry_family(nm)) <= self.RETRY_MAX and self._not_degenerate(nm): q.append((nm, float(fg["cur_ce"])))  # хуже выученные сейчас — первыми (сортировка по убыванию ниже); текст с числом узлов выше RETRY_MAX не повторяется
         if q: return sorted(q, key=lambda x: -x[1])[:1]  # один повтор за раз: самый забытый
         for nm, e in self.domains.items():  # по книге
             if not isinstance(e, dict) or not e.get("rolled_back") or nm.startswith("_") or (e.get("sha") or "") in done or nm in done: continue  # не откатан либо уже повторялся
@@ -2451,10 +2476,10 @@ class Unified:
         Замер без гейта: отложенная CE 1.974 -> 2.080 (код), 1.637 -> 1.724 (текст) — балласт 4 928 параметров.
         sampled=False: априорный клип c = 0.1 (замер 6 доменов: не меньше выборочной EB, вердикты те же).
         sampled=True (откат): выборочная EB — член клипа 2cL/n ~ 0.27 при n = 625 больше выигрыша (21zz)."""
-        from hagi.models.optimal_lm import fit_domain_fiber, eval_with_fiber  # обучение волокна и CE ствола с волокном и без
+        from hagi.models.optimal_lm import fit_domain_fiber, eval_fiber_pair  # обучение волокна и CE ствола с волокном и без — из одного прохода
         cut_f = int(len(data) * 0.8)  # граница: 80% — обучение волокна, 20% — проверка
-        fib = fit_domain_fiber(self.model, data[:cut_f], rank=self.FIBER_RANK, seed=len(self.fibers), steps=self.FIBER_STEPS)  # кандидат (ствол не меняется); ранг — O32: rank 1 даёт 97 % выигрыша rank 8 при 29 % параметров
-        v_wo = eval_with_fiber(self.model, data[cut_f:], None, window=64); v_w = eval_with_fiber(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части
+        fib = fit_domain_fiber(self.model, data[:cut_f], rank=self.FIBER_RANK, seed=len(self.fibers), steps=self.FIBER_STEPS)  # кандидат (ствол не меняется); ранг — O32: rank 1 даёт 97 % выигрыша rank 8 при 29 % параметров (N(r) = r·(3d + 256) + 2304: при d ≈ 328 отношение N(1)/N(8) ≈ 0.29, при d = 304 живой модели ≈ 0.30)
+        v_wo, v_w = eval_fiber_pair(self.model, data[cut_f:], fib, window=64)  # CE по окнам отложенной части: ствол без волокна и с волокном из одного прохода (скрытое состояние ствола одно, волокно меняет только добавку к логитам)
         d = v_wo - v_w  # парная разность (> 0 — волокно лучше)
         gain = float(d.mean())  # средний выигрыш
         lower = gain - paired_margin_eb(d, n_states=1, delta=self.ANCHOR_ALPHA) if sampled else paired_gain_lcb(d, c=0.1, n_states=1, delta=self.ANCHOR_ALPHA)  # доказанная нижняя граница
@@ -2627,7 +2652,7 @@ class Unified:
                 # Порог берётся по МАКСИМУМУ(утрата от приёмного CE; накопленный дрейф drift_cum): PairedGain.tol_fixed_cumulative_unbounded —
                 # фиксированный допуск за T сбросов пропускает суммарную утрату до T·tol; drift_cum прежде писался, но в решении не читался.
                 if _acc_ce is not None and max(_cur_ce - float(_acc_ce), float(entry.get("drift_cum") or 0.0)) >= self.FORGOTTEN_DRIFT and _cur_ce >= self.FORGOTTEN_MIN_CE:  # суммарная утрата за допуск и текущий CE высок
-                    entry["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(_cur_ce, 4)}  # пометка: кандидат повтора (retry_queue берёт их первыми)
+                    entry["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(_cur_ce, 4), "why": "drift_reset"}  # пометка: кандидат повтора (retry_queue берёт их первыми); причина — накопленный дрейф, узаконенный переносом опоры
                 entry["gate_anchor"] = float(seg.mean()); entry["gate_anchor_vec"] = None; entry["gate_anchor_reset"] = True  # скалярная опора на текущем состоянии (парная — достроится миграцией)
             self.domains["_anchor_rev"] = {"rev": rev, "resets": int(meta.get("resets") or 0) + 1, "domains": len(names)}  # запомнить уровень
             print(f"    [anchor] сброс опор: новый уровень кода {rev} (был {meta.get('rev')}), доменов {len(names)}", flush=True)  # печать
@@ -2704,7 +2729,7 @@ class Unified:
                             _e_["gate_anchor_reanchored"] = _e_.get("gate_anchor"); _e_["gate_anchor"] = float(seg.mean()); _e_["gate_anchor_vec"] = None; _e_["anchor_stuck"] = 0; scored = -float("inf"); self._anchor_reanchored = (nm, round(float(seg.mean()) - float(_e_["gate_anchor_reanchored"]), 4))  # пере-опора: опора = текущая CE (утрата признана), домен больше не блокирует
                         _acc_ce = _e_.get("ce")  # приёмный CE домена
                         if _acc_ce is not None and float(seg.mean()) - float(_acc_ce) >= self.FORGOTTEN_DRIFT and float(seg.mean()) >= self.FORGOTTEN_MIN_CE:  # домен разрушен: пометка забытого
-                            _e_["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(float(seg.mean()), 4)}  # кандидат повтора (retry_queue берёт первым)
+                            _e_["forgotten"] = {"acc_ce": round(float(_acc_ce), 4), "cur_ce": round(float(seg.mean()), 4), "why": "catastrophe"}  # кандидат повтора (retry_queue берёт первым); причина — катастрофа от опоры после повторных застреваний
                         else:  # катастрофа остаётся блокирующей
                             scored = max(scored, self.WORST_TOL_ROLLBACK + 1e-6); _cat_hit = True  # откат
 
@@ -3030,7 +3055,7 @@ class Unified:
         на другом хвосте или после следующего приёма.
         Радиус вреда сформулирован для iid-окон; ρ₁ соседних разностей пишется в итог
         (rho1_median, rho1_p90) и в fiber_pruned.rho1 — по ним видно, где посылка радиуса нарушена."""
-        from hagi.models.optimal_lm import eval_with_fiber  # CE ствола с волокном и без
+        from hagi.models.optimal_lm import eval_fiber_pair  # CE ствола с волокном и без — из одного прохода
         from hagi.base.trunk_ops import paired_margin_eb_clipped, lag1_autocorr  # парная граница вреда и зависимость соседних окон
         fibs = getattr(self, "fibers", None) or {}  # банк
         names = [nm for nm in fibs if nm in self.domains and (self.domains[nm] or {}).get("accept_via") != "fiber"]  # волокна вне гейта отзыва
@@ -3049,7 +3074,7 @@ class Unified:
                 continue  # не меряем
             tail = data[-tail_bytes:]  # хвост
             try:  # прогон ствола с волокном и без (форма волокна может не совпасть со стволом после роста)
-                wo = np.asarray(eval_with_fiber(self.model, tail, None, window=64), dtype=np.float64); wf = np.asarray(eval_with_fiber(self.model, tail, fibs[nm], window=64), dtype=np.float64)  # CE по окнам
+                _wo, _wf = eval_fiber_pair(self.model, tail, fibs[nm], window=64); wo = np.asarray(_wo, dtype=np.float64); wf = np.asarray(_wf, dtype=np.float64)  # CE по окнам: ствол без волокна и с волокном из одного прохода (поток — чанком, кратным 16: иначе GDN идёт пошаговой рекурсией, 8.4 с вместо 0.6 с на хвосте)
             except Exception as ex:  # форма/устройство не совпали — волокну не место в банке
                 wf = wo = None; res.setdefault("errors", 0); res["errors"] += 1; (self.domains[nm])["fiber_pruned"] = {"error": repr(ex)[:80]}  # диагностика
             if wo is None or len(wo) < 32 or len(wo) != len(wf):  # окон мало

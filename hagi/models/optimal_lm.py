@@ -1931,22 +1931,46 @@ def fit_domain_fiber(model: "HagiOptimalLM", tr: bytes, rank: int = 8, steps: in
     return fib  # обученное волокно
 
 
-def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None" = None, window: int = 0):
-    """CE по всей последовательности (T целей за прогон); с волокном — добавка к логитам ствола.
-        window > 0: вектор CE по НЕПЕРЕСЕКАЮЩИМСЯ окнам длины window (последнее короче) — для парного EB-гейта волокна."""
+def stream_hidden(model: "HagiOptimalLM", x: t.Tensor) -> t.Tensor:
+    """Скрытое состояние одной последовательности (1, T) — чанком длины, кратной 16, и остатком с переносом состояния.
+        Блочно-параллельная форма GDN применяется только к длинам, кратным 16 (T >= 32); прочий поток идёт пошаговой
+        рекурсией по всем позициям — на хвосте 16 КБ (T = 16383) это 8.4 с против 0.56 с (замер 27.12, копия книги).
+        Остаток короче 16 позиций считается пошагочно с перенесённым состоянием (буферы лагов, свёртки и оба состояния
+        GDN переносятся целиком — разбиение ничего не меняет). Расхождение с цельным пошаговым прогоном на 8 хвостах
+        книги: CE до 3·10⁻⁴ на окно, средний вред волокна до 10⁻⁵, вердикты отзыва те же; окна обучения и гейтов
+        (T = 64) и раньше шли блочной формой."""
+    n = int(x.shape[1]); r = n % 16  # длина потока и остаток до кратности
+    if r == 0 or n < 32: return model.forward_hidden(x)  # блочная форма уже применяется (короткий поток пошагово и дёшев)
+    st: dict = {}  # переносимое состояние между чанками
+    return t.cat([model.forward_hidden(x[:, :n - r], state=st), model.forward_hidden(x[:, n - r:], state=st)], dim=1)  # чанк блочной формой, остаток — с перенесённым состоянием
+
+
+def eval_fiber_pair(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None" = None, window: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """CE по непересекающимся окнам длины window (последнее короче): ствол без волокна и ствол с волокном — из ОДНОГО прохода.
+        Скрытое состояние и логиты ствола одни и те же для обеих оценок; волокно меняет только добавку к логитам.
+        Пара побитно равна двум отдельным проходам (замер 27.12): гейт волокна и чистка банка мерят вред волокна
+        парной разностью этих двух векторов на одних окнах."""
     arr = np.frombuffer(raw, dtype=np.uint8).astype(np.int64)  # байты
     if len(arr) < model.k + 2:  # коротко
-        return float("nan")  # не определено
+        nan = float("nan")  # не определено
+        return nan, nan  # обе оценки не определены
     x = t.as_tensor(arr[:-1], dtype=t.long, device=model.device)[None]; y = t.as_tensor(arr[1:], dtype=t.long, device=model.device)  # вход и цели
     with t.no_grad():  # без графа
-        h = model._rms(model.forward_hidden(x), model.g_out)  # скрытое
+        h = model._rms(stream_hidden(model, x), model.g_out)  # скрытое
         lg = (model._head(h) @ model.emb.T) * model.out_scale + model.b_out  # логиты ствола
         if model.use_bigram_logit_skip: lg = lg + model.B_u[x] @ model.B_v  # скип
-        if fib is not None: lg = lg + fib.logits_delta(h, x)  # волокно
-        _ce = t.nn.functional.cross_entropy(lg.reshape(-1, 256), y.reshape(-1), reduction="none")  # CE по позициям
-        if window > 0:  # по окнам
-            return np.array([float(_ce[i:i + window].mean()) for i in range(0, _ce.numel(), window)], dtype=np.float64)  # вектор средних по окнам
-        return float(_ce.mean())  # контрольная кросс-энтропия
+        _ce = t.nn.functional.cross_entropy(lg.reshape(-1, 256), y.reshape(-1), reduction="none")  # CE ствола по позициям
+        _cf = _ce if fib is None else t.nn.functional.cross_entropy((lg + fib.logits_delta(h, x)).reshape(-1, 256), y.reshape(-1), reduction="none")  # CE с волокном — тех же позиций
+        if window <= 0: return float(_ce.mean()), float(_cf.mean())  # контрольные кросс-энтропии
+        return (np.array([float(_ce[i:i + window].mean()) for i in range(0, _ce.numel(), window)], dtype=np.float64),  # вектор средних по окнам: ствол
+                np.array([float(_cf[i:i + window].mean()) for i in range(0, _cf.numel(), window)], dtype=np.float64))  # ... и волокно
+
+
+def eval_with_fiber(model: "HagiOptimalLM", raw: bytes, fib: "CortexFiber | None" = None, window: int = 0):
+    """CE по всей последовательности (T целей за прогон); с волокном — добавка к логитам ствола.
+        window > 0: вектор CE по НЕПЕРЕСЕКАЮЩИМСЯ окнам длины window (последнее короче) — для парного EB-гейта волокна.
+        Обе оценки (без волокна и с волокном) из одного прохода возвращает eval_fiber_pair."""
+    return eval_fiber_pair(model, raw, fib, window)[1]  # оценка с волокном (без волокна — CE ствола)
 
 
 class MirrorHedgeStreamPredictor:

@@ -43,6 +43,41 @@ CYCLE_EPOCHS = int(__import__("os").environ.get("HAGI_CYCLE_EPOCHS", "4"))  # э
 RETRY_EVERY = int(__import__("os").environ.get("HAGI_RETRY_EVERY", "3"))  # один повтор откатанного домена на столько новых приёмов; 0 — выключено
 TAPEOUT = ( CKPT_DIR / "processor_netlist.json" )  # путь списка схем процессора (в этом файле далее не используется)
 
+
+def seam_pad( k: int ) -> int:  # длина нейтрального паддинга с каждой стороны метки стыка
+    """Не меньше окна модели k: паддинг q закрывает стыки, пока k ≤ 2·q + m (m — длина метки), поэтому константа 64
+    верна лишь при k ≤ 135 и при росте контекста перестаёт работать — без ошибки и без записи в журнал.
+    Настройка HAGI_SEAM_PAD — лишь дополнительный нижний предел."""
+    return max( int( k ), int( __import__("os").environ.get("HAGI_SEAM_PAD", "64") ) )  # окно модели или настройка — что больше
+
+
+def _jsonable( o, depth: int = 0 ):  # значение, пригодное для записи JSON: длинные списки и строки обрезаются
+    """Отчёт приёма кладётся в файл одной строкой: фазы времени, одиночный вред и итог ремонта есть только
+    в журнале цикла, который ротируется, — без файла их нельзя разобрать после следующего запуска.
+    Списки длиннее 64 элементов и строки длиннее 2000 знаков обрезаются, чтобы файл рос медленно."""
+    if hasattr( o, "item" ) and not hasattr( o, "__len__" ):  # скаляр библиотеки чисел
+        o = o.item()  # встроенный тип
+    if isinstance( o, dict ):  # словарь
+        if depth >= 6: return f"<словарь {len(o)}>"  # глубокая вложенность — только размер
+        return {str(kk): _jsonable(vv, depth + 1) for kk, vv in list(o.items())[:256]}  # значения рекурсивно, не более 256 ключей
+    if isinstance( o, (list, tuple, set)) or hasattr( o, "tolist" ):  # последовательность или массив
+        seq = list( o.tolist() ) if hasattr( o, "tolist" ) else list( o )  # в список
+        if len( seq ) > 64: return {"_n": len( seq), "head": [_jsonable(x, depth + 1) for x in seq[:8]]}  # длинная — размер и начало
+        return [ _jsonable(x, depth + 1) for x in seq ]  # поэлементно
+    if isinstance( o, str ) and len( o ) > 2000: return o[:2000] + f"…<{len(o)}>"  # длинная строка обрезана
+    if isinstance( o, bytes ): return f"<байты {len(o)}>"  # байты — только размер
+    if o is None or isinstance( o, (bool, int, float, str) ): return o  # как есть
+    return str( o )[:200]  # прочее — короткая строка
+
+
+def write_cycle_report( cid: str, r: dict, **extra ) -> None:  # отчёт приёма — строка JSON в файле каталога книги
+    """Дописать отчёт приёма в cycle_report.jsonl (одна строка на приём). Сбой записи не прерывает цикл."""
+    try:  # запись — лучшее усилие
+        with ( CKPT_DIR / "cycle_report.jsonl" ).open( "a", encoding="utf-8" ) as f:  # дописать в конец
+            f.write( json.dumps( {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "cid": cid, **extra, "report": _jsonable(r)}, ensure_ascii=False ) + chr(10) )  # время, имя куска, отчёт
+    except Exception as e:  # не записалось
+        print( "    [report] не записан: " + repr(e)[:160], flush=True, )  # причина в журнал
+
   # ---------- ВЫВОД: задачи для схем ИЗ обученного тела ----------
 
 
@@ -77,6 +112,7 @@ def main() -> None:
     chunk, chunk_bytes = [], 0  # выборки текущего куска и число его байтов
     files_now = 0  # число файлов текущего куска
     it = 0  # число завершённых итераций
+    _run_retries = 0  # повторов за этот запуск
     (CKPT_DIR / "inbox").mkdir( parents=True, exist_ok=True )  # создать каталог ящика входящих сообщений
     print( f"neuro-symbolic cycle start: chunks={st['chunks']}", flush=True )  # печать числа уже принятых кусков
     recent: list[bytes] = ( [] )  # последние чанки (материал для эволюции алгоритма обучения)
@@ -143,7 +179,7 @@ def main() -> None:
         # Разделитель длины не меньше k: окно длины k не может содержать байты двух разных файлов.
         # Прежде (метка 7 байт) последнее окно файла A получало метку из начала файла B — переход, которого
         # в данных нет.
-        _sep = b"\n" * max(64, int(__import__("os").environ.get("HAGI_SEAM_PAD", "64")))  # нейтральные переводы строк
+        _sep = b"\n" * seam_pad(u.model.k)  # нейтральные переводы строк: с каждой стороны метки не меньше k (паддинг 64 закрывал стыки лишь при k ≤ 135)
         blob = (_sep + b"\x00FILE\x00" + _sep).join( chunk )  # склеить выборки: паддинг, метка, паддинг
         (CKPT_DIR / "domains").mkdir( parents=True, exist_ok=True )  # создать каталог доменов
         # номер куска не должен занимать имя уже принятого домена: после утери sweep_state.json
@@ -188,10 +224,12 @@ def main() -> None:
                 if _ob is not None:  # кандидат с байтами
                     while (CKPT_DIR / "domains" / f"ns_{st['chunks']:04d}.bin").exists() or (f"ns_{st['chunks']:04d}" in u.domains): st["chunks"] += 1  # свободный номер
                     _rid = f"ns_{st['chunks']:04d}"; u.write_domain(_rid, _ob)  # файл повтора под новым именем (диск + кэш книги)
-                    print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}", flush=True, )  # печать повтора
+                    _run_retries += 1  # повтор этого запуска
+                    print( f"  [retry] повтор откатанного {_old} (l_new {_ln:.3f}) как {_rid}; узлов этого текста в книге {len(u._retry_family(_old))} из допустимых {u.RETRY_MAX + 1}", flush=True, )  # печать повтора
                     try:  # повтор не должен обрывать цикл
                         _rr = u.ingest( _rid, _ob, epochs=CYCLE_EPOCHS, repeat=1, replay_cap=None, retry=True, )  # обычный приём: те же гейты, без отрицательного сертификата первой попытки
-                        if _rid in u.domains: u.domains[_rid]["retry_of"] = _old; u.domains[_rid]["retry_attempt"] = 1  # пометка повтора для аудита
+                        if _rid in u.domains: u.mark_retry(_rid, _old)  # пометка повтора для аудита: предок, попытка, глубина цепочки и её корень
+                        if _rid in u.domains: write_cycle_report( _rid, _rr, retry_of=_old )  # отчёт повтора — в тот же файл
                         if _rid in u.domains: (u.domains.get(_old) or {}).pop("forgotten", None)  # забытый домен восстановлен повтором: пометка снята (иначе один домен занимал бы очередь)
                         print( f"  [retry] итог: {'НЕ ВЫПОЛНЕН (' + str((_rr or {}).get('skipped')) + ')' if _rid not in u.domains else ('ПРИНЯТ' if not (u.domains.get(_rid) or {}).get('rolled_back') else 'откат')}", flush=True, )  # итог повтора: пропуск честно называется пропуском  # исход
                     except Exception as _re:  # ошибка повтора
@@ -242,7 +280,7 @@ def main() -> None:
                         _tb.print_exc()  # полный стек в stderr (cycle_err_*.log)
                     reply_path = inbox / ( chat_file.stem + ".reply" )  # путь файла ответа
                     reply_path.write_text( chr(10).join( reply ), encoding="utf-8", )  # записать строки ответа через перевод строки # в кодировке UTF-8
-                    chat_file.unlink(missing_ok=True)  # удалить обработанное сообщение (гонка с производителем: отсутствие файла — не ошибка, ответ уже записан)
+                    chat_file.unlink(missing_ok=True)  # удалить обработанное сообщение (файла может уже не быть: ящик разбирали два процесса — прежний цикл, переживший перезапуск, забрал его раньше; теперь писатель книги один по замку .cycle.lock, а писатель ящика пишет через замену файла и ничего не удаляет)
         except Exception:  # ящик необязателен
             pass  # ящик сообщений не обязателен — ошибка игнорируется
   # итог синтезатора законов для этого куска
@@ -279,6 +317,7 @@ def main() -> None:
             print( f"    semantic skipped: {_e!r}", flush=True )  # печать причины пропуска
         t_ingest = round(time.time() - t_ingest, 1)  # длительность приёма куска, с
         print( f"[{cid}] neural: +{chunk_bytes/1e6:.1f}MB " f"({files_now} files) → CE {ce}" + ( f" | хвост {r['tail_ce']:.3f}" if r.get("tail_ce") is not None else "" ) + f" " f"(нейро {r.get('phases', {}).get('neural', '?')}s + символ {r.get('phases', {}).get('symbolic', '?')}s = {t_ingest}s) " f"фазы {r.get('phases')}", flush=True, )  # печать имени куска и прибавки в МБ # числа файлов и CE # длительности половин приёма # , flush=True)  # длительности приёма ('?', если ключа нет)
+        write_cycle_report( cid, r )  # отчёт приёма — строкой в файл: разбор фаз времени возможен и после ротации журнала
         rp = r.get("repair") or {}  # итог ремонта забывания или пустой словарь
         if rp.get("rounds"):  # были раунды ремонта
             print( f"    repair: forgot {rp.get('forgot')} worst {rp.get('worst')} blocks={len(u.model.blocks)} " f"rounds={[(x['status'], round(x['ce'], 3), round(x['after'], 3) if x['after'] else None) for x in rp['rounds']]}", flush=True, )  # печать числа забытых блоков и числа блоков модели # по раундам: статус, CE с 3 знаками, CE после ремонта или None
@@ -421,6 +460,7 @@ def main() -> None:
             (CKPT_DIR / "seen_contents.txt").write_text( chr(10).join(sorted(seen_contents)), encoding="utf-8" )  # по одному хешу на строку
         it += 1  # итераций: +1
     print( f"cycle done: iterations={it} chunks={st['chunks']} " f"ingested={st['bytes_ingested']/1e6:.0f}MB", flush=True, )  # печать числа итераций и кусков # ...и принятых мегабайтов
+    print( "cycle retries: за запуск " + str(_run_retries) + " | книга " + json.dumps(u.retry_summary(), ensure_ascii=False), flush=True, )  # повторы: узлов в книге, повторно забыты, наибольшее семейство текста, предел
 
 
 if __name__ == "__main__":  # запуск файла как скрипта

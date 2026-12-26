@@ -16,10 +16,32 @@
    запись отзыва несёт lcb, радиус и ρ₁.
 7. Попытка адаптера (_fit_domain_adapter) несёт множители радиуса EB (число окон,
    дисперсию, max|d|, ρ₁), и радиус воспроизводится из них.
+8. Диагностика наихудшего прироста в Unified.ingest берёт вектор «после» из кэша
+   прохода после обучения и не идёт по книге второй раз: каждый проход заново
+   меряет вред волокон и считает его в серию отзыва.
+9. Одиночный вред (_anchor_exceeds) пишется только при доказанном положительном
+   вреде одного домена — инварианта forgotten.why = lone_harm: cur_ce ≥ acc_ce.
+10. Пометка forgotten всегда несёт причину (drift_reset при переносе опоры).
+11. Забытый текст повторяется не более RETRY_MAX раз (узлы текста по отпечатку);
+    пометка повтора несёт глубину и корень цепочки.
+12. Паддинг стыка файлов в скрипте цикла не меньше окна k (иначе окно у начала
+    следующего файла захватывает метку стыка — без ошибки и без записи в журнал).
+13. Отчёт приёма пишется строкой в файл книги: фазы времени сохраняются,
+    длинные значения обрезаются.
+14. Потоковая оценка волокон не идёт пошаговой рекурсией GDN по всей
+    последовательности: поток режется на чанк длины, кратной 16, и остаток.
+15. Чанк с переносом состояния даёт ту же рекурсию, что цельный пошаговый
+    прогон (CE по окнам — в пределах округления float32).
+16. Пара «ствол без волокна, ствол с волокном» из одного прохода побитно
+    равна двум отдельным оценкам.
 
 Проверки 3 и 4 — статические (по дереву ingest): полный приём в тесте требует
 обучаемой модели и книги. Проверки 5 и 6 поведенческие: реальный метод отзыва
-волокна, CE по окнам задан тестом (модель не нужна).
+волокна, CE по окнам задан тестом (модель не нужна). Проверка 8 исполняет
+реальный оператор ingest на заглушке книги; 9, 10 и 11 — реальные методы гейта по
+опоре, переноса опор и очереди повторов на заглушках книги; 12 и 13 — функции
+скрипта цикла, исполненные из его исходника без импорта самого скрипта;
+14–16 — реальная маленькая модель с необученным волокном.
 """
 import ast  # дерево ingest
 import inspect  # исходник метода
@@ -125,7 +147,7 @@ def test_prune_fiber_logs_radius_and_lag1(monkeypatch) -> None:  # свойст�
     added = {"ns_harm": _harm_vector(0.30, 0.6), "ns_ok": _harm_vector(-0.05, 0.0)}  # вред волокна: доказанный и отсутствующий
     cur = {"name": None}  # домен текущего замера (заглушка CE различает волокна по нему)
     monkeypatch.setattr(u, "_domain_bytes", lambda name, entry: (cur.__setitem__("name", name), b"x" * 20000)[1])  # байты без диска; запомнить домен
-    monkeypatch.setattr(OL, "eval_with_fiber", lambda model, raw, fib, window: base + (added[cur["name"]] if fib is not None else 0.0))  # CE ствола и ствола с волокном
+    monkeypatch.setattr(OL, "eval_fiber_pair", lambda model, raw, fib, window: (base, base + added[cur["name"]]))  # CE ствола и ствола с волокном — из одного прохода
     res = u._prune_fiber_bank()  # реальный метод: реальный радиус paired_margin_eb_clipped
     assert res["fibers_rechecked"] == 2 and res["fibers_removed"] == 1  # одно вредное волокно отозвано
     assert "ns_harm" not in u.fibers and "ns_ok" in u.fibers  # именно вредное
@@ -172,3 +194,193 @@ def test_adapter_attempt_logs_radius_factors(monkeypatch) -> None:  # свойс
     radius = float(np.sqrt(2.0 * a["sig2"] * L / a["n"]) + 14.0 * a["b"] * L / (3.0 * (a["n"] - 1)))  # радиус EB из записанных множителей
     assert abs(a["gain"] - a["lower_bound"] - radius) < 1e-3  # радиус решения — из этих же множителей
     assert a["rho1"] is None or -1.0 <= a["rho1"] <= 1.0  # зависимость окон записана (None — вырожденная выборка)
+
+
+class _VecStub:  # носитель кэша и прохода по книге — подставляется в оператор диагностики вместо Unified
+    def __init__(self, last_vec):  # last_vec — кэш вектора последнего замера (кортеж либо None)
+        self._last_vec = last_vec; self.passes = 0  # кэш и число проходов по книге
+
+    def _old_domains_ce_vec(self, exclude):  # проход по книге (заглушка): всегда новый вектор
+        self.passes += 1  # проход состоялся
+        return ["ns_a"], np.array([1.0, 2.0])  # имена и вектор
+
+
+def _diag_stmt() -> ast.stmt:  # оператор ingest, вычисляющий вектор «после» для диагностики
+    for n in ast.walk(_ingest_tree()):  # по дереву ingest
+        if isinstance(n, ast.Assign) and any(isinstance(t_, ast.Name) and t_.id == "v_diag" for t_ in n.targets):  # присваивание v_diag
+            return n  # найден
+    raise AssertionError("в ingest нет присваивания v_diag")  # оператор пропал — проверка вырождена
+
+
+def test_ingest_diag_reuses_post_vector() -> None:  # свойство 8
+    """Диагностика наихудшего прироста берёт вектор «после» из кэша прохода после обучения и не идёт по книге
+    второй раз: каждый проход заново меряет вред волокон и считает его в серию отзыва, и второй проход того же
+    состояния модели считал бы один замер дважды (ADAPTER_REVOKE = 2 набирался одним замером)."""
+    code = compile(ast.fix_missing_locations(ast.Module(body=[_diag_stmt()], type_ignores=[])), "<v_diag>", "exec")  # реальный оператор ingest
+    v_b = np.array([3.0, 4.0])  # вектор прохода после обучения
+    st = _VecStub(("ns_new", None, v_b)); ns = {"self": st, "source": "ns_new", "_post_vec": None}  # кэш того же замера
+    exec(code, ns)  # выполнить оператор
+    assert st.passes == 0 and ns["v_diag"] is v_b  # без второго прохода: тот же объект вектора
+    st = _VecStub(("ns_old", None, v_b)); ns = {"self": st, "source": "ns_new", "_post_vec": None}  # кэш другого приёма: недействителен
+    exec(code, ns)  # выполнить оператор
+    assert st.passes == 1 and ns["v_diag"] is not v_b  # один проход — взят его вектор
+    v_r = np.array([5.0, 6.0]); st = _VecStub(None); ns = {"self": st, "source": "ns_new", "_post_vec": v_r}  # вектор передан (путь ремонта)
+    exec(code, ns)  # выполнить оператор
+    assert st.passes == 0 and ns["v_diag"] is v_r  # переданный вектор — без прохода
+
+def _anchor_book(drifts: dict) -> tuple:  # заглушка книги с опорами: 20 доменов по 255 окон; v_post = v_pre + сдвиг домена + шум
+    rng = np.random.default_rng(0)  # зерно фиксировано
+    u = object.__new__(Unified)  # без конструктора: гейту по опоре нужны раскладка, записи и окно
+    u.model = _EmptyModel(); u._anchor_lone = None  # модель-заглушка и сброс события
+    u._domain_bytes = (lambda txt: (lambda name, entry: txt))(b"the quick brown fox jumps over the lazy dog while the model reads bytes of a plain text domain " * 200)  # байты домена: обычный текст, не вырожденный и не шум
+    names = [f"ns_{i:02d}" for i in range(20)]; n_win = 255  # домены и окна
+    v_pre = 2.0 + rng.standard_normal(20 * n_win) * 0.5; v_post = v_pre.copy()  # уровни CE до приёма
+    u.domains = {}; u._vec_names = names; u._vec_bounds = [i * n_win for i in range(21)]  # книга и раскладка вектора
+    for i, nm in enumerate(names):  # по доменам
+        sl = slice(i * n_win, (i + 1) * n_win)  # срез домена
+        v_post[sl] += float(drifts.get(nm, 0.0)) + rng.standard_normal(n_win) * 0.1  # сдвиг домена и шум окон
+        u.domains[nm] = {"ce": 2.0, "gate_anchor": float(v_pre[sl].mean())}  # приёмный CE и опора
+    return u, v_pre, v_post  # заглушка и векторы «до» / «после»
+
+
+def test_anchor_lone_only_on_proven_harm() -> None:  # свойство 9
+    """Событие одиночного вреда пишется только при доказанном ПОЛОЖИТЕЛЬНОМ вреде одного домена (P2-46): по нему запись
+    forgotten с why = lone_harm считает cur_ce = ce + вред, и инварианта cur_ce ≥ acc_ce держится лишь при вреде > 0 —
+    прежде домен попадал в очередь повтора как «забытый» при улучшении (11 из 12 по книге)."""
+    u, v_pre, v_post = _anchor_book({"ns_03": 0.6})  # один домен просел на 0.6 ната
+    u._anchor_exceeds(v_post, v_pre)  # реальный гейт по опоре
+    assert u._anchor_lone is not None and u._anchor_lone[1] == "ns_03" and u._anchor_lone[0] > 0  # жертва найдена, вред положителен
+    u, v_pre, v_post = _anchor_book({"ns_03": -0.6})  # один домен улучшился на 0.6 ната
+    u._anchor_exceeds(v_post, v_pre)  # тот же гейт
+    assert u._anchor_lone is None  # улучшение — не вред: жертвы нет
+
+
+def test_forgotten_marks_carry_reason() -> None:  # свойство 10
+    """Пометка forgotten всегда несёт причину: lone_harm — одиночный доказанный вред, drift_reset — накопленный дрейф при
+    переносе опоры, catastrophe — разрушение от опоры. Прежде второй путь писал why = None, и в книге его нельзя было
+    отличить от пропуска: честные случаи читались как отсутствие пометки."""
+    u = object.__new__(Unified); u.model = _EmptyModel()  # без конструктора: переносу опор нужны раскладка и записи
+    u._vec_names = ["ns_lost", "ns_ok"]; u._vec_bounds = [0, 64, 128]  # два домена по 64 окна
+    u.domains = {"ns_lost": {"ce": 0.2, "gate_anchor": 0.25}, "ns_ok": {"ce": 1.2, "gate_anchor": 1.2}}  # приёмные CE и опоры
+    v_pre = np.concatenate([np.full(64, 1.9), np.full(64, 1.2)])  # текущая CE ствола: ns_lost разрушен (0.2 → 1.9), ns_ok цел
+    assert u._backfill_gate_anchors(v_pre) == 0  # первый запуск: опоры перенесены на текущее состояние
+    fg = u.domains["ns_lost"]["forgotten"]  # пометка забытого
+    assert fg["why"] == "drift_reset" and fg["cur_ce"] >= fg["acc_ce"] and abs(u.domains["ns_lost"]["gate_anchor"] - 1.9) < 1e-9  # причина записана; помечен разрушенный; опора перенесена
+    assert "forgotten" not in u.domains["ns_ok"]  # целый домен не помечен
+
+
+def test_retry_queue_caps_nodes_per_text(monkeypatch) -> None:  # свойство 11
+    """Забытый текст повторяется, пока узлов с его отпечатком в книге не больше RETRY_MAX. Цепочки забытых ветвятся: корень
+    помечается заново и повторяется снова (по книге один текст принят 7 раз, повторы после первого забыты заново), поэтому
+    считаются узлы текста, а не ссылка retry_of. Пометка повтора несёт глубину и корень цепочки."""
+    u = object.__new__(Unified); u.domains = {"ns_root": {"sha": "ab12", "ce": 0.2, "trained_at": "2026-01-01", "forgotten": {"acc_ce": 0.2, "cur_ce": 1.8}}}  # корень: принят с CE 0.2, ствол даёт 1.8
+    monkeypatch.setattr(u, "_not_degenerate", lambda nm: True)  # домены не вырождены
+    assert [x[0] for x in u.retry_queue()] == ["ns_root"]  # один узел текста: повтор разрешён
+    u.domains["ns_r1"] = {"sha": "ab12", "ce": 0.25, "trained_at": "2026-01-02", "forgotten": {"acc_ce": 0.25, "cur_ce": 1.7}}  # первый повтор — снова забыт
+    assert u.retry_queue()[0][0] in {"ns_root", "ns_r1"}  # два узла: ещё в пределах
+    u.mark_retry("ns_r1", "ns_root")  # пометка первого повтора
+    assert (u.domains["ns_r1"]["retry_of"], u.domains["ns_r1"]["retry_depth"], u.domains["ns_r1"]["chain_root"]) == ("ns_root", 1, "ns_root")  # глубина 1, корень — первый узел текста
+    u.domains["ns_r2"] = {"sha": "ab12", "ce": 0.21, "trained_at": "2026-01-03", "forgotten": {"acc_ce": 0.21, "cur_ce": 1.9}}  # второй повтор — снова забыт
+    assert u.retry_queue() == []  # три узла текста: новый повтор не предлагается
+    u.mark_retry("ns_r2", "ns_root")  # пометка второго повтора: ссылка — на корень (цепочка — звезда)
+    assert (u.domains["ns_r2"]["retry_depth"], u.domains["ns_r2"]["chain_root"]) == (2, "ns_root")  # глубина — по числу узлов текста
+    assert u.retry_summary() == {"nodes": 2, "reforgotten": 2, "largest_family": 3, "limit": int(Unified.RETRY_MAX) + 1}  # сводка по книге
+    u.domains["ns_other"] = {"sha": "cd34", "ce": 0.3, "trained_at": "2026-01-04", "forgotten": {"acc_ce": 0.3, "cur_ce": 1.9}}  # другой текст: один узел
+    assert [x[0] for x in u.retry_queue()] == ["ns_other"]  # предел одного текста не блокирует другой
+
+
+def _cycle_funcs(tmp_path) -> dict:  # функции скрипта цикла из его исходника: сам скрипт не импортируется (тяжёлые импорты)
+    import json  # запись JSON
+    import time  # время в записи
+    from pathlib import Path  # путь к скрипту
+    path = Path(U.__file__).resolve().parents[2] / "scripts" / "neuro_symbolic_cycle.py"  # скрипт цикла в корне проекта (hagi/selfdev/unified.py → корень)
+    tree = ast.parse(path.read_text(encoding="utf-8"))  # дерево скрипта
+    want = {"seam_pad", "_jsonable", "write_cycle_report"}  # нужные функции
+    funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]  # их определения
+    assert {f.name for f in funcs} == want  # все три на месте
+    ns = {"json": json, "time": time, "CKPT_DIR": tmp_path}  # окружение функций
+    exec(compile(ast.fix_missing_locations(ast.Module(body=funcs, type_ignores=[])), "<cycle>", "exec"), ns)  # определить
+    return ns  # пространство имён с функциями
+
+
+def test_seam_pad_covers_window(monkeypatch, tmp_path) -> None:  # свойство 12
+    """Паддинг стыка с каждой стороны метки не меньше окна k: паддинг q закрывает стыки, пока k ≤ 2·q + m (m = 7 — длина
+    метки). Прежде константа 64 закрывала стыки лишь при k ≤ 135 — при росте контекста переход, которого в данных нет,
+    попадал в окна без ошибки и без записи в журнал."""
+    ns = _cycle_funcs(tmp_path); seam_pad = ns["seam_pad"]  # функция паддинга
+    monkeypatch.delenv("HAGI_SEAM_PAD", raising=False)  # настройка по умолчанию
+    for k in (16, 64, 128, 135, 136, 256, 1024):  # окна модели
+        q = seam_pad(k)  # паддинг
+        assert 2 * q + 7 >= k and q == max(k, 64)  # стык закрыт; сегодня (k = 64) длина прежняя
+    monkeypatch.setenv("HAGI_SEAM_PAD", "200")  # настройка — дополнительный нижний предел
+    assert seam_pad(64) == 200 and seam_pad(256) == 256  # не меньше настройки и не меньше окна
+
+
+def test_cycle_report_keeps_phases_and_prunes(tmp_path) -> None:  # свойство 13
+    """Отчёт приёма пишется строкой JSON в файл каталога книги: фазы времени и одиночный вред сохраняются (в журнале цикла
+    они пропадают при ротации), длинные значения обрезаются, сбой записи виден в журнале, но не бросается."""
+    ns = _cycle_funcs(tmp_path); write = ns["write_cycle_report"]  # функция записи
+    r = {"source": "ns_1", "phases": {"grow": 0.3, "pre_ce": 70.1, "train": 200.0, "post_ce": 12.5}, "lone_harm": {"name": "ns_9", "drift": 0.31},  # итог приёма
+         "arr": np.arange(50), "f": np.float64(0.25), "functions": list(range(1000)), "text": "x" * 5000}  # массивы, скаляр библиотеки, длинные список и строка
+    write("ns_1", r, retry_of="ns_0")  # записать
+    lines = (tmp_path / "cycle_report.jsonl").read_text(encoding="utf-8").splitlines()  # строки файла
+    assert len(lines) == 1  # одна строка на приём
+    rec = __import__("json").loads(lines[0])  # разобрать
+    assert rec["cid"] == "ns_1" and rec["retry_of"] == "ns_0" and rec["at"]  # имя, дополнение и время записи
+    rep = rec["report"]  # отчёт
+    assert rep["phases"]["post_ce"] == 12.5 and rep["lone_harm"] == {"name": "ns_9", "drift": 0.31} and rep["f"] == 0.25 and len(rep["arr"]) == 50  # фазы, вред, числа
+    assert rep["functions"]["_n"] == 1000 and len(rep["text"]) < 2100  # длинные список и строка обрезаны
+    write("ns_2", {"phases": {}})  # второй приём
+    assert len((tmp_path / "cycle_report.jsonl").read_text(encoding="utf-8").splitlines()) == 2  # файл дописывается
+
+
+def _fiber_for(m) -> "CortexFiber":  # необученное волокно с малой ненулевой добавкой к логитам
+    from hagi.models.optimal_lm import CortexFiber  # класс волокна
+    fib = CortexFiber(m, rank=1, seed=0)  # свежее волокно ранга 1 (добавка нулевая)
+    with t.no_grad():  # без градиентов
+        fib.V_o.normal_(std=0.05); fib.B_h.normal_(std=0.05); fib.b_f.normal_(std=0.02)  # головка, горлышко и смещение — малые случайные
+    return fib  # волокно
+
+
+def _raw(seed: int, n: int) -> bytes:  # печатные байты: поток длины n
+    return bytes(np.random.default_rng(seed).integers(32, 95, n, dtype=np.uint8))  # случайный текст
+
+
+def test_stream_evaluation_uses_block_form(monkeypatch) -> None:  # свойство 14
+    """Потоковая оценка волокон не идёт пошаговой рекурсией GDN по всей последовательности: блочно-параллельная форма
+    применяется только к длинам, кратным 16, а хвост 16 КБ даёт 16383 позиции — 8.4 с вместо 0.6 с на хвост (294 с из
+    781 с приёма уходило на перепроверку банка волокон). Теперь поток режется на чанк длины, кратной 16, и остаток
+    короче 16 позиций."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    m = _small_model(); seen: list = []  # модель и длины, отданные рекуррентному слою
+    orig = OL.gated_deltanet  # исходный рекуррентный слой
+    monkeypatch.setattr(OL, "gated_deltanet", lambda Q, *a, **kw: (seen.append(int(Q.shape[2])), orig(Q, *a, **kw))[1])  # запись длин
+    OL.eval_with_fiber(m, _raw(3, 2000), None, window=64)  # 2000 байтов: 1999 целей, не кратно 16
+    assert seen and {n for n in seen if n >= 32} == {1984} and {n for n in seen if n < 32} == {15}  # чанк 1984 (кратен 16) и остаток 15 — вместо 1999 пошагово
+
+
+def test_stream_evaluation_matches_step_recursion() -> None:  # свойство 15
+    """Чанк с переносом состояния даёт ту же рекурсию, что цельный пошаговый прогон: CE по окнам совпадает в пределах
+    округления float32 (на книге — до 3·10⁻⁴ на окно, средний вред волокна до 10⁻⁵, вердикты те же)."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    m = _small_model(); fib = _fiber_for(m); raw = _raw(5, 3000)  # модель, волокно, 3000 байтов (2999 целей — пошагово)
+    ce_tr, ce_fi = OL.eval_fiber_pair(m, raw, fib, window=64)  # новый путь
+    a = np.frombuffer(raw, dtype=np.uint8).astype(np.int64); dev = getattr(m, "device", "cpu"); x = t.as_tensor(a[:-1][None], dtype=t.long, device=dev); y = t.as_tensor(a[1:], dtype=t.long, device=dev)  # вход и цели на устройстве модели
+    with t.no_grad():  # цельный прогон — прежний путь
+        h = m._rms(m.forward_hidden(x), m.g_out); lg = (m._head(h) @ m.emb.T) * m.out_scale + m.b_out  # скрытое и логиты ствола
+        if m.use_bigram_logit_skip: lg = lg + m.B_u[x] @ m.B_v  # скип
+        ref_tr = t.nn.functional.cross_entropy(lg.reshape(-1, 256), y.reshape(-1), reduction="none"); ref_fi = t.nn.functional.cross_entropy((lg + fib.logits_delta(h, x)).reshape(-1, 256), y.reshape(-1), reduction="none")  # CE ствола и с волокном
+
+    def win(ce) -> "np.ndarray":  # средние CE по непересекающимся окнам 64
+        return np.array([float(ce[i:i + 64].mean()) for i in range(0, ce.numel(), 64)])  # по окнам
+    assert float(np.abs(ce_tr - win(ref_tr)).max()) < 2e-5 and float(np.abs(ce_fi - win(ref_fi)).max()) < 2e-5  # та же рекурсия
+
+
+def test_fiber_pair_equals_two_evaluations() -> None:  # свойство 16
+    """Пара «ствол без волокна, ствол с волокном» из одного прохода побитно равна двум отдельным оценкам: скрытое
+    состояние и логиты ствола одни, волокно меняет только добавку к логитам."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    m = _small_model(); fib = _fiber_for(m); raw = _raw(7, 1500)  # модель, волокно, поток
+    ce_tr, ce_fi = OL.eval_fiber_pair(m, raw, fib, window=64)  # пара из одного прохода
+    assert np.array_equal(ce_tr, np.asarray(OL.eval_with_fiber(m, raw, None, window=64))) and np.array_equal(ce_fi, np.asarray(OL.eval_with_fiber(m, raw, fib, window=64)))  # побитно равна двум оценкам
+    assert not np.array_equal(ce_tr, ce_fi)  # волокно действительно меняет оценку
