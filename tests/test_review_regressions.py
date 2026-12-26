@@ -384,3 +384,16 @@ def test_fiber_pair_equals_two_evaluations() -> None:  # свойство 16
     ce_tr, ce_fi = OL.eval_fiber_pair(m, raw, fib, window=64)  # пара из одного прохода
     assert np.array_equal(ce_tr, np.asarray(OL.eval_with_fiber(m, raw, None, window=64))) and np.array_equal(ce_fi, np.asarray(OL.eval_with_fiber(m, raw, fib, window=64)))  # побитно равна двум оценкам
     assert not np.array_equal(ce_tr, ce_fi)  # волокно действительно меняет оценку
+
+
+def test_catoni_diag_reports_window_cap() -> None:  # свойство 17
+    """Диагностика опоры пишет число окон домена (n_median/n_max/n_total), потолок сетки (window_cap) и бюджет
+    (budget): P2-58 — потолок WINDOW_GRID_REF = 564 при бюджете 282600 недоиспользует бюджет, и по отчёту это
+    должно быть видно (прежде n_i не сохранялось, потолок не виден)."""
+    u, v_pre, v_post = _anchor_book({"ns_03": 0.6})  # 20 доменов по 255 окон
+    u._anchor_exceeds(v_post, v_pre)  # реальный гейт по опоре
+    cd = u._catoni_diag  # диагностика Катони/EB
+    assert cd is not None and cd["domains"] == 20  # домены с опорой учтены
+    assert cd["n_median"] == 255 and cd["n_max"] == 255 and cd["n_total"] == 20 * 255  # окна доменов в отчёте
+    assert cd["window_cap"] == int(Unified.WINDOW_GRID_REF) and cd["budget"] == int(Unified.OLD_GATE_WINDOWS)  # потолок и бюджет видны
+    assert cd["n_total"] <= cd["budget"]  # сумма n_i не превышает бюджет

@@ -1726,7 +1726,8 @@ class Unified:
                         if worst_s > self.SHRINK_SCREEN_TOL:  # блок нужен кому-то и на малом бюджете — полный вектор не изменит вердикт
                             cand.remove(i)  # снять с полного замера
             finally:  # всегда
-                for _w, _sv in _saved_all: _w.data.copy_(_sv)  # блоки — как были  # блоки роста — как были
+                for _w, _sv in _saved_all: _w.data.copy_(_sv)  # блоки — как были
+  # блоки роста — как были
                 self.OLD_GATE_WINDOWS = _bw; self._last_vec = None  # бюджет полного вектора и кэш (окна другого бюджета)
         for i in cand:  # оставшиеся после скрининга блоки — полный вектор, решение по нему
             Wd = blocks[i][2]  # выход блока
@@ -2771,7 +2772,8 @@ class Unified:
             _flag = [(round(c[0], 4), c[1]) for c, r in zip(_cat, _r_cat) if c[0] - r > self.WORST_TOL_ROLLBACK]  # домены, которые Катони пометил бы
             self._catoni_diag = {"domains": len(_cat), "sigma2": round(_s2, 4), "catoni_radius_median": round(float(np.median(_r_cat)), 4), "eb_radius_median": round(float(np.median([c[3] for c in _cat])), 4),  # доменов, дисперсия, медианные радиусы
                                 "eb_blind": int(sum(1 for c in _cat if c[3] > self.WORST_TOL_ROLLBACK)), "eb_flagged": int(sum(1 for c in _cat if c[0] - c[3] > self.WORST_TOL_ROLLBACK)),  # Бернстайн: слепых доменов и помеченных
-                                "catoni_flagged": len(_flag), "catoni_top": sorted(_flag, reverse=True)[:5]}  # Катони: число помеченных и крупнейшие дрейфы
+                                "catoni_flagged": len(_flag), "catoni_top": sorted(_flag, reverse=True)[:5],  # Катони: число помеченных и крупнейшие дрейфы
+                                "n_median": int(np.median([c[1] for c in _cat])), "n_max": int(max(c[1] for c in _cat)), "n_total": int(_N), "budget": int(self.OLD_GATE_WINDOWS), "window_cap": int(self.WINDOW_GRID_REF)}  # окна на домен (P2-58): потолок сетки виден, сумма n_i против бюджета
         self._anchor_hits = _n_hit; self._anchor_reanchored = getattr(self, "_anchor_reanchored", None); worst_out = getattr(self, "_anchor_worst_cum", worst) if v_pre is not None else worst  # наружу — накопленный сдвиг наихудшего по решению домена
         self._anchor_hits = _n_hit; self._anchor_reanchored = getattr(self, "_anchor_reanchored", None)  # диагностика: сколько доменов с доказанным дрейфом и пере-опора этого вызова
         if self._anchor_step_worst > float("-inf"): self._anchor_step_worst = round(float(self._anchor_step_worst), 4)  # прирост за приём (для отчёта)
