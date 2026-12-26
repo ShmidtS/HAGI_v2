@@ -490,7 +490,7 @@ class Unified:
         t0 = time.perf_counter()  # начало замера времени
         import torch as _t  # библиотека torch (тензорные вычисления)        # Рост ёмкости ДО снимка текущих весов: выросший блок входит в обе
         # стороны парного гейта.
-        _ph = {}  # длительности фаз приёма, с (рост, замеры CE до, обучение, адаптеры, замеры CE после, ремонт)
+        _ph = {}  # длительности фаз приёма, с (рост, замеры CE до, обучение, адаптеры, замеры CE старых доменов после обучения)
         _tp = time.perf_counter()  # начало фазы роста
         # Снимок весов ДО роста и обучения — по ИМЕНАМ параметров. Позиционный список ломался:
         # рост добавлял блок (params() удлинялся), обучение мог заменить объекты параметров (EMA),
@@ -611,7 +611,7 @@ class Unified:
         # CE после обучения измеряется ВСЕГДА: прежняя заглушка `> 0` делала гейт
         # зависящим только от порядка обучения.
         _ph["adapters"] = round(time.perf_counter() - _tp, 1)  # длительность фазы адаптеров, с
-        _tp = time.perf_counter()  # начало ремонта забывания
+        _tp = time.perf_counter()  # начало замеров старых доменов после обучения (фаза post_ce)
         old_ce_post = self._old_domains_ce(exclude=source)  # CE на старых доменах после обучения (точка подмены в тестах — контракт)  # обучение (режим реплея снимается в finally)
         old_trunk_post = self._trunk_only_ce(exclude=source)  # CE ствола после обучения (та же сетка окон): ΔCE_trunk = post − pre — структурное поле ствола (TO-CODE 50/51)
         _post_vec = None  # worst-гейт сам измерит вектор (подмена _old_domains_ce в тестах не должна теряться)
@@ -634,13 +634,13 @@ class Unified:
                      or self._mean_harm_exceeds(old_vec_pre, ((self._last_vec[2] if (getattr(self, "_last_vec", None) is not None and self._last_vec[0] == source) else None)))))  # либо средний сдвиг старых выше MEAN_HARM_TOL
         regression = bool(regression)  # откат по гейтам вреда старым
         if self.ADMIT_FALLBACK and getattr(self, "_two_pass", None) is not None:  # 21zz-K второй проход: точный gF — CE ствола ⊕ сертифицированное волокно (fallback)
-            _tp = self._two_pass; self._two_pass = None  # снять зону
+            _tz = self._two_pass; self._two_pass = None  # снять зону (отдельное имя: прежде писалось в _tp — таймер фазы post_ce, и запись phases ниже падала с float − tuple)
             _fib2 = self._gate_fiber(source, data, entry, sampled=True)  # подгонка волокна на отложенной части (ствол не меняется)
             _gF = (self._fiber_ce(data, _fib2) if _fib2 is not None else None)  # точный fallback; волокно не прошло — решения по нему нет
             _gT = (None if (ce is None or ce >= 99) else float(ce))  # ошибка ствола на домене: holdout CE после приёма (ce = 99 — не измерялась)
-            _lim = (_gF - _gT) if (_gF is not None and _gT is not None) else _tp[3]  # порог: точный gF − gT, иначе верхняя оценка
-            _rej = bool(_tp[0] > _lim)  # вред старым выше точного порога
-            self._worst_decision = {"gate": "two_pass", "pass": 2, "verdict": ("reject" if _rej else "accept"), "growth": _tp[0], "growth_name": _tp[1], "gFlo_minus_gT": _tp[2], "gFhi_minus_gT": _tp[3], "gF_exact": _gF, "gT": _gT}  # журнал: цена зоны измерима
+            _lim = (_gF - _gT) if (_gF is not None and _gT is not None) else _tz[3]  # порог: точный gF − gT, иначе верхняя оценка
+            _rej = bool(_tz[0] > _lim)  # вред старым выше точного порога
+            self._worst_decision = {"gate": "two_pass", "pass": 2, "verdict": ("reject" if _rej else "accept"), "growth": _tz[0], "growth_name": _tz[1], "gFlo_minus_gT": _tz[2], "gFhi_minus_gT": _tz[3], "gF_exact": _gF, "gT": _gT}  # журнал: цена зоны измерима
             if _fib2 is not None: self.fibers[source] = _fib2; entry["ce"] = _gF; self._fiber_prefit = source  # волокно подогнано во втором проходе (ревью 21zz-K): строка FIBER_ON_ROLLBACK не повторяет подгонку
             if _rej: regression = True  # откатить приём (общий путь; волокно уже в банке — знания сохранятся)
 
@@ -938,7 +938,7 @@ class Unified:
             "mean_harm": entry.get("mean_harm"),  # средний сдвиг старых за приём, радиус и допуск
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
             "j3": entry.get("j3"),  # три валюты цели в явном виде (диагностика, без свёртки)
-            "phases": {**_ph, "repair": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, ремонт)
+            "phases": {**_ph, "post_ce": round(time.perf_counter() - _tp, 1)},  # длительности фаз приёма, с (рост, замеры до, обучение, адаптеры, замеры старых доменов после обучения: от конца фазы адаптеров до конца записи — семь проходов по книге; НЕ ремонт: REPAIR_MODE по умолчанию off, итог ремонта — отдельный ключ "repair")
             "train_steps": ({k: v for k, v in reps[-1].items() if k.startswith("sec_")} if reps else {}),  # нет повторов — пусто  # время шагов обучения и замеров CE внутри train_guarded, с
             "seconds": round(time.perf_counter() - t0, 1),  # длительность: round(t_конца − t0, 1)
         }
