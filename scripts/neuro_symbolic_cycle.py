@@ -81,6 +81,20 @@ def write_cycle_report( cid: str, r: dict, **extra ) -> None:  # отчёт пр
   # ---------- ВЫВОД: задачи для схем ИЗ обученного тела ----------
 
 
+def run_revision_summary( domains: dict, run_id: str ) -> dict:  # P2-52: сводка прогона по записям книги (run_id) — стратификация без ledger
+    """Сводка приёмов ОДНОГО запуска (entry['run_id'] == run_id): n, rolled_back, regression, code_rev, cycle,
+    params_start (из _run_meta этого запуска) и params_end (последний приём). Пустой словарь — записей запуска нет."""
+    rows = [e for nm, e in domains.items() if not nm.startswith("_") and isinstance(e, dict) and e.get("run_id") == run_id]  # приёмы этого запуска (мета-записи "_" — не приёмы)
+    if not rows: return {}  # запуск не принял ничего
+    rows.sort(key=lambda e: str(e.get("trained_at") or ""))  # порядок приёма — по времени
+    rm = domains.get("_run_meta")  # мета-запись запуска
+    rm = rm if isinstance(rm, dict) and rm.get("run_id") == run_id else {}  # только этого запуска
+    par = [int(e["params"]) for e in rows if isinstance(e.get("params"), (int, float))]  # размер модели после приёмов
+    return {"run_id": run_id, "cycle": rm.get("cycle"), "code_rev": rows[-1].get("code_rev"), "n": len(rows),  # идентификатор запуска, ревизия, число приёмов
+            "rolled_back": sum(1 for e in rows if e.get("rolled_back")), "regression": sum(1 for e in rows if e.get("regression")),  # откаты и регрессии
+            "params_start": rm.get("params_start"), "params_end": (par[-1] if par else None)}  # стартовая и конечная цена модели
+
+
 def main() -> None:
     """Выполнять итерации «просмотр -> приём -> ящик сообщений -> семантика -> схемы -> фиксация» до предельного времени.
 
@@ -463,6 +477,12 @@ def main() -> None:
         it += 1  # итераций: +1
     print( f"cycle done: iterations={it} chunks={st['chunks']} " f"ingested={st['bytes_ingested']/1e6:.0f}MB", flush=True, )  # печать числа итераций и кусков # ...и принятых мегабайтов
     print( "cycle retries: за запуск " + str(_run_retries) + " | книга " + json.dumps(u.retry_summary(), ensure_ascii=False), flush=True, )  # повторы: узлов в книге, повторно забыты, наибольшее семейство текста, предел
+    try:  # P2-52: сводка прогона по записям этого запуска (run_id) — стратификация ревизий без ledger
+        _rs = run_revision_summary( u.domains, unified._run_id() )  # сводка прогона
+        if _rs: print( "revision: " + json.dumps( _rs, ensure_ascii=False ), flush=True )  # одна строка в журнал
+        if u.mark_clean_exit(): u.save()  # штатный выход (clean_exit): следующий перезапуск отличит operator от crash
+    except Exception as _re_:  # сводка и отметка выхода не должны маскировать исход цикла
+        print( "revision summary skipped: " + repr(_re_)[:160], flush=True )  # причина — в журнал; исход цикла не меняется
 
 
 if __name__ == "__main__":  # запуск файла как скрипта

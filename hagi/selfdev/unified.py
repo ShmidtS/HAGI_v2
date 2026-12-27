@@ -93,6 +93,23 @@ def _sha(b: bytes) -> str:
 
 
 _CODE_REV: str | None = None  # отпечаток загруженного кода: вычисляется один раз за запуск процесса
+_RUN_START = time.time()  # время старта процесса (для run_id)
+_RUN_ID: str | None = None  # идентификатор запуска: pid + время старта
+
+
+def _run_id() -> str:  # P2-52: код_rev различает код, но не два перезапуска одного кода — pid + время старта
+    global _RUN_ID  # кэш запуска
+    if _RUN_ID is None:  # первый вызов в этом процессе
+        _RUN_ID = f"{os.getpid()}-{int(_RUN_START)}"  # pid и секунды старта
+    return _RUN_ID  # идентификатор запуска
+
+
+def _restart_reason(prev: dict, code_rev: str) -> str:  # P2-52: причина перезапуска, сохранившего модель (иначе рост params неотличим от обучения внутри прогона)
+    """code_change — отпечаток кода сменился; operator — прошлый запуск отметил штатный выход (clean_exit);
+    crash — прошлый запуск не отметил выход; first — записи прошлого запуска нет."""
+    if not isinstance(prev, dict) or not prev.get("run_id"): return "first"  # прошлого запуска нет
+    if prev.get("code_rev") != code_rev: return "code_change"  # код правился между запусками
+    return "operator" if prev.get("clean_exit") else "crash"  # штатный выход либо обрыв (без отметки выхода)
 
 
 def _code_rev() -> str:  # отпечаток кода процедуры обучения (та же процедура = тот же код) — того кода, что ЗАГРУЖЕН в процесс
@@ -898,6 +915,11 @@ class Unified:
             worst_info.get("worst_growth"), (float(_as) if isinstance(_as, (int, float)) and math.isfinite(float(_as)) else None),  # риск: дрейф старых, anytime-бюджет
             mem_cost=(growth.get("mem_cost") if (isinstance(growth, dict) and growth.get("status") == "GROW") else None))  # цена ПРИНЯТОГО блока (нат) — ПО ИМЕНИ: позиционная передача перед drift сдвигала оси (в цене оказывался anytime-бюджет); HOLD-статусы блок не принимают
         entry["code_rev"] = _code_rev(); entry["steps"] = int((reps[-1] or {}).get("steps", 0) if reps else 0); entry["params"] = int(sum(q.numel() for q in self.model.params()))  # отпечаток кода, число шагов обучения и размер модели (разделение причин роста цены приёма)
+        _rm = self.domains.get("_run_meta") or {}  # P2-52: метаданные текущего запуска (код_rev различает код, но не два перезапуска одного кода)
+        if _rm.get("run_id") != _run_id():  # первый приём этого запуска (новый pid + время старта)
+            _rm = {"run_id": _run_id(), "cycle": int(_rm.get("cycle", 0)) + 1, "code_rev": _code_rev(), "reason": _restart_reason(_rm, _code_rev()), "prev_code_rev": (_rm.get("code_rev") if isinstance(_rm, dict) else None), "started_at": time.strftime("%Y-%m-%d %H:%M:%S"), "params_start": int(sum(q.numel() for q in self.model.params())), "clean_exit": False}  # номер перезапуска, причина (crash/code_change/operator/first) и стартовая цена; clean_exit сбрасывается
+            self.domains["_run_meta"] = _rm  # запомнить в книге (мета-запись с подчёркиванием — не домен)
+        entry["run_id"] = _run_id(); entry["cycle"] = int(_rm.get("cycle", 1))  # идентификатор запуска и номер перезапуска
         entry["ce_trained"] = ce  # обученный CE нового домена независимо от исхода приёма (у откатанного ce = tail_ce откатанной модели — путать нельзя)
         entry["j3"] = {"l_new": ce, "l_old": entry.get("old_ce"), "c_params": int(sum(q.numel() for q in self.model.params())), "c_blocks": int(len(getattr(self.model, "blocks", []))), "r_worst": worst_info.get("worst_growth")}  # ошибка нового и старых (нат), размер состояния (параметры, блоки), риск: прирост наихудшего старого домена (нат)
         if reps and not entry.get("reused_negative"):  # диагностика обучения (для совместного анализа с моделью): anytime-стоп, шаги, эффективность
@@ -939,6 +961,7 @@ class Unified:
             "shrink": shrink,  # итог сокращения глубины (MDL по сертификату)
             "repair": repair,  # итог ремонта забывания
             "adapter": entry.get("adapter"),  # итог гейта адаптера (статус, ранг, выигрыш, нижняя граница, радиус) или None
+            "run_id": entry.get("run_id"), "cycle": entry.get("cycle"),  # P2-52: запуск (pid + старт) и номер перезапуска — код_rev их не различает
             "regression": entry.get("regression", False),  # была ли регрессия
             "mean_harm": entry.get("mean_harm"),  # средний сдвиг старых за приём, радиус и допуск
             **worst_info,  # наихудший прирост CE старого домена, его имя, пропустил ли средний гейт
@@ -2391,7 +2414,7 @@ class Unified:
             max 0.250. Перекрытие байтов 50 % есть у другой сетки — _tail_ce_windows
             (шаг k//2, гейт TAIL_WORST); там ρ₁ самих уровней CE соседних окон (160
             доменов панели) медиана −0.021, p90 0.086."""
-        names = [n for n in self.domains if n != exclude]  # все домены, кроме exclude
+        names = [n for n in self.domains if n != exclude and not n.startswith("_")]  # все домены, кроме exclude и мета-записей книги (_anchor_rev, _run_meta)
         if not names:  # старых доменов нет
             return None, None  # пустой результат
         rng = np.random.default_rng(11)  # генератор, зерно 11
@@ -3282,6 +3305,14 @@ class Unified:
                            epochs=1, repeat=1)  # ... одна эпоха, один повтор
 
     # ---- сохранение и загрузка ----
+
+    def mark_clean_exit(self) -> bool:  # P2-52: отметить штатный выход запуска — следующий перезапуск отличит operator от crash
+        """Ставит clean_exit в _run_meta текущего запуска. False — запись _run_meta от другого запуска (приёма в этом запуске не было)."""
+        rm = self.domains.get("_run_meta")  # мета-запись запуска (пишется в ingest)
+        if isinstance(rm, dict) and rm.get("run_id") == _run_id():  # запись этого запуска
+            rm["clean_exit"] = True  # штатный выход (цикл дошёл до конца)
+            return True  # отметить удалось
+        return False  # этот запуск не принимал доменов либо запись чужая
 
     def save(self) -> None:  # сохранить модель и книгу доменов
         self._SAVE_T0 = time.time()  # начало сохранения — первой строкой: ниже есть ранние выходы (guard, песочница)

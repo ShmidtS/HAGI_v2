@@ -34,6 +34,9 @@
     прогон (CE по окнам — в пределах округления float32).
 16. Пара «ствол без волокна, ствол с волокном» из одного прохода побитно
     равна двум отдельным оценкам.
+17. P2-52: запуск отличается от ревизии кода (run_id + cycle в записи приёма); причина
+    перезапуска (code_change/operator/crash) пишется в _run_meta; clean_exit отмечает штатный выход;
+    сводка прогона по записям run_id даёт n/откаты/регрессии/params_start/params_end.
 
 Проверки 3 и 4 — статические (по дереву ingest): полный приём в тесте требует
 обучаемой модели и книги. Проверки 5 и 6 поведенческие: реальный метод отзыва
@@ -295,7 +298,7 @@ def _cycle_funcs(tmp_path) -> dict:  # функции скрипта цикла 
     from pathlib import Path  # путь к скрипту
     path = Path(U.__file__).resolve().parents[2] / "scripts" / "neuro_symbolic_cycle.py"  # скрипт цикла в корне проекта (hagi/selfdev/unified.py → корень)
     tree = ast.parse(path.read_text(encoding="utf-8"))  # дерево скрипта
-    want = {"seam_pad", "_jsonable", "write_cycle_report"}  # нужные функции
+    want = {"seam_pad", "_jsonable", "write_cycle_report", "run_revision_summary"}  # нужные функции
     funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in want]  # их определения
     assert {f.name for f in funcs} == want  # все три на месте
     ns = {"json": json, "time": time, "CKPT_DIR": tmp_path}  # окружение функций
@@ -463,3 +466,38 @@ def test_ingest_report_reads_widen_unpaid() -> None:  # свойство 21 (P2-
     rep = [n for n in ast.walk(tree) if isinstance(n, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "widen_unpaid" for k in n.keys)]  # словарь отчёта с ключом
     assert rep, "отчёт ingest не содержит widen_unpaid"  # ключ в отчёте
     assert any(isinstance(k, ast.Constant) and k.value == "_WIDEN_UNPAID" for n in ast.walk(tree) for k in [n] if isinstance(n, ast.Constant))  # счётчик читается в ingest
+
+def test_restart_reason_distinguishes_crash_and_code_change() -> None:  # свойство 22 (P2-52)
+    """P2-52: code_rev различает правки кода, но не два перезапуска одного кода: причина
+    (code_change / operator / crash / first) пишется в _run_meta, иначе рост params между
+    ревизиями неотличим от обучения внутри прогона."""
+    assert U._restart_reason({}, "rev1") == "first"  # прошлого запуска нет
+    assert U._restart_reason({"run_id": "r1", "code_rev": "rev1", "clean_exit": False}, "rev2") == "code_change"  # код правился
+    assert U._restart_reason({"run_id": "r1", "code_rev": "rev1", "clean_exit": True}, "rev1") == "operator"  # прошлый запуск завершён штатно
+    assert U._restart_reason({"run_id": "r1", "code_rev": "rev1", "clean_exit": False}, "rev1") == "crash"  # прошлый запуск не отметил выход
+
+
+def test_mark_clean_exit_only_for_current_run() -> None:  # свойство 23 (P2-52)
+    """P2-52: отметка штатного выхода ставится только в _run_meta ТЕКУЩЕГО запуска — чужую
+    или отсутствующую запись не трогает (иначе следующий перезапуск прочёл бы clean_exit=True)."""
+    u = object.__new__(Unified)  # без конструктора
+    u.domains = {"_run_meta": {"run_id": "other-run", "clean_exit": False}}  # запись чужого запуска
+    assert u.mark_clean_exit() is False and u.domains["_run_meta"]["clean_exit"] is False  # чужую не трогает
+    u.domains = {"_run_meta": {"run_id": U._run_id(), "clean_exit": False}}  # запись этого запуска
+    assert u.mark_clean_exit() is True and u.domains["_run_meta"]["clean_exit"] is True  # отметка поставлена
+    u.domains = {}  # записи нет
+    assert u.mark_clean_exit() is False  # нечего отмечать
+
+
+def test_run_revision_summary_filters_run(tmp_path) -> None:  # свойство 24 (P2-52)
+    """P2-52: стратификация ревизий без ledger — сводка берёт только записи этого запуска (run_id):
+    n, откаты, регрессии, code_rev, cycle, params_start (из _run_meta) и params_end (последний приём)."""
+    ns = _cycle_funcs(tmp_path); summ = ns["run_revision_summary"]  # функция сводки
+    domains = {"_run_meta": {"run_id": "r-now", "cycle": 3, "params_start": 1000},  # мета-запись текущего запуска
+               "a": {"run_id": "r-now", "trained_at": "2026-12-27 01:00:00", "params": 1100, "code_rev": "revX", "rolled_back": False, "regression": False},  # приём 1
+               "b": {"run_id": "r-now", "trained_at": "2026-12-27 01:10:00", "params": 1200, "code_rev": "revX", "rolled_back": True, "regression": True},  # приём 2 (откат)
+               "old": {"run_id": "r-old", "trained_at": "2026-12-26 01:00:00", "params": 900, "code_rev": "revW", "rolled_back": True}}  # прошлый запуск
+    s = summ(domains, "r-now")  # сводка текущего запуска
+    assert s["n"] == 2 and s["rolled_back"] == 1 and s["regression"] == 1  # только записи запуска
+    assert s["params_start"] == 1000 and s["params_end"] == 1200 and s["code_rev"] == "revX" and s["cycle"] == 3  # стартовая/конечная цена и ревизия
+    assert summ(domains, "r-none") == {}  # записей запуска нет
