@@ -2018,6 +2018,9 @@ class MirrorHedgeStreamPredictor:
         self.sem_hist: list[tuple[bool, bool]] = []  # последние исходы: (соседи угадали, модель угадала)
         self.sem_last = 0.0  # доля голоса соседей на текущей позиции
         self._sem_h = None; self._sem_ok = None; self._sem_model_top = None; self._sem_gap = 0.01  # скрытое позиции, выбор соседей, выбор модели
+        self.sem_temp = 0.02  # температура весов соседей (P2-92: вынесена в поле для замера; прежнее значение 0.02)
+        self.ppm_alpha_k = 0.2  # сглаживание Виттена–Белла в PPM (P2-92: переизмерено; 0.2 против прежних 0.8 — лучше на 4 из 4, в паре с lzp_cmax 0.99 — на 6 из 6, медиана −0.00042)
+        self.lzp_c0, self.lzp_c1, self.lzp_cmax = 0.30, 0.08, 0.99  # уверенность LZP: min(max, c0 + c1·длина) (P2-92: потолок переизмерен; 0.99 против 0.94 — лучше на 4 из 4)
     def _lzp_probs(self) -> tuple[np.ndarray, int]:  # распределение LZP и длина совпадения
         n = len(self.long_hist)  # длина истории
         best_len, best_byte = 0, -1  # лучшее совпадение
@@ -2047,7 +2050,7 @@ class MirrorHedgeStreamPredictor:
             h = (hist[n - order] * _HASH_POW[order - 1] + h) & 0xFFFFFFFFFFFFFFFF  # хэш суффикса длины order
             tbl = self.ctx[order - 1].get(h)  # таблица продолжений
             if tbl:  # есть
-                tot = sum(tbl.values()); alpha = tot / (tot + len(tbl) + 0.8)  # вес порядка (Witten–Bell)
+                tot = sum(tbl.values()); alpha = tot / (tot + len(tbl) + self.ppm_alpha_k)  # вес порядка (Witten–Bell)
                 p_ord = p * (1.0 - alpha); inv = alpha / tot  # сглаживание
                 for s_, c in tbl.items(): p_ord[s_] += c * inv  # добавить счётчики
                 p = p_ord  # следующий порядок опирается на этот
@@ -2067,7 +2070,7 @@ class MirrorHedgeStreamPredictor:
         lo = max(0, self.sem_len - self.sem_cap); M = self.sem_M[lo: self.sem_len]  # последние sem_cap строк (строки сверх cap не участвуют — память ограничена cap, копия редка)
         sims = M @ hn  # косинус со всеми прошлыми состояниями (одно матричное умножение)
         idx = np.argpartition(-sims, self.sem_k - 1)[:self.sem_k]  # K ближайших
-        w = np.exp((sims[idx] - sims[idx].max()) / 0.02); w /= w.sum()  # веса по температуре 0.02
+        w = np.exp((sims[idx] - sims[idx].max()) / self.sem_temp); w /= w.sum()  # веса по температуре соседей
         q = np.zeros(256); np.add.at(q, self.sem_B[lo + idx], w)  # голосование байтами соседей
         hist = self.sem_hist[-self.sem_n:]  # исходы окна калибровки
         acc = lambda v: float(np.mean(v)) if len(v) else 0.0  # доля верных
@@ -2079,7 +2082,7 @@ class MirrorHedgeStreamPredictor:
         p_ctx = self._ctx_probs()  # контекстная модель
         b_lz, ml = self._lzp_probs()  # кандидат LZP и длина совпадения
         if b_lz is not None:  # LZP нашёл повтор
-            cf = min(0.94, 0.30 + 0.08 * ml); p_lz = p_ctx * (1.0 - cf); p_lz[b_lz] += cf  # распределение LZP
+            cf = min(self.lzp_cmax, self.lzp_c0 + self.lzp_c1 * ml); p_lz = p_ctx * (1.0 - cf); p_lz[b_lz] += cf  # распределение LZP
         else:  # нет повторения
             p_lz = p_ctx  # эксперт нейтрален
         if self.model is None:  # без модели
