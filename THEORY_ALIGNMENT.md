@@ -1102,31 +1102,31 @@
 | SphericalDamping | Норма на сфере при демпфированном шаге |
 | SubspaceGrowth | Ранговый рост по порогу энергии 99 % |
 | DREAM | Delay-recursion сходится при малом α |
-| Ensemble/UniformCert | 423/423 bound<1 |
-| EnergyFlow quadraticVar, null-direction, logsumexp grad | Носителя нет (quadraticVar: 0 вхождений). численная сверка variance-form и β-конвенции, код не менялся |
-| EnergyFlow softmax_legendre_identity | Носителя нет (softmax_legendre_identity: 0 вхождений). identity 100/100 |
-| Landauer honest-ledger bound | Форма bound согласована P2-28: посылки h_emp_* (Landauer, memwrite, cooling, step, такт) — внешние, среда исполнения; код не измеряет тепло/джоули/такты — как гарантия HAGI_v2 не цитируются. cone_iff_gain_of_def: разряд h_emp_step по определению не бесплатный (γ > 0). P2-29: h_emp_smooth разряжается для абстрактной E (conj8_h_emp_smooth_derived); соответствие с кодом не проверено — joint_energy/merge_energy и L в hagi/ отсутствуют, TO-CODE нет. |
-| Step/Muon chunked_sum_exact, ce_prior_decomposition | Носителя нет (chunked_sum_exact, ce_prior_decomposition: 0 вхождений). формы CE=H (prior)+KL согласованы |
-| Step/LazyAdam lazyDecay_exact, replay composition | Dense≡β₂^d·v и replay identity |
-| SafeQP spectral_tail_energy, three_stage_error_budget | Носителя нет (spectral_tail_energy, three_stage_error_budget: 0 вхождений). dropped=Σcoeff_outside² и triangle |
-| PairwiseCategorical coordinate_kl_identity | Носителя нет (coordinate_kl_identity: 0 вхождений). soft coordinate updates не повышают F_i |
-| EnergyCoordinateStep meanfield_decomposition | Носителя нет (meanfield_decomposition: 0 вхождений). факторизованная форма энергии |
-| Runtime/TernaryExact ternary_split_bound, quant_scale_sign_is_mean_abs, quant_sign_stage_unexplained | Носителя нет (ternary_split_bound: 0 вхождений). split in-range+saturation и глобальный bound. P2-31: остаток одной знаковой стадии = 1 − (Σ\|w\|)²/(n·Σw²) (дефект Коши–Буняковского) — геометрической скорости в общем случае нет; код на неё не опирается (отбор по фактическому остатку), `_best_mse_scale` — лишь один из кандидатов масштаба, поэтому первая стадия даёт ~0.19, а не 0.354. Дефекта нет; живой приём весов не квантует. |
-| GaugeQuotient quotientResidual | Носителя нет (quotientResidual: 0 вхождений). gauge-инвариант и эквивариантность точны |
-| Data/Distill ce_gap_kl_identity | Носителя нет (ce_gap_kl_identity: 0 вхождений). master identity дистилляции |
+| Ensemble/UniformCert | 423/423 bound < 1 |
+| EnergyFlow quadraticVar, null-direction, logsumexp grad | Носителя нет (quadraticVar: 0 вхождений); численная сверка variance-form и β-конвенции |
+| EnergyFlow softmax_legendre_identity | Носителя нет (softmax_legendre_identity: 0 вхождений); identity 100/100 |
+| Landauer honest-ledger bound | Посылки h_emp_* — внешние; код не измеряет тепло/джоули/такты |
+| Step/Muon chunked_sum_exact, ce_prior_decomposition | Носителя нет (chunked_sum_exact, ce_prior_decomposition: 0 вхождений); формы CE = H(prior) + KL согласованы |
+| Step/LazyAdam lazyDecay_exact, replay composition | Dense ≡ β₂^d·v и replay identity |
+| SafeQP spectral_tail_energy, three_stage_error_budget | Носителя нет (spectral_tail_energy…: 0 вхождений); dropped = Σcoeff_outside² и triangle |
+| PairwiseCategorical coordinate_kl_identity | Носителя нет (coordinate_kl_identity: 0 вхождений); soft coordinate updates не повышают F_i |
+| EnergyCoordinateStep meanfield_decomposition | Носителя нет (meanfield_decomposition: 0 вхождений); факторизованная форма энергии |
+| Runtime/TernaryExact ternary_split_bound, quant_scale_sign_is_mean_abs, quant_sign_stage_unexplained | Носителя нет (ternary_split_bound: 0 вхождений); остаток знаковой стадии = 1 − (Σ\|w\|)²/(n·Σw²) |
+| GaugeQuotient quotientResidual | Носителя нет (quotientResidual: 0 вхождений); gauge-инвариант и эквивариантность точны |
+| Data/Distill ce_gap_kl_identity | Носителя нет (ce_gap_kl_identity: 0 вхождений); master identity дистилляции |
 | Semantics/StateUnification KV-cache demo | Cached_total_work и kv_work_ratio |
 | Model/NonlinearCE | NonlinearCurvature majorizer; alignment через chain rule |
 | Model/CEConfidenceScale | Radius concRadius-формы |
-| Model/AttentionSpend | Hybrid дешевле dense при w<n, n_kv≤n_h |
-| Model/AttentionTransfer attn_branch_damped | Носителя нет (attn_branch_damped: 0 вхождений). uniform Lipschitz → branch Lipschitz |
+| Model/AttentionSpend | Hybrid дешевле dense при w < n, n_kv ≤ n_h |
+| Model/AttentionTransfer attn_branch_damped | Носителя нет (attn_branch_damped: 0 вхождений); uniform Lipschitz → branch Lipschitz |
 | Model/CEGroupedScale | Disjoint blocks reindexing; math calls ≠ FLOPs (честный пин) |
 | Benchmarks/QuadLoopWitness qhalf | Полушаги сходятся к цели точно |
-| Benchmarks/TernaryProbe | Клип σ* в (0, σmax] — честный пин) |
+| Benchmarks/TernaryProbe | Клип σ* в (0, σmax] — честный пин |
 | FOOF W*−W0 | Форма с λ-членом 50/50 exact |
-| FactorRank factorGap | Носителя нет (factorGap: 0 вхождений). диагностический предикат, не теорема о loss |
-| ManifoldHyperConn mhc_stack_no_growth | Носителя нет (mhc_stack_no_growth: 0 вхождений). doubly stochastic ‖δ_L‖≤‖δ₀‖; column-sum premise load-bearing |
+| FactorRank factorGap | Носителя нет (factorGap: 0 вхождений); диагностический предикат, не теорема о loss |
+| ManifoldHyperConn mhc_stack_no_growth | Носителя нет (mhc_stack_no_growth: 0 вхождений); doubly stochastic ‖δ_L‖ ≤ ‖δ₀‖ |
 | ManifoldHyperConn Tightness | Permutation matrix даёт equality |
-| Core/ErrorProp propagate_bound, contractive α=1, cascadeGain, propagate_sub | Носителя нет (propagate_bound, cascadeGain, propagate_sub: 0 вхождений). 100/100 PASS; низкий первый прогон — ошибка теста, не код |
+| Core/ErrorProp propagate_bound, contractive α=1, cascadeGain, propagate_sub | Носителя нет (propagate_bound, cascadeGain…: 0 вхождений); 100/100 PASS |
 | Core/RoPEMoments rot_norm, rope_score_delta, rope_translation_shift | Носителя нет (rot_norm, rope_score_delta, rope_translation_shift: 0 вхождений). численно PASS |
 | Core/Concat concatCols | Носителя нет (concatCols: 0 вхождений). блочная эквивалентность n голов |
 | Contracts/BatchCE* rangeCurvature | Носителя нет (rangeCurvature: 0 вхождений). nonneg 50/50, empty batch → 0 |
