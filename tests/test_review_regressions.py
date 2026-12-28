@@ -629,3 +629,17 @@ def test_clip_ceiling_keeps_gates_powerful() -> None:  # свойство 32 (P2
     assert lcb_t > 0.5  # равномерный вред 0.8 доказуем при допуске 0.5
     lcb_bad, _r_bad, _ = paired_harm_lcb(ht, c=3.0, n_states=Kt, delta=0.05)  # прежний выбор c = 3 (P2-61) — слеп
     assert lcb_bad < 0.5  # при c = 3 тот же вред НЕ доказуем: радиус растёт ∝ c
+
+def test_catastrophe_radius_uses_its_own_sample_size() -> None:  # свойство 33 (P2-65)
+    """P2-65: доказанная доля катастрофических окон считается по стратифицированной выборке _d_s, поэтому и радиус
+    Бернулли обязан брать len(_d_s), а не len(_d): с большим n радиус занижен, доля завышена — ложный флаг катастрофы.
+    Проверка на исходнике метода: в строке _cat_proven стоит len(_d_s)."""
+    src = inspect.getsource(Unified._worst_exceeds)  # исходник гейта
+    line = [l for l in src.splitlines() if "_cat_proven =" in l and "_ber_r(" in l]  # строка доказанной доли
+    assert line, "строка _cat_proven не найдена"  # строка есть
+    assert "len(_d_s)" in line[0] and "len(_d)," not in line[0]  # радиус берёт размерность своей выборки
+    from hagi.base.trunk_ops import bernoulli_excess_radius as _ber  # радиус доли
+    a = 0.06  # доля катастрофических окон
+    wrong = a - _ber(a, 400, 379)  # как было: n = len(_d) = 400 при доле по 100 окнам
+    right = a - _ber(a, 100, 379)  # как надо: n = len(_d_s) = 100
+    assert wrong > Unified.WORST_CAT_FRAC >= right  # прежнее правило давало ложный флаг катастрофы
