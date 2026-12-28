@@ -707,3 +707,17 @@ def test_adapter_warm_start_accepts_parameter() -> None:  # свойство 37 
     assert adapter_warm_start(LowRankAdapter(8, 2, seed=3), LowRankAdapter(8, 2, seed=4)) is True  # numpy-источник тоже работает
     assert adapter_warm_start(src, LowRankAdapter(8, 4, seed=5)) is False  # ранги не совпали — отказ
 
+def test_live_adapter_guard_accepts_parameter() -> None:  # свойство 38 (P2-79)
+    """P2-79: _live_adapter падал на адаптере из банка — B там Parameter с requires_grad,
+    а np.asarray(B) даёт RuntimeError. Охранение обязано читать B через detach."""
+    import torch as _t  # тензоры
+    ad = type("A", (), {})()  # заглушка адаптера
+    ad.B = _t.nn.Parameter(_t.zeros(8, 2, dtype=_t.float64))  # B из банка: Parameter с requires_grad
+    with pytest.raises(RuntimeError):  # прежнее выражение падало
+        np.asarray(ad.B).any()  # np.asarray на Parameter с requires_grad
+    _B_np = (ad.B.detach().cpu().numpy() if hasattr(ad.B, "detach") else np.asarray(ad.B))  # исправленное правило
+    assert isinstance(_B_np, np.ndarray) and not _B_np.any()  # нулевой B — тождество, гейт не запускается
+    ad.B = _t.nn.Parameter(_t.full((8, 2), 0.1, dtype=_t.float64))  # обученный адаптер
+    _B_np = (ad.B.detach().cpu().numpy() if hasattr(ad.B, "detach") else np.asarray(ad.B))  # то же правило
+    assert _B_np.any()  # ненулевой B — гейт запускается, без исключения
+

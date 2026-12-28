@@ -2126,7 +2126,8 @@ class Unified:
             return None  # без адаптера
         bank = getattr(self, "adapter_bank", None)  # банк адаптеров
         ad = bank._adapters.get(domain) if bank else None  # адаптер домена, если банк есть
-        if ad is None or not np.asarray(ad.B).any():  # адаптера нет либо B = 0 (тождество)
+        _B_np = (ad.B.detach().cpu().numpy() if (ad is not None and hasattr(ad.B, "detach")) else (np.asarray(ad.B) if ad is not None else None))  # P2-79: B в банке — Parameter с requires_grad, np.asarray на нём давал RuntimeError
+        if ad is None or not _B_np.any():  # адаптера нет либо B = 0 (тождество)
             return None  # без адаптера
         data = self._domain_bytes(domain, self.domains.get(domain, {}))  # байты домена
         k = self.model.k  # длина контекста
