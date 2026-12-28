@@ -1127,31 +1127,31 @@
 | ManifoldHyperConn mhc_stack_no_growth | Носителя нет (mhc_stack_no_growth: 0 вхождений); doubly stochastic ‖δ_L‖ ≤ ‖δ₀‖ |
 | ManifoldHyperConn Tightness | Permutation matrix даёт equality |
 | Core/ErrorProp propagate_bound, contractive α=1, cascadeGain, propagate_sub | Носителя нет (propagate_bound, cascadeGain…: 0 вхождений); 100/100 PASS |
-| Core/RoPEMoments rot_norm, rope_score_delta, rope_translation_shift | Носителя нет (rot_norm, rope_score_delta, rope_translation_shift: 0 вхождений). численно PASS |
-| Core/Concat concatCols | Носителя нет (concatCols: 0 вхождений). блочная эквивалентность n голов |
-| Contracts/BatchCE* rangeCurvature | Носителя нет (rangeCurvature: 0 вхождений). nonneg 50/50, empty batch → 0 |
-| Energy/Quantizer gridQ_idem | Применим к фиксированному Δ; per-row b1.58 НЕ идемпотентна — честная граница в докстринге; STE cached form — контракт |
-| matched_null разреженный шум | Символ в коде есть, вне живого пути ingest: matched_null → invention.py; не воспроизведено: 0/30 ложных INVENTED, защита на месте |
-| Tied head (из песочницы) | −42% параметров, CE хуже на 0.04–0.15 во всех 6 парах |
+| Core/RoPEMoments rot_norm, rope_score_delta, rope_translation_shift | Носителя нет (rot_norm…: 0 вхождений); численно PASS |
+| Core/Concat concatCols | Носителя нет (concatCols: 0 вхождений); блочная эквивалентность n голов |
+| Contracts/BatchCE* rangeCurvature | Носителя нет (rangeCurvature: 0 вхождений); nonneg 50/50, empty batch → 0 |
+| Energy/Quantizer gridQ_idem | Применим к фиксированному Δ; per-row b1.58 не идемпотентна; STE cached form — контракт |
+| matched_null разреженный шум | matched_null → invention.py; 0/30 ложных INVENTED |
+| Tied head (из песочницы) | −42 % параметров, CE хуже на 0.04–0.15 во всех 6 парах |
 | Polar-Muon (−1.35 ната против AdamW) | Adam 2.285 против Muon+PE 2.354 на нашей модели |
-| Bennett κ(R)·Var (шаг в 13–70× больше) | Range-η принимается в 100% случаев, Bennett-η даёт меньший drop (0.030 vs 0.174) |
+| Bennett κ(R)·Var (шаг в 13–70× больше) | Range-η принимается в 100 % случаев, Bennett-η даёт меньший drop (0.030 против 0.174) |
 | «Надя»: HybridMuon (Polar-Express + Nesterov + μP) | 1.6605 против Adam 1.6551 (разница в шуме) |
-| RankBudget.lean rankResidual_allocation | Перебор рангов 1/2/4 < 1% времени ingest (YAGNI) |
-| TO-CODE 19y пер-позиционное решающее правило (mixloss_gt_best_of_lt) | Носителя нет (mixloss_gt_best_of_lt: 0 вхождений). лучше на 2 доменах из 3, в среднем без разницы; верный байт в генерации неизвестен |
+| RankBudget.lean rankResidual_allocation | Перебор рангов 1/2/4 < 1 % времени ingest (YAGNI) |
+| TO-CODE 19y пер-позиционное решающее правило (mixloss_gt_best_of_lt) | Носителя нет (mixloss_gt_best_of_lt: 0 вхождений); лучше на 2 доменах из 3 |
 | 19y: вес символа по истории калибровки | 0.154/0.062 против 0.215/0.055 у текущего правила |
-| TO-CODE 20a нуль-перелётный полярный шаг p5 (sos_zero_overshoot_p5) | Носителя нет (sos_zero_overshoot_p5: 0 вхождений). без перелёта, но итерация не сходится к 1 (спектр [0.35, 0.79], остаток 3.5 против 0.003) |
-| TO-CODE 20e anytime-гейт на e-процессе (eprocess_step_bounded) | Носителя нет (eprocess_step_bounded: 0 вхождений). при медианном выигрыше 0.002 нужен шаг ~2e-7 на окно; EB-гейт оставлен |
+| TO-CODE 20a нуль-перелётный полярный шаг p5 (sos_zero_overshoot_p5) | Носителя нет (sos_zero_overshoot_p5: 0 вхождений); спектр [0.35, 0.79], остаток 3.5 против 0.003 |
+| TO-CODE 20e anytime-гейт на e-процессе (eprocess_step_bounded) | Носителя нет (eprocess_step_bounded: 0 вхождений); EB-гейт оставлен |
 | Правая проекция GPM для квадратных матриц | Сдвиг старых 0.150 → 0.135 ната |
 | Расширение ширины как средство от забывания | Сдвиг 0.75 → 0.72 |
 | TO-CODE 20g смесь масштабов e-процесса | Нужно ~34 тыс. окон, замены нет |
-| AnfCompose (f∘g∘h roundtrip) | Ассоциативность композиции подстановок 8 → 8: 8/8; битовые таблицы (8 → {0, 1}) тройной композицией не связаны; код-аналог mobius/xor — hagi/data/skill_engine.py |
-| Growth/NoiseDisentangle orthogonal_noise_averaging | Носителя нет (orthogonal_noise_averaging: 0 вхождений). σ среднего 16 независимых шумов (σ = 2): 0.500 против 2/√16 = 0.500 (20000 проб) |
-| Ensemble/MergeIdentity geometric_mean_logit_mean | Носителя нет (geometric_mean_logit_mean: 0 вхождений). softmax среднего логитов = нормированное геометрическое среднее тождественно (max(abs(Δ)) 0.00, 20000 проб); без нормировки — разные объекты |
-| Unified/SignDescent sgn1_mul_self, sgn1_sq | Носителя нет (sgn1_mul_self, sgn1_sq: 0 вхождений). sgn(x)² = 1: 20000/20000 |
+| AnfCompose (f∘g∘h roundtrip) | Ассоциативность композиции подстановок 8 → 8: 8/8; код-аналог mobius/xor — skill_engine.py |
+| Growth/NoiseDisentangle orthogonal_noise_averaging | Носителя нет (orthogonal_noise_averaging: 0 вхождений); σ среднего 0.500 против 2/√16 = 0.500 |
+| Ensemble/MergeIdentity geometric_mean_logit_mean | Носителя нет (geometric_mean_logit_mean: 0 вхождений); softmax среднего логитов = геометрическое среднее (Δ 0.00) |
+| Unified/SignDescent sgn1_mul_self, sgn1_sq | Носителя нет (sgn1_mul_self, sgn1_sq: 0 вхождений); sgn(x)² = 1: 20000/20000 |
 | FactorRank rank_le_nonnegRank | Rank ≤ nn-rank: 200/200 случайных 0/1-матриц 6×8 |
-| Probability/FannesPinsker fannes_unconditional | Носителя нет (fanes_unconditional: 0 вхождений). Pinsker KL ≥ ½‖p − q‖₁²: 300/300, минимальный запас +0.015 |
-| Momentum momentumRate_char | Ρ² − qρ − β = 0 при q = 0.5, β = 0.25: корень ρ = 0.8090, невязка 0.0 |
-| FreeEnergy free_energy_gap | Носителя нет (free_energy_gap, tokenKLTotal: 0 вхождений). F(Больцман) = E − T·S = −T·ln Z: разность 0.0 (8 состояний, T = 1) |
+| Probability/FannesPinsker fannes_unconditional | Носителя нет (fannes_unconditional: 0 вхождений); Pinsker KL ≥ ½‖p − q‖₁²: 300/300 |
+| Momentum momentumRate_char | ρ² − qρ − β = 0 при q = 0.5, β = 0.25: корень ρ = 0.8090, невязка 0.0 |
+| FreeEnergy free_energy_gap | Носителя нет (free_energy_gap: 0 вхождений); F = E − T·S = −T·ln Z: разность 0.0 |
 | token_kl_decomposition | Носителя нет (token_kl_decomposition: 0 вхождений). chain-rule additivity |
 | Step/NewtonSchulzMatrix newton_polar_scalar_error | Носителя нет (newton_polar_scalar_error: 0 вхождений). x ← x(3 − x²)/2 из 0.7: abs(1 − x) = 0.121, 0.0212, 6.7e−4, 6.8e−7, 6.9e−13 |
 | Data/DBridge dQuad_nonneg | Коши–Буняковский в R⁸: 20000/20000 случайных пар |
