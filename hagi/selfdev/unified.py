@@ -541,7 +541,7 @@ class Unified:
         self._backfill_gate_anchors(old_vec_pre)  # опора доменам, принятым до включения защиты: их CE на тех же окнах гейта сейчас
         pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для worst-гейта
         self._tail_pre = None  # сброс: «до» хвостов относится к состоянию весов до этого приёма
-        if self.TAIL_WORST and getattr(self.model, "ARCH", "") == "optimal": self._tail_names = self._tail_panel(); self._tail_pre = self._tail_vec(self._tail_names)  # панель хвостов и «до» (≈ 60 с); иначе гейт не судит  # раскладка «до» для гейта по наихудшему домену
+        if self.TAIL_WORST and self._tail_due() and getattr(self.model, "ARCH", "") == "optimal": self._tail_names = self._tail_panel(); self._tail_pre = self._tail_vec(self._tail_names)  # панель хвостов и «до» (≈ 60 с) — раз в TAIL_EVERY приёмов (P2-63); иначе гейт не судит  # раскладка «до» для гейта по наихудшему домену
         pre_layout_diag = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if old_vec_pre is not None else None  # раскладка «до» для диагностики (всегда)
         _ph["pre_ce"] = round(time.perf_counter() - _tp, 1)  # длительность замеров CE старых доменов до обучения, с
         neg_key = _neg_key(data, epochs, holdout_frac, repeat)  # ключ отрицательного сертификата: БАЙТЫ ДОМЕНА, эпохи, доля контроля, повторы (без семени: оно зависит от размера книги, а «те же исходные данные» = тот же домен); код — в code_rev
@@ -1298,6 +1298,7 @@ class Unified:
     TAIL_BYTES = int(os.environ.get("HAGI_TAIL_BYTES", "16384"))  # длина хвоста (невиденный суффикс) для ремонта
     TAIL_WORST = int(os.environ.get("HAGI_TAIL_WORST", "1"))  # 1 — наихудший ХВОСТОВОЙ гейт: _tail_ce (последние 8192 Б, окно измерения O49) до/после по живым доменам; вред за вычетом Clipped-EB радиуса > TAIL_WORST_TOL — откат (O49–O51, 21zz-P add.1: гейт и средний tail_mean слепы к хвостам: перезамер 18.12 median +0.43, 25/40)
     TAIL_WORST_N = int(os.environ.get("HAGI_TAIL_WORST_N", "160"))  # доменов в панели хвостов: TAIL_WORST_RECENT последних trunk-приёмов + случайная страта остальных (0.38 с/домен → панель 160 ≈ 60 с)
+    TAIL_EVERY = int(os.environ.get("HAGI_TAIL_EVERY", "8"))  # период хвостового гейта в приёмах (Optimization/GateFrequency.gate_frequency_min: при p → 0 оптимальный период n* = √(2·m/(p·c)) растёт; замер 27.12 — 0 срабатываний на 375 доменах книги, proven max −0.089 при допуске 0.5 ⇒ панель 160 доменов × 0.38 с × 2 прохода ≈ 120 с на приём уходит на проверку, которая ни разу не решила). ≤ 1 — каждый приём (как прежде)
     TAIL_WORST_RECENT = int(os.environ.get("HAGI_TAIL_WORST_RECENT", "60"))  # сколько последних живых trunk-доменов мерить всегда (забываются активнее)
     TAIL_WORST_TOL = float(os.environ.get("HAGI_TAIL_WORST_TOL", "0.5"))  # допуск вреда хвосту (nat): _tail_ce — среднее по ~250 окнам, шум выше, чем у гейтового домена
     OLD_GATE_DOMAINS = int(os.environ.get("HAGI_OLD_GATE_DOMAINS", "0"))  # сколько старых доменов мерят гейт и ремонт: 0 — все
@@ -2873,6 +2874,16 @@ class Unified:
             for n, q in zip(m.param_names(), m.params()): q.data.copy_(orig[n])  # вернуть веса
         best = min(curve, key=lambda r: r[1] + lam * r[2])  # минимум CE + lam·байты
         return {"k": best[0], "bytes": best[2], "ce": best[1], "curve": curve}  # итог
+
+    def _tail_due(self) -> bool:  # пора ли мерить панель хвостов (P2-63: период по GateFrequency.gate_frequency_min)
+        """Хвостовой гейт меряется раз в TAIL_EVERY приёмов: при доле срабатываний p → 0 оптимальный период n* = √(2·m/(p·c)) растёт
+        (Optimization/GateFrequency.gate_frequency_min, gate_frequency_eq_iff), а цена замера m = 160 доменов × 0.38 с × 2 прохода ≈ 120 с на приём.
+        Счётчик приёмов живёт в книге (_tail_meta), поэтому период не сбивается перезапуском."""
+        _m = self.domains.get("_tail_meta"); _m = _m if isinstance(_m, dict) else {}  # счётчик прошлых приёмов
+        _n = int(_m.get("ingests", 0)) + 1  # номер этого приёма
+        _due = (self.TAIL_EVERY <= 1) or (_n % max(1, self.TAIL_EVERY) == 0)  # каждый приём при TAIL_EVERY ≤ 1, иначе раз в период
+        self.domains["_tail_meta"] = {"ingests": _n, "measured": int(_m.get("measured", 0)) + (1 if _due else 0), "skipped": int(_m.get("skipped", 0)) + (0 if _due else 1)}  # счётчики замеров и пропусков (журнал)
+        return _due  # пора мерить
 
     def _tail_panel(self) -> list[str]:  # панель доменов хвостового гейта: последние TAIL_WORST_RECENT живых trunk + случайная страта до TAIL_WORST_N
         import random as _rnd  # воспроизводимый выбор страты

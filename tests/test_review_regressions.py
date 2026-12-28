@@ -579,3 +579,37 @@ def test_worst_gate_still_catches_uniform_harm() -> None:  # свойство 28
     assert tail == 0.0  # улучшений за клипом нет — хвост нулевой
     assert abs(lcb - (float(np.clip(h, -1.0, 1.0).mean()) - r)) < 1e-12  # правила совпадают
     assert lcb > u.WORST_TOL_ROLLBACK and res is True  # вред доказан — приём откатывается
+
+def test_tail_gate_period_follows_gate_frequency() -> None:  # свойство 29 (P2-63)
+    """P2-63: хвостовой гейт меряется раз в TAIL_EVERY приёмов (Optimization/GateFrequency.gate_frequency_min: при p → 0
+    оптимальный период n* = √(2·m/(p·c)) растёт; замер 27.12 — 0 срабатываний на 375 доменах книги при цене ≈ 120 с на приём).
+    Счётчик приёмов живёт в книге (_tail_meta) и переживает перезапуск; вне периода «до» не меряется и гейт не судит."""
+    u = object.__new__(Unified); u.domains = {}  # без конструктора: нужен только счётчик
+    u.TAIL_EVERY = 4  # период 4 приёма
+    due = [u._tail_due() for _ in range(8)]  # восемь приёмов подряд
+    assert due == [False, False, False, True, False, False, False, True]  # замер на каждом 4-м приёме
+    assert u.domains["_tail_meta"] == {"ingests": 8, "measured": 2, "skipped": 6}  # счётчики в книге
+    u2 = object.__new__(Unified); u2.TAIL_EVERY = 4; u2.domains = {"_tail_meta": {"ingests": 3, "measured": 0, "skipped": 3}}  # перезапуск: счётчик из книги
+    assert u2._tail_due() is True  # 4-й приём — пора мерить
+    u3 = object.__new__(Unified); u3.domains = {}; u3.TAIL_EVERY = 1  # период 1 — как прежде, каждый приём
+    assert all(u3._tail_due() for _ in range(3))  # замер на каждом приёме
+
+
+def test_tail_gate_neutral_without_pre_vector() -> None:  # свойство 30 (P2-63)
+    """P2-63: вне периода «до» не измерено (_tail_pre = None) — хвостовой гейт возвращает нейтральный итог
+    (beyond False) и приём не откатывается; решение не подменяется устаревшим замером прошлого приёма."""
+    u = object.__new__(Unified)  # без конструктора
+    u.TAIL_WORST = 1; u._tail_pre = None; u._tail_names = ["ns_00"]  # «до» не измерено (вне периода), панель старая
+    res = u._tail_worst_exceeds()  # реальный метод хвостового гейта
+    assert res["beyond"] is False and res["harm"] == 0.0 and res["name"] is None  # нейтральный итог: судить не о чем
+
+def test_tail_panel_runs_with_class_defaults() -> None:  # свойство 31 (P2-63)
+    """P2-63: панель хвостов собирается на умолчаниях класса — константы TAIL_WORST_N / TAIL_WORST_RECENT / TAIL_EVERY
+    присутствуют (регрессия: правка периода однажды ЗАМЕНИЛА строку TAIL_WORST_N, и _tail_panel падал с AttributeError
+    уже на живом приёме — тесты этого не видели)."""
+    u = object.__new__(Unified)  # без конструктора
+    for attr in ("TAIL_WORST", "TAIL_WORST_N", "TAIL_WORST_RECENT", "TAIL_WORST_TOL", "TAIL_EVERY"):  # константы хвостового гейта
+        assert hasattr(Unified, attr), f"нет константы {attr}"  # каждая объявлена в классе
+    assert Unified.TAIL_WORST_N > 0 and Unified.TAIL_EVERY >= 1  # осмысленные значения
+    u.k = 64; u.domains = {"ns_00": {"bytes": 100000, "ce": 1.0}, "_tail_meta": {"ingests": 1}}  # один живой домен и мета-запись
+    assert u._tail_panel() == ["ns_00"]  # панель собрана, мета-записи в неё не попадают
