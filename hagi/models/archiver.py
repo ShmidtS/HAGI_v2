@@ -200,6 +200,8 @@ def model_fingerprint(model) -> bytes:
     """Отпечаток модели: первые 16 байт sha256 от строки «ARCH|k|dim|hidden» и байтов всех параметров."""
     h = hashlib.sha256()  # хеш sha256
     h.update(f"{getattr(model, 'ARCH', '?')}|{model.k}|{model.dim}|{model.hidden}".encode())  # параметры архитектуры
+    for _a in ("spike_k", "use_bigram_logit_skip", "use_hier_gdn", "use_gdn_norm", "bypass_boost"):  # скаляры, меняющие логиты: их копия в _cpu_model берётся ПО ЗНАЧЕНИЮ (deepcopy), поэтому смена не видна по параметрам
+        h.update(("|%s=%r" % (_a, getattr(model, _a, None))).encode())  # иначе кэш отдавал копию со старым значением (кэш ключевался только весами)
     for p in model.params():  # по всем параметрам модели
         h.update(p.detach().cpu().numpy().tobytes())  # необработанные байты параметра
     return h.digest()[:16]  # первые 16 байтов хеша

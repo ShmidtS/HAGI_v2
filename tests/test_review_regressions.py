@@ -961,3 +961,31 @@ def test_compact_book_dedups_exact_copies(tmp_path, monkeypatch):
     assert "c_live" in u.domains  # запись с живым адаптером не тронута
     assert not (d / "b_copy.bin").exists()  # файл копии удалён
     assert (d / "a_keep.bin").exists() and (d / "c_live.bin").exists()  # байты остались
+
+
+def test_spike_disabled_by_default_and_in_fingerprint():
+    """Спайкинг входа SwiGLU выключен по умолчанию; отпечаток модели включает его порог.
+
+    Замер: при spike_k = 3 шаг вывода даёт CE хуже на несмещённых срезах (медиана Δ +0.00184
+    при включённом, лучше на 36 из 45, p < 0.0001) и архив длиннее (12507 против 12399 Б на
+    128 КБ). Копия модели для архива берётся deepcopy — порог в неё попадает по значению,
+    поэтому отпечаток без него отдавал кэш со старым режимом (замер спайка давал ровно 0)."""
+    import os  # окружение
+    import hagi.models.optimal_lm as OL  # модуль модели
+    saved = os.environ.pop("HAGI_SPIKE_K", None)  # значение окружения не должно влиять на проверку
+    try:  # явное включение
+        assert OL._spike_k_default() is None  # по умолчанию выключено
+        os.environ["HAGI_SPIKE_K"] = "5"  # явное включение
+        assert OL._spike_k_default() == 5.0  # порог берётся из окружения
+    finally:  # вернуть окружение
+        os.environ.pop("HAGI_SPIKE_K", None)  # убрать
+        if saved is not None: os.environ["HAGI_SPIKE_K"] = saved  # вернуть как было
+    from hagi.models import archiver as AR  # кодек
+    import torch as _t  # тензоры
+    class _M:  # модель-заглушка: архитектура и параметры
+        ARCH = "stub"; k = 4; dim = 8; hidden = 8; spike_k = None; bypass_boost = 0.0  # атрибуты, влияющие на логиты
+        def params(self): return [_t.zeros(2)]  # один параметр
+    a = AR.model_fingerprint(_M())  # без спайка
+    _M.spike_k = 3.0  # включён
+    b = AR.model_fingerprint(_M())  # отпечаток обязан измениться
+    assert a != b  # иначе кэш копии вернёт старый режим

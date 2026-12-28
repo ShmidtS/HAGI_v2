@@ -162,7 +162,7 @@ GROW_SELECT = os.environ.get("HAGI_GROW_SELECT", "ce")  # отбор лучше�
 ETA_ARMIJO = int(os.environ.get("HAGI_ETA_ARMIJO", "0"))  # 1 — вместо фиксированного множителя: пробные шаги k из ETA_ARMIJO_KS на батче, наибольший k с sigma*k*(D1 - r1) <= Dk - rk (noisy_armijo_select, TO-CODE 21zu); радиус — EB по окнам батча, delta/|K|
 ETA_ARMIJO_KS = tuple(float(q) for q in os.environ.get("HAGI_ETA_ARMIJO_KS", "1,2,3").split(","))  # масштабы шага
 ETA_ARMIJO_SIGMA = float(os.environ.get("HAGI_ETA_ARMIJO_SIGMA", "0.8"))  # sigma правила Армихо (0 < sigma < 1)
-CERT_ETA_MULT = float(os.environ.get("HAGI_CERT_ETA_MULT", "2.0"))  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2; по умолчанию 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна). A/B, 8 доменов: сумма gain 0.0250 / 0.0422 / 0.0531 при k = 1 / 2 / 3, приёмов 0 / 1 / 0 (ns_1743: 0.0248 > margin 0.0182 + mem 0.0032, якорь 0.028); вред старым ≤ 0.03. За eta_cert мажоранта не верна — приём держится только на доказанном holdout-гейте  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна); A/B — gain и margin на holdout
+CERT_ETA_MULT = float(os.environ.get("HAGI_CERT_ETA_MULT", "2.0"))  # множитель сертифицированного шага прогрева (TO-CODE 21zo, доп. 2; по умолчанию 2): фактическое убывание на батче растёт до 3·eta_cert (мажоранта с ρ в sup-норме консервативна). A/B, 8 доменов: сумма gain 0.0250 / 0.0422 / 0.0531 при k = 1 / 2 / 3, приёмов 0 / 1 / 0 (ns_1743: 0.0248 > margin 0.0182 + mem 0.0032, якорь 0.028); вред старым ≤ 0.03. За eta_cert мажоранта не верна — приём держится только на доказанном holdout-гейте
 LAW_EVIDENCE_REFUTED = int(os.environ.get("HAGI_LAW_EVIDENCE_REFUTED", "16"))  # столько свидетелей хранится у опровергнутого закона REFUTED: сжатие реестра (3.5 МБ pickle, 72 % unified.pt), на логиты не влияет
 WARM_CLIP_C = float(os.environ.get("HAGI_WARM_CLIP_C", "1.0"))  # априорный клип c радиуса ПРИРОСТА прогрева (TO-CODE 21zo): член 4·c·L/n при 2048 окнах и 61 состоянии — 0.036 при c = 1, 0.0036 при c = 0.1; выбор c решает std(diff) прироста
 ADAPTER_VAL_WINDOWS = int(os.environ.get("HAGI_ADAPTER_VAL", "4096"))  # не более стольких проверочных окон на оценку адаптера (0 — все)
@@ -3667,8 +3667,8 @@ class Unified:
             with _t.no_grad():  # без градиентов
                 for k in live:  # по тензорам блока
                     live[k].copy_(blk[k].to(live[k].device))  # скопировать тензор сохранённого блока
-        if "spike_k" in st:  # в состоянии сохранён режим спайкинга
-            u.model.spike_k = st["spike_k"]  # восстановить порог спайкинга
+        from hagi.models.optimal_lm import _spike_k_default  # порог спайкинга из окружения
+        u.model.spike_k = _spike_k_default()  # спайкинг — по окружению (по умолчанию выключен), а не из состояния: при spike_k = 3 вывод хуже по CE (медиана +0.00184, лучше на 36 из 45) и архив длиннее (12507 против 12399 Б)
         if "bypass" in st and hasattr(u.model, "bypass_t5"):  # в состоянии сохранён точный обход
             u.model.bypass_boost = (-1.0 if float(st["bypass"]["boost"]) == 8.0 else float(st["bypass"]["boost"]))  # прибавка; 8 — прежнее умолчание (константа) -> формула β* (BypassBoost), иное заданное значение сохраняется
             if "t5" in st["bypass"]: u.model.bypass_t5 = {bytes.fromhex(k): [p, c, b] for k, p, c, b in st["bypass"]["t5"]}  # 5-байтовый словарь из pt (режим совместимости)
