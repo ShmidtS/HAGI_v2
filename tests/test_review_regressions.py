@@ -563,3 +563,19 @@ def test_worst_gate_rule_subtracts_improvement_tail() -> None:  # свойств
     assert old > u.WORST_TOL_ROLLBACK and lcb < u.WORST_TOL_ROLLBACK  # прежнее «доказывало» вред, новое — нет
     assert res is False  # приём не откатывается
     assert abs(float(u._worst_decision["harm_lcb_clip"]) - lcb) < 5e-4  # решение записано с хвостом улучшений (значение округлено до 4 знаков)
+
+def test_worst_gate_still_catches_uniform_harm() -> None:  # свойство 28 (P2-61)
+    """P2-61: вычет хвоста улучшений НЕ ослабляет обнаружение настоящего вреда. Равномерный вред +0.6 ната без улучшений
+    (хвост улучшений нулевой) откатывается по-прежнему: обе границы совпадают, откат есть."""
+    from hagi.base.trunk_ops import paired_harm_lcb  # граница вреда
+    u = object.__new__(Unified); u.model = _EmptyModel()  # без конструктора
+    u.ANCHOR_GATE = False; u.WORST_LONE = False; u.TAIL_WORST = 0; u.WORST_STRATIFY_BYPASS = False  # только правило наихудшего домена
+    n = 400; h = np.full(n, 0.6, dtype=float)  # равномерный вред 0.6 ната, улучшений нет
+    v_pre = np.full(n, 2.0); v_post = v_pre + h  # CE до и после приёма
+    names = ["ns_00"]; bounds = [0, n]  # раскладка одного домена
+    u.domains = {"ns_00": {"bytes": 100000, "ce": 2.0}}; u._vec_names = names; u._vec_bounds = bounds  # книга и раскладка
+    res = u._worst_exceeds((v_pre, bounds, names), "ns_new", v_post)  # реальный гейт
+    lcb, r, tail = paired_harm_lcb(h, c=1.0, n_states=max(u.WORST_GATE_BONF, len(names)), delta=0.05)  # граница
+    assert tail == 0.0  # улучшений за клипом нет — хвост нулевой
+    assert abs(lcb - (float(np.clip(h, -1.0, 1.0).mean()) - r)) < 1e-12  # правила совпадают
+    assert lcb > u.WORST_TOL_ROLLBACK and res is True  # вред доказан — приём откатывается
