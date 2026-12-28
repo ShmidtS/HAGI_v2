@@ -812,6 +812,32 @@ def test_expert_constants_p2_92():
     assert pr.sem_temp == 0.02, pr.sem_temp  # температура соседей подтверждена
 
 
+def test_bypass_t5_weight_p2_97():
+    """P2-97: вес 5-байтового словаря обхода 0.98 (было 0.85); кэш строк учитывает веса.
+
+    Несмещённые срезы (4 домена × 5 смещений по 3000 Б) и holdout: 0.98 против 0.85 — медиана
+    ΔCE −0.00556 и −0.00298, лучше в 15 и 14 из 20. Ключ версии кэша в bypass_apply не включал
+    веса — смена константы не пересчитывала строки (замеры давали ровно 0); теперь включает."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import torch as _t  # тензоры
+    assert OL.BYPASS_T5_W == 0.98, OL.BYPASS_T5_W  # вес переизмерен
+    assert OL.BYPASS_L_W == 1.0, OL.BYPASS_L_W  # дальний словарь: 1.0 подтверждено
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель
+    m.bypass_t5.clear(); m.bypass_l.clear()  # пустые словари
+    m.bypass_t5[b"abcde"] = [ord("f"), 100, False]  # запись: за "abcde" идёт "f"
+    X = _t.tensor([[97, 98, 99, 100, 101]])  # строка "abcde"
+    m._bypass_cache = None  # сбросить кэш строк
+    old = OL.BYPASS_T5_W  # запомнить вес
+    try:  # вернуть вес в любом случае
+        OL.BYPASS_T5_W = 0.85  # прежний вес
+        lg1 = m.bypass_apply(X, _t.zeros((1, 5, 256)))  # прибавка при 0.85
+        OL.BYPASS_T5_W = old  # новый вес, кэш НЕ сбрасываем
+        lg2 = m.bypass_apply(X, _t.zeros((1, 5, 256)))  # прибавка при 0.98
+        assert float((lg1 - lg2).abs().max()) > 1e-3  # веса входят в ключ кэша
+    finally:  # всегда вернуть вес
+        OL.BYPASS_T5_W = old  # вернуть вес
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
