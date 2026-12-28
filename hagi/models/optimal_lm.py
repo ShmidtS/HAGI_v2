@@ -2489,9 +2489,12 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
     """Один шаг по антиградиенту с АНАЛИТИЧЕСКОЙ длиной из квадратичного мажоризатора.
 
         Теория (квадратичный мажоризатор перекрёстной энтропии):
-            CE(θ + ηD) ≤ CE(θ) + η·dirAction + (η·dirRange)²/8,  dirAction = mean_i⟨r_i, JD_i⟩,
-        dirRange = 2·mean_i Σ_v |JD_iv|, JD = J·D (смещение логитов на единичный шаг). Минимум параболы:
-            η* = −4·dirAction / dirRange²,  гарантированное убывание 2·dirAction²/dirRange².
+            CE(θ + ηD) ≤ CE(θ) + η·dirAction + (η·dirLogitRange)²/8,  dirAction = mean_i⟨r_i, JD_i⟩,
+        dirLogitRange = sup_v JD − inf_v JD — ОСТРЫЙ диапазон: вторая производная CE вдоль смещения δ равна дисперсии δ под
+        распределением softmax, а дисперсия не превосходит четверти квадрата размаха (sup − inf)²/4. JD = J·D — смещение логитов
+        на единичный шаг. Прежняя запись dirRange = 2·Σ_v |JD_iv| — СВОБОДНАЯ оценка того же диапазона (в ~72 раза больше при
+        V = 256); код использует острый диапазон, и шаг считается именно по нему.
+        Минимум параболы: η* = −4·dirAction / dirLogitRange², гарантированное убывание 2·dirAction²/dirLogitRange².
         Learning rate отсутствует: длина шага выводится из данных. Шаг применяется только если
         фактическое убывание неотрицательно (иначе откат)."""
     from torch.autograd.forward_ad import dual_level, make_dual, unpack_dual  # прямой режим автодифференцирования
