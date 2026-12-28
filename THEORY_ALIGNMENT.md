@@ -1152,50 +1152,50 @@
 | Probability/FannesPinsker fannes_unconditional | Носителя нет (fannes_unconditional: 0 вхождений); Pinsker KL ≥ ½‖p − q‖₁²: 300/300 |
 | Momentum momentumRate_char | ρ² − qρ − β = 0 при q = 0.5, β = 0.25: корень ρ = 0.8090, невязка 0.0 |
 | FreeEnergy free_energy_gap | Носителя нет (free_energy_gap: 0 вхождений); F = E − T·S = −T·ln Z: разность 0.0 |
-| token_kl_decomposition | Носителя нет (token_kl_decomposition: 0 вхождений). chain-rule additivity |
-| Step/NewtonSchulzMatrix newton_polar_scalar_error | Носителя нет (newton_polar_scalar_error: 0 вхождений). x ← x(3 − x²)/2 из 0.7: abs(1 − x) = 0.121, 0.0212, 6.7e−4, 6.8e−7, 6.9e−13 |
+| token_kl_decomposition | Носителя нет (token_kl_decomposition: 0 вхождений); chain-rule additivity |
+| Step/NewtonSchulzMatrix newton_polar_scalar_error | Носителя нет (newton_polar_scalar_error: 0 вхождений); x ← x(3 − x²)/2 из 0.7 |
 | Data/DBridge dQuad_nonneg | Коши–Буняковский в R⁸: 20000/20000 случайных пар |
-| Attention/GQA KV-cache | GQA и KV-кэш в модели нет (n_kv: 0 вхождений); живая архитектура — causal optimal (Unified.ARCH = optimal), у H-Net n_heads по умолчанию 1. |
-| Data/DField | DivField, kl_nonneg, mixtureCorpus: KL ≥ 0 на распределениях — в коде KL-членов гейтов нет; divField как объекта в коде нет |
+| Attention/GQA KV-cache | GQA и KV-кэш в модели нет; живая архитектура — optimal; у H-Net n_heads = 1 |
+| Data/DField | DivField, kl_nonneg: KL ≥ 0; в коде KL-членов гейтов нет |
 | Model/BYOL bl=1-cosS | 1 − cos ∈ [0.014, 1.973] ⊂ [0, 2] на 20000 пар |
-| O64: gpm_quant_then_project_invariant — проекция после квантования сохраняет инвариантность на span(U); проекция до квантования ломает | Квантование в обучении не применяется: quantize_model вызывается из unified.py (замер кривой размера) и selftrace.py; HybridMuonAdamW применяет _proj_out к p.grad и к delta, квантования в шаге нет |
-| O65: xor_synergy_mi, discover_spectral_lags — выбор лагов по избыточной синергии XOR, F_bias, матрица интерференции I_ij | 0 вхождений (строка F_bias в optimal_lm.py:1616 — подстрока fact_minus_pred, не носитель); в Lean — Information/CodedSizeQAT.lean::xor_synergy_mi, имени discover_spectral_lags в primes нет. |
+| O64: gpm_quant_then_project_invariant — проекция после квантования сохраняет инвариантность на span(U); проекция до квантования ломает | Квантование в обучении не применяется: quantize_model только из unified.py и selftrace |
+| O65: xor_synergy_mi, discover_spectral_lags — выбор лагов по избыточной синергии XOR, F_bias, матрица интерференции I_ij | 0 вхождений; в Lean — Information/CodedSizeQAT.lean::xor_synergy_mi |
 | Hagi/Unified/TransitionCert.lean: of_ctv3, certs_telescope, ctv2_contract — единый сертификат перехода и телескоп по цепочке шагов | TransitionCert, StepRecord, certs_telescope, HonestTransition — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/TernaryWitness.lean: quantOpt_energy_bound, тернарно-квантованный прыжок как StepCert (qTern, сетка {−1, 0, +1}·s) | QTern, тернарный квантователь — 0 вхождений в hagi/, scripts/; квантование при выгрузке — quantize_model, битовое |
-| Hagi/Unified/StochasticLoop.lean (CertStochasticStep, stochastic_loop_certified), StochasticCELearning.lean (ceReg_smooth_ident, stochastic_safe_step_whp — сквозная теорема стохастического обучения) | CertStochasticStep, stochastic_loop_certified, certified_loop_kernel, ceReg_smooth_ident — 0 вхождений в hagi/, scripts/; сертификат шага — certified_step (детерминированный, по батчу) |
-| Hagi/Unified/StitchingEProcess.lean (stitching_master_supermartingale, stitching_eprocess_anytime — сшивка e-процессов, anytime-контроль ложных срабатываний) | Hagi/selfdev/loop.py удалён; COMMIT/ROLLBACK — в Unified.ingest, повтор откатанного домена — параметр retry (unified.py:353); waste-счётчика нет. |
-| Hagi/Unified/StepContract.lean (моноид сертификатов шага: decrease, riskCost, budgetSpend; trajectory_convergence; StateWithOptimizer) | StepContract, trajectory_convergence, StateWithOptimizer — 0 вхождений в hagi/, scripts/; оптимизатор создаётся заново в каждом train_optimal |
-| Hagi/Unified/ReliefGate.lean: reliefOk_zero, reliefOk_lt, relief_rounds_le — COMMIT-гейт selfdev-цикла по waste-счётчику (loop.py:594) | Hagi/selfdev/loop.py удалён; COMMIT/ROLLBACK/RETRY — в Unified.ingest, waste-счётчика нет |
-| Hagi/Unified/RecursiveClean.lean: рекурсивное обобщение против суперпозиции (Cammarata), конечномерная реализация | RecursiveClean, superposition, полисемантичность — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/SignComp.lean: SignStepCert, SignNoKappa — знаковый (сжатый) сертифицированный шаг и отсутствие равномерной drop-грани | SignStepCert, SignNoKappa, знаковое сжатие шага — 0 вхождений в hagi/, scripts/; шаг — HybridMuonAdamW в fp32 |
+| Hagi/Unified/TernaryWitness.lean: quantOpt_energy_bound, тернарно-квантованный прыжок как StepCert (qTern, сетка {−1, 0, +1}·s) | QTern, тернарный квантователь — 0 вхождений; квантование при выгрузке — quantize_model |
+| Hagi/Unified/StochasticLoop.lean (CertStochasticStep, stochastic_loop_certified), StochasticCELearning.lean (ceReg_smooth_ident, stochastic_safe_step_whp — сквозная теорема стохастического обучения) | CertStochasticStep… — 0 вхождений; сертификат шага — certified_step (детерминированный) |
+| Hagi/Unified/StitchingEProcess.lean (stitching_master_supermartingale, stitching_eprocess_anytime — сшивка e-процессов, anytime-контроль ложных срабатываний) | Hagi/selfdev/loop.py удалён; COMMIT/ROLLBACK — в Unified.ingest; waste-счётчика нет |
+| Hagi/Unified/StepContract.lean (моноид сертификатов шага: decrease, riskCost, budgetSpend; trajectory_convergence; StateWithOptimizer) | StepContract… — 0 вхождений; оптимизатор создаётся заново в каждом train_optimal |
+| Hagi/Unified/ReliefGate.lean: reliefOk_zero, reliefOk_lt, relief_rounds_le — COMMIT-гейт selfdev-цикла по waste-счётчику (loop.py:594) | Hagi/selfdev/loop.py удалён; COMMIT/ROLLBACK/RETRY — в Unified.ingest; waste-счётчика нет |
+| Hagi/Unified/RecursiveClean.lean: рекурсивное обобщение против суперпозиции (Cammarata), конечномерная реализация | RecursiveClean, superposition — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/SignComp.lean: SignStepCert, SignNoKappa — знаковый (сжатый) сертифицированный шаг и отсутствие равномерной drop-грани | SignStepCert, SignNoKappa — 0 вхождений; шаг — HybridMuonAdamW в fp32 |
 | Hagi/Unified/SamDescent.lean: спуск по worst-neighbor цели samW → спуск по истинному лоссу с потерей на остроту | SamW, sharpness, SAM — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/PsiStorm.lean: Ψ_S — потенциал с осью разрыва момента gap = Σ(m − g)², storm_step_event | PsiS, storm_step — 0 вхождений в hagi/, scripts/; storm_* — 10 диагностических счётчиков EMA-момента |
-| Hagi/Unified/NCStepCert.lean: мост нейрокомпьютер (H-Net-чанкер + точный CPU) → CertifiedLoop | NCStepCert — 0 вхождений в hagi/, scripts/; H-Net — модель hagi/models/hnet_lm.py, не живой путь (Unified.ARCH = optimal) |
-| Hagi/Unified/EnergySemantics.lean: TrainState.energy = сумма квадратов весов и адаптеров, не CE; dualTrustRel_forces_zero_drop | TrainState, fullObjective, bufferNorm — 0 вхождений в hagi/, scripts/; сертификат шага — certified_step по измеренному CE |
+| Hagi/Unified/PsiStorm.lean: Ψ_S — потенциал с осью разрыва момента gap = Σ(m − g)², storm_step_event | PsiS, storm_step — 0 вхождений; storm_* — 10 диагностических счётчиков EMA-момента |
+| Hagi/Unified/NCStepCert.lean: мост нейрокомпьютер (H-Net-чанкер + точный CPU) → CertifiedLoop | NCStepCert — 0 вхождений; H-Net — hagi/models/hnet_lm.py, не живой путь |
+| Hagi/Unified/EnergySemantics.lean: TrainState.energy = сумма квадратов весов и адаптеров, не CE; dualTrustRel_forces_zero_drop | TrainState, fullObjective — 0 вхождений; сертификат шага — certified_step по измеренному CE |
 | Hagi/Unified/LogitCert.lean: logitCE, logit_step_cert, logitStepCertExact — первый не-квадратичный инстанс certified-исчисления (логистическая голова) | LogitCE, logitStepCert — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LiveDeltaCycle.lean: контракт аудита живых весов по динамическим характеристикам (сингулярный показатель якобиана, доля расширяющих направлений) | LiveDelta, спектр Ляпунова, якобиан — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LoopInstances.lean: quadCert, quadCert_hits_optimum, quad_loop_strict — мост DescentCore → CertifiedLoop на квадратичной модели | QuadCert, quadE, DescentCoreQuad — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/Planar2D.lean: планарный 2D-предиктор (Paeth), нижняя и верхняя границы карты отказов | Paeth, planar, c_2d_spatial — 0 вхождений в hagi/, scripts/; модель — байтовая, 1D |
-| Hagi/Unified/Distillation.lean: температурная дистилляция teacher → student (soft-метки, двухклассовое ядро) | Temperature — 3 вхождения вне дистилляции (hagi/base/indivisible.py:34, scripts/live_chat.py:82); soft_label — 0; температурной дистилляции teacher → student нет; semantic-фаза (hagi/models/lm.py::SemanticDistillHead, GemmaEmbedder — учитель) — не температурная. |
+| Hagi/Unified/Planar2D.lean: планарный 2D-предиктор (Paeth), нижняя и верхняя границы карты отказов | Paeth, planar — 0 вхождений; модель — байтовая, 1D |
+| Hagi/Unified/Distillation.lean: температурная дистилляция teacher → student (soft-метки, двухклассовое ядро) | Temperature — 3 вхождения вне дистилляции; soft_label — 0; температурной дистилляции нет |
 | Hagi/Unified/MicroStepCert.lean: microstep_cert — сертификат микро-шага в GPM-подпространстве | GpmOrth, MicroStepCert — 0 вхождений в hagi/, scripts/; GPM-ортогональность — HybridMuonAdamW._proj_out |
 | Hagi/Unified/LinkedQVec.lean: floor_preserved — качество как функция состояния | LinkedQVec, qvec — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/FiniteMeasureBridge.lean: мост между конечными PMF и MeasureTheory | FiniteMeasure, toMeasure — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/BellmanPlan.lean: bellmanV_le_rollout, exists_plan_eq, greedy_not_optimal — планирование по горизонту | Bellman, memoiz — 0 вхождений в hagi/, scripts/; выбор шага — жадный, 1 шаг |
-| Hagi/Unified/UnifiedCapstone.lean (именованная структура капстоуна, линии и LaneStatus), UnifiedCapstoneLedger.lean (ledger_chain_monotone, ledger_spend_le_total) | UnifiedCapstone, alphaRem, LedgerRel, LaneStatus — 0 вхождений в hagi/, scripts/; δ-бюджет — spend_anytime, DELTA_TOTAL = 0.05 |
-| Hagi/Unified/HonestTransition.lean: спуск как доказанная связь, а не вычисляемый показатель | HonestTransition — 0 вхождений в hagi/, scripts/; сертификат шага — certified_step по измеренному CE |
+| Hagi/Unified/BellmanPlan.lean: bellmanV_le_rollout, exists_plan_eq, greedy_not_optimal — планирование по горизонту | Bellman, memoiz — 0 вхождений; выбор шага — жадный, 1 шаг |
+| Hagi/Unified/UnifiedCapstone.lean (именованная структура капстоуна, линии и LaneStatus), UnifiedCapstoneLedger.lean (ledger_chain_monotone, ledger_spend_le_total) | UnifiedCapstone, alphaRem, LedgerRel — 0 вхождений; δ-бюджет — spend_anytime, DELTA_TOTAL = 0.05 |
+| Hagi/Unified/HonestTransition.lean: спуск как доказанная связь, а не вычисляемый показатель | HonestTransition — 0 вхождений; сертификат шага — certified_step по измеренному CE |
 | Hagi/Unified/CountableStitching.lean: счётная сшивка e-процессов | CountableStitching, e-process — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/CertifiedTrajectory.lean: единая траекторная теорема (Execution + Measurement + Contract) | StepMeasurement, CertifiedTrajectory, StepContract — 0 вхождений в hagi/, scripts/ |
+| Hagi/Unified/CertifiedTrajectory.lean: единая траекторная теорема (Execution + Measurement + Contract) | StepMeasurement, CertifiedTrajectory, StepContract — 0 вхождений |
 | Hagi/Unified/CostCompositionThree.lean: произведение экономии MoD × SWA × GQA/MLA, лог-аддитивность | MoD, SWA, GQA, n_kv — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LinkedProjects.lean: мосты к внешним Lean-проектам (ArtificialTheorems и др.) | Чистая теория: statement-мосты между Lean-проектами, носителя в коде не имеет |
-| Hagi/Unified/DescentCoreDiag.lean: диагональная квадратичная цель E = ½Σaᵢ(wᵢ − yᵢ)², гладкость L = max aᵢ | DescentCoreDiag — 0 вхождений в hagi/, scripts/; модельный инстанс теории |
+| Hagi/Unified/DescentCoreDiag.lean: диагональная квадратичная цель E = ½Σaᵢ(wᵢ − yᵢ)², гладкость L = max aᵢ | DescentCoreDiag — 0 вхождений; модельный инстанс теории |
 | Hagi/Unified/MachineProto.lean: MeasureProto, ProtoTrajectory, FsGate — протоколы эталонной машины | MachineProto, MeasureProto, FsGate — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/QuadMachine.lean: QuadUnify, QuadGate, QuadTrajectory, QuadBudget — эталонная квадр-машина | QuadMachine, QuadUnify, QuadBudget — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/SignDescent.lean: мост SignSGD → DescentCore (знаковая компрессия градиента) | SignSGD, sign-шаг оптимизатора — 0 вхождений в hagi/, scripts/ (sign только в символьном DSL hagi/core/language/expr_dsl.py) |
+| Hagi/Unified/SignDescent.lean: мост SignSGD → DescentCore (знаковая компрессия градиента) | SignSGD, sign-шаг оптимизатора — 0 вхождений (sign только в expr_dsl.py) |
 | Hagi/Unified/RateTheory.lean: теория скоростей (PL-линейная скорость, PLLoop, PLQuad, PLBudget) | RateTheory, PLLoop, PLBudget — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/Liveness.lean: liveness_merge, liveness_data_axis — существование полезного действия | Liveness, twoGap — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/CostComposition.lean (MoD × SWA), CostCompositionThree.lean (× GQA) | MoD, SWA, GQA — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/DescentCore.lean, DescentCoreQuad.lean (квадратичная модель цели, quadE, L = 1) | DescentCore, quadE — 0 вхождений в hagi/, scripts/; модельный инстанс теории |
-| Hagi/Unified/CandidateConfig.lean: замкнутый вывод конфигурации (все параметры вычисляются) | CandidateConfig — 0 вхождений в hagi/, scripts/; конфигурация — константы HAGI_* и evolve.current() |
+| Hagi/Unified/DescentCore.lean, DescentCoreQuad.lean (квадратичная модель цели, quadE, L = 1) | DescentCore, quadE — 0 вхождений; модельный инстанс теории |
+| Hagi/Unified/CandidateConfig.lean: замкнутый вывод конфигурации (все параметры вычисляются) | CandidateConfig — 0 вхождений; конфигурация — константы HAGI_* и evolve.current() |
 | Hagi/Contracts/CausalKVCacheCert.lean: авторегрессионный причинный KV-кэш | Kv_cache, KVCache — 0 вхождений в hagi/, scripts/ |
 | Hagi/Contracts/EMTrajectory.lean: семейство траекторий EM (конечное семейство, категориальные смеси, факторизованная выборка) | EMTrajectory, EM-шаг — 0 вхождений в hagi/, scripts/ |
 | Hagi/Contracts/ObjectiveTrajectory.lean, BudgetedParetoStepContract.lean — траектория цели, неотрицательный контракт guarded-перехода | ObjectiveTrajectory, BudgetedParetoStepContract — 0 вхождений в hagi/, scripts/ |
