@@ -3083,7 +3083,8 @@ class Unified:
         revoked[name] = {"A": _A, "B": _B}  # копия весов — переживает перезапуск (unified.pt)
         e["adapter_revoked"] = {"harm": e["adapter_harm"], "lcb": e["adapter_harm_lcb"], "radius": e["adapter_harm_radius"], "rho1": e["adapter_harm_rho1"], "at": time.strftime("%Y-%m-%d %H:%M:%S")}  # в записи книги — только метаданные: книга пишется как JSON, массивы туда нельзя
         e["gate_anchor"] = None; e["gate_anchor_reanchored"] = 0; e.pop("gate_anchor_vec", None)  # опора домена сброшена: CE без волокна — другой уровень
-        out[:] = ce_trunk; self._anchor_reanchored = int(getattr(self, "_anchor_reanchored", 0) or 0) + 1  # домен меряется стволом (атрибут бывает None)
+        _ar = getattr(self, "_anchor_reanchored", 0)  # прежнее значение счётчика пере-опор
+        out[:] = ce_trunk; self._anchor_reanchored = (int(_ar) if isinstance(_ar, (int, float)) else 0) + 1  # домен меряется стволом. P2-75: атрибут бывает не только None и числом — ветка пере-опоры пишет КОРТЕЖ (имя, сдвиг), и int(кортеж) давал TypeError; счётчик теперь считает только числа, кортеж сбрасывается в 0
         return True  # волокно отозвано
 
     def _prune_fiber_bank(self, max_fibers: int = 64, tail_bytes: int = 16384) -> dict:  # O34: чистка банка — волокно привязано к активациям ствола, после дрейфа оно вредит

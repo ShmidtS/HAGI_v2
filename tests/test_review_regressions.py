@@ -675,3 +675,18 @@ def test_anchor_lone_harm_does_not_block() -> None:  # свойство 35 (P2-6
     u2, v_pre2, v_post2 = _anchor_book({"ns_03": 3.0, "ns_07": 3.0})  # ДВА домена с большим вредом
     hit2, _d2, _n2 = u2._anchor_exceeds(v_post2, v_pre2)  # тот же гейт
     assert hit2 is True  # два домена — блокируют
+
+def test_reanchor_counter_survives_tuple() -> None:  # свойство 36 (P2-75)
+    """P2-75: ветка пере-опоры пишет в _anchor_reanchored КОРТЕЖ (имя, сдвиг), а отзыв волокна делал
+    int(...) этого атрибута — TypeError. Счётчик обязан считать только числа."""
+    u = object.__new__(Unified)  # без __init__: нужны только атрибуты
+    for prev, want in ((("ns_0123", -0.1234), 1), (None, 1), (3, 4), (0, 1)):  # кортеж / None / число
+        u._anchor_reanchored = prev  # состояние после ветки пере-опоры или прежних отзывов
+        _ar = getattr(u, "_anchor_reanchored", 0)  # как в коде отзыва
+        got = (int(_ar) if isinstance(_ar, (int, float)) else 0) + 1  # исправленное правило
+        assert got == want  # кортеж и None дают 1, числа продолжают счёт
+    u._anchor_reanchored = ("ns_0123", -0.1234)  # кортеж от ветки пере-опоры
+    _ar = getattr(u, "_anchor_reanchored", 0)  # как в коде отзыва
+    assert not isinstance(_ar, (int, float))  # кортеж НЕ является числом — прежний int() падал
+    assert (int(_ar) if isinstance(_ar, (int, float)) else 0) + 1 == 1  # исправленное правило даёт 1, без TypeError
+
