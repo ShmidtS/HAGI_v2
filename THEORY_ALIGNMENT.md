@@ -755,53 +755,53 @@
 | Model/Theory cost-семейства (GQA/MLA/MoD/Flash, HNet, FastArch3, GDN/RAM) | В Python не реализованы, это direction, не долг |
 | Research/Legacy (39 файлов primes) | Карантин вне root-замыкания, не портируется намеренно |
 | WindowTradeoff режим c (w*=√(a/c)) | Нет квадратичной цены чтения |
-| Автосамокритика (teacher_forced_replay_accuracy) | Символ в коде есть, вне живого пути ingest: teacher_forced_replay_accuracy → law_critique.py; Lean-моста нет; метрика не является OOD-доказательством |
-| Replay 30% stratified | Arch_bench на 4 реальных доменах (≈1000 шагов): CE 0 → 1.741, 0.30 → 1.334, 1.0 → 0.871, 2–3 → 0.739 — кривая монотонна; дефолт живого пути REPLAY_FRAC = 8.0 (unified.py::REPLAY_FRAC, ce145a1) вне измеренного диапазона arch_bench. |
-| Replay 60% (reproduction) | Кривая монотонна 0.30 (1.334) → 1.0 (0.871) → 2–3 (0.739); дефолт REPLAY_FRAC = 8.0 (ce145a1, A/B на копии живой книги; на снимке ab_book3 4.0 против 8.0 — CE в шуме, вред худшему 0.58 против 0.19). |
-| HNetBlockLM_Ultra + Muon + curriculum + изоляция seen_bytes | Носителя нет (seen_bytes: 0 вхождений). исходника в репозитории нет, режим иной |
-| Блочно-диагональный PE, KV-кэш, μP | Нет блочной структуры, генерация k=96 один слой, у μP нет точек сравнения |
-| «Надя»: coherence_dust_filter | Носителя нет (coherence_dust_filter: 0 вхождений). на реальном файле не убирает ничего (59807/59807 окон структурные) |
+| Автосамокритика (teacher_forced_replay_accuracy) | Символ в коде есть, вне живого пути ingest: teacher_forced_replay_accuracy → law_critique.py |
+| Replay 30% stratified | Arch_bench: CE 0 → 1.741, 0.30 → 1.334, 1.0 → 0.871, 2–3 → 0.739; дефолт REPLAY_FRAC = 8.0 |
+| Replay 60% (reproduction) | Кривая монотонна; дефолт REPLAY_FRAC = 8.0 (на снимке ab_book3 4.0: CE в шуме, вред худшему 0.58 против 0.19) |
+| HNetBlockLM_Ultra + Muon + curriculum + изоляция seen_bytes | Носителя нет (seen_bytes: 0 вхождений); исходника в репозитории нет |
+| Блочно-диагональный PE, KV-кэш, μP | Нет блочной структуры, генерация k = 96 один слой; у μP нет точек сравнения |
+| «Надя»: coherence_dust_filter | Носителя нет (coherence_dust_filter: 0 вхождений); на реальном файле не убирает ничего |
 | NadyaOptimal.lean §BitAlloc, §Schedules, §LCB | Носители чужих компонентов, переносить нечего |
 | HAGI_EXACT_GENERATION_V3: их модель d=14 и BitAlloc | Другая архитектура |
 | TO-CODE 17u, 17v, 17w(2), 17m, 17e–17i, 18c/18f/18j | Названных мест в коде нет |
 | TO-CODE 17l Bennett-mix сетка | Знак и производная Bennett-mix уже корректны |
 | TO-CODE 19d экономия тритов | Тритов/токенов в модели нет |
 | TO-CODE 20n, 20l дуально-инерционная петля, DEQ | Итерируемых блоков такого вида нет |
-| HAGI_RisingCore_v0_6: поиск правил для бинарных строк, skill_discovery, C-заголовки | Отдельного matrix-free spectral monitor нет. rho_lost считается: repair_plan.py::spectral_params (repair_plan.py:29), вызов из unified.py::Unified._protect_rank (unified.py:1531); rules/skill_discovery/C-заголовков — носителя нет (skill_discovery: 0 вхождений). |
+| HAGI_RisingCore_v0_6: поиск правил для бинарных строк, skill_discovery, C-заголовки | Матрикс-фри spectral monitor нет; rho_lost считается в repair_plan.py::spectral_params, вызов из _protect_rank |
 | 20ce бюджет квантования по Фробениусу | Сертификата экспорта с max_abs_err·√numel нет |
-| CertifiedLoop/CommitGate — Commit/Hold гейт поколения | Commit/Hold гейт — модуль hagi/selfdev/loop.py, в HEAD файла нет (удалён как мёртвый); живой аналог — COMMIT/ROLLBACK/RETRY в Unified.ingest и HOLD_UNCERTAIN в _maybe_grow; третьего состояния HOLD вне роста нет |
-| AuditLedger.lean — AuditStream/AuditLedger | AuditStream и AuditLedger живы ( allocate_stream, spend_anytime, record_floor, record_reject, verify_disjoint_and_clean) |
-| Спецификация v10 §5/§9 — само-модель (generator ≠ evaluator) | Самомодель (generator ≠ evaluator): модули hagi loop и selfmodel в HEAD отсутствуют, impossibility_certificate не вызывается; объекта «generator ≠ evaluator» на живом пути нет |
-| README primes — рост поколений без разрушения специалистов | Библиотека специалистов живого символьного процессора растёт поколениями без удаления экспертов —, (grow_deep, grow_from_suite) |
-| A8 Doeblin/heat-bath пол (-N1) | RopeAttentionByteLM (HAGI_ARCH=rope) — мёртвая архитектура; Doeblin/heat-bath пол −N1 к byte-LM отношения не имеет |
-| trajectory_telescope_gen | Носителя нет (trajectory_telescope_gen: 0 вхождений). trajectory_telescope_gen — телескоп сертифицированной траектории; в Unified нет отдельной траектории CertifiedStepLM |
-| MasterChallengeV4Kernel | MasterChallengeV4Kernel — имя из Lean без кодового аналога (ядро процессора); в byte-LM объекта нет |
-| Saturation never_overshoot / pl_gap_geometric | Носителя нет (never_overshoot, pl_gap_geometric: 0 вхождений). учебный план/метры (CapabilityMeter) старого процессора, вызовов нет; насыщение метров не то, что CE ствола |
+| CertifiedLoop/CommitGate — Commit/Hold гейт поколения | hagi/selfdev/loop.py в HEAD отсутствует (удалён); живой аналог — COMMIT/ROLLBACK/RETRY в ingest и HOLD_UNCERTAIN в _maybe_grow |
+| AuditLedger.lean — AuditStream/AuditLedger | AuditStream и AuditLedger живы (allocate_stream, spend_anytime, verify_disjoint_and_clean) |
+| Спецификация v10 §5/§9 — само-модель (generator ≠ evaluator) | Модули hagi loop и selfmodel в HEAD отсутствуют; impossibility_certificate не вызывается |
+| README primes — рост поколений без разрушения специалистов | Библиотека специалистов растёт поколениями без удаления экспертов (grow_deep, grow_from_suite) |
+| A8 Doeblin/heat-bath пол (-N1) | RopeAttentionByteLM (HAGI_ARCH = rope) — мёртвая архитектура; Doeblin к byte-LM отношения не имеет |
+| trajectory_telescope_gen | Носителя нет (trajectory_telescope_gen: 0 вхождений); в Unified нет отдельной траектории CertifiedStepLM |
+| MasterChallengeV4Kernel | MasterChallengeV4Kernel — имя из Lean без кодового аналога; в byte-LM объекта нет |
+| Saturation never_overshoot / pl_gap_geometric | Носителя нет (never_overshoot, pl_gap_geometric: 0 вхождений); CapabilityMeter старого процессора, вызовов нет |
 | Dynamics/Laws SpeedLimit learning_time_lower_bound | Learning_time_lower_bound — нижняя граница времени обучения экспертов; в Unified нет объекта для измерения |
 | Cert/Adapters floorsKept_zeroFloor / protectedRisk_le | FloorsKept_zeroFloor / protectedRisk_le — пороги CertStepGen живого символьного ядра |
-| SpectralBudget zero_energy_domain_free | Носителя нет (zero_energy_domain_free: 0 вхождений). ternary_quant/ternary_ в — трёхзначное квантование ByteLM (мёртвая модель); живая модель не квантуется в приёме |
+| SpectralBudget zero_energy_domain_free | Носителя нет (zero_energy_domain_free: 0 вхождений); живая модель не квантуется в приёме |
 | TrainingTransition taskStep_identity | TaskStep_identity — тождество шага задачи; для byte-LM отдельного аналога нет |
-| Unified/NegativeTests | Unified/NegativeTests — реестр отрицательных тестов процессора; на живом пути есть свой реестр отрицательных сертификатов (_neg_key/_neg_load) |
-| Step/WarmupSchedule warmup_telescope_bound | Носителя нет (warmup_telescope_bound: 0 вхождений). warmup_telescope_bound — граница траектории разогрева; живой разогрев 0.2 + 0.8·step/warmup (без отдельной теоремы) |
-| Unified/Honest (honest_telescope / measured_honest / telescope_measured) | Носителя нет (honest_telescope, measured_honest, telescope_measured: 0 вхождений). Unified/Honest (honest_telescope) — честность телескопа CertifiedStepLM; на живом пути телескопа CertifiedStepLM нет |
-| Ctv2Telescope (tc_step_of_stepcert / ec_chain_to_tc) | Носителя нет (tc_step_of_stepcert, ec_chain_to_tc: 0 вхождений). Ctv2Telescope (tc_step_of_stepcert, ec_chain_to_tc) — композиция сертификатов шага CertifiedStepLM; отдельного аналога для byte-LM нет |
-| Contracts/BatchCETrajectory* / BatchCEBudget* | BatchCETrajectory/BatchCEBudget — мин-нормальное направление и расписание фиксированного батча; в live-модели этих объектов нет |
-| Unified/Robust GuardedRobustLogit | Unified/Robust GuardedRobustLogit — якорь (метры старого процессора, вызовов нет); устойчивый логит — про символьный argmax |
-| Growth/Ceilings ↔ CertifiedLoop adopted-патчи | Adopted_settings/пределы роста — патчи настроек экспертов; живой предел роста ствола решает гейт (admissionMargin, GROW_BLOCKS) |
+| Unified/NegativeTests | Реестр отрицательных тестов процессора; на живом пути свой реестр (_neg_key/_neg_load) |
+| Step/WarmupSchedule warmup_telescope_bound | Носителя нет (warmup_telescope_bound: 0 вхождений); живой разогрев 0.2 + 0.8·step/warmup |
+| Unified/Honest (honest_telescope / measured_honest / telescope_measured) | Носителя нет (honest_telescope…: 0 вхождений); телескопа CertifiedStepLM на живом пути нет |
+| Ctv2Telescope (tc_step_of_stepcert / ec_chain_to_tc) | Носителя нет (tc_step_of_stepcert, ec_chain_to_tc: 0 вхождений) |
+| Contracts/BatchCETrajectory* / BatchCEBudget* | Мин-нормальное направление и расписание фиксированного батча; в live-модели этих объектов нет |
+| Unified/Robust GuardedRobustLogit | Якорь старого процессора (вызовов нет); устойчивый логит — про символьный argmax |
+| Growth/Ceilings ↔ CertifiedLoop adopted-патчи | Патчи настроек экспертов; живой предел роста ствола решает гейт (admissionMargin, GROW_BLOCKS) |
 | ProxyGap ↔ no-op патчи | ProxyGap и no-op патчи propose_patch — про редактирование настроек процесса, не про обучение ствола |
-| Unified/RateTheory quad_pl_rate | Носителя нет (quad_pl_rate: 0 вхождений). quad_pl_rate — скорость сходимости квадратичной задачи CertifiedStepLM; на живом пути — eta из мажоранты certified_step |
-| CortexFiber fiberCross | Носителя нет (fiberCross: 0 вхождений). project_orthogonal (numpy-GPM ядра) — иной объект, к fiberCross не относится |
-| Cert/Core CertStep telescope | Cert/Core CertStep telescope — телескоп сертификата шага реализован живым CertStepGen; в приёме ствола — остаток δ-бюджета alpha_rem |
+| Unified/RateTheory quad_pl_rate | Носителя нет (quad_pl_rate: 0 вхождений); на живом пути — eta из мажоранты certified_step |
+| CortexFiber fiberCross | Носителя нет (fiberCross: 0 вхождений); project_orthogonal — иной объект |
+| Cert/Core CertStep telescope | Телескоп сертификата шага — живой CertStepGen; в приёме ствола остаток δ-бюджета alpha_rem |
 | Cert/Core HoldStep.id | HoldStep.id — тождественность шага удержания; в Unified состояния HOLD нет (принять или откатить) |
-| Cert/EvalBinding L_before/L_after | Validation_fn самопроверки selfmodel — оценка экспертов; в Unified роль внешней проверки выполняют holdout и панель старых доменов |
-| Cert/Adapters zeroFloor, descentCertStep, holdTransition | Носителя нет (zeroFloor, descentCertStep, holdTransition: 0 вхождений). в Unified состояния HOLD нет (принять или откатить) |
-| PPOClip | PPOClip для policy (— RL-клип бюджета символьного процессора; HagiOptimalLM — не RL-агент) |
-| Checkpoint AM-GM floor | Сохранение ByteLM (только lm.main и ). Живое сохранение — Unified.save на каждый приём; расписание контрольных точек по AM-GM — про петлю поколений |
-| ContinualForgetting two-channel контракт | ContinualForgetting two-channel контракт: расход anytime-значимости по потокам — и record_floor |
-| TernaryPert | Unified.to_symbolic читает self.model.W1, которого у HagiOptimalLM нет; единственный вызов — мёртвый evolve_step. Трёхзначная проекция byte-LM не нужна |
+| Cert/EvalBinding L_before/L_after | Validation_fn selfmodel — оценка экспертов; в Unified внешнюю проверку дают holdout и панель старых |
+| Cert/Adapters zeroFloor, descentCertStep, holdTransition | Носителя нет (zeroFloor, descentCertStep, holdTransition: 0 вхождений); состояния HOLD в Unified нет |
+| PPOClip | PPOClip — RL-клип бюджета символьного процессора; HagiOptimalLM — не RL-агент |
+| Checkpoint AM-GM floor | Живое сохранение — Unified.save на каждый приём; расписание AM-GM — про петлю поколений |
+| ContinualForgetting two-channel контракт | Расход anytime-значимости по потокам — и record_floor |
+| TernaryPert | Unified.to_symbolic читает self.model.W1, которого у HagiOptimalLM нет; вызов мёртвый |
 | ToyTrajectory/TrainingTransition | ToyTrajectory/TrainingTransition — учебная траектория экспертов |
-| Rational softmax sandwich (Theory/Softmax, BandTightening, CertSandwichBench) | Рациональный сэндвич softmax для символьного argmax, вызовов нет; на живом пути гейты по парному радиусу EB, а не по argmax |
-| EF21 (EF21Quantizer, honest-reject) | Вне живого пути: train_task_ef21_muon (hagi/core/neural/neural.py:257, hagi/base/gpu.py:135), вызовы только в hagi/core/memory/selftest.py:101,106; в Unified не импортируется. |
+| Rational softmax sandwich (Theory/Softmax, BandTightening, CertSandwichBench) | Рациональный сэндвич softmax для символьного argmax, вызовов нет; живые гейты по радиусу EB |
+| EF21 (EF21Quantizer, honest-reject) | Вне живого пути: train_task_ef21_muon, вызовы только в selftest; в Unified не импортируется |
 | SupervisorSafety (no_restore_without_checkpoint) | Носителя нет (no_restore_without_checkpoint: 0 вхождений). Модуля SupervisorSafety нет; живой путь уже восстанавливает только проверенное состояние: Unified.load сверяет sha с книгой (откат — из снимков (_snapshot_model/_snapshot_wide). Нового механизма нет) |
 | Ternary quant (Energy/STEStep, Ternary.lean trits_fit_byte) | Носителя нет (trits_fit_byte: 0 вхождений). ternary_quant (— трёхзначное квантование ByteLM/CertifiedStepLM, мёртвые модели; живой приём весов не квантует) |
 | verify_all suite coverage (P0.2) | Символ в коде есть, вне живого пути ingest: verify_all → unified_processor.py, stored_growth.py, processor.py; verify_all — набор тестов экспертов, вызывается только; в Unified.ingest не входит |
