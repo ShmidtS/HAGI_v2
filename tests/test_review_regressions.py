@@ -923,3 +923,41 @@ def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81
     assert fib.called == 1  # дельта волокна обязана быть применена
     assert r is fib  # сильная добавка проходит гейт (прежде разность была нулевой -> None)
 
+
+
+def test_compact_book_dedups_exact_copies(tmp_path, monkeypatch):
+    """Компактификация книги: точные копии (один отпечаток байтов) сводятся к одной записи.
+
+    Живая книга содержала 57 групп копий (31,5 МБ из 121,5 — 25,9 %): приём отпечатка не
+    принимает, но копии остались от приёмов до этой проверки и от файлов без записи в журнале.
+    Хранитель группы — запись с измеренной ce и самым ранним обучением; запись с живым
+    вложением (адаптер с B ≠ 0, волокно, закон) не удаляется."""
+    import pathlib, hashlib  # путь и отпечаток
+    import hagi.base.util as util  # каталог чекпойнтов
+    import hagi.selfdev.unified as U  # книга доменов
+    d = pathlib.Path(tmp_path) / "domains"  # каталог байтов доменов
+    d.mkdir(parents=True)  # создать каталог
+    body = bytes(range(256)) * 64  # 16384 Б — длиннее порога 4096
+    sha = hashlib.sha1(body).hexdigest()[:10]  # отпечаток байтов
+    for nm in ("a_keep", "b_copy", "c_live"):  # три файла с одинаковыми байтами
+        (d / (nm + ".bin")).write_bytes(body)  # записать те же байты
+    monkeypatch.setattr(util, "CKPT_DIR", pathlib.Path(tmp_path))  # подмена каталога
+    monkeypatch.setattr(U, "CKPT_DIR", pathlib.Path(tmp_path))  # и в модуле книги
+    class _Ad:  # адаптер-заглушка с живым B
+        B = type("B", (), {"detach": lambda self: self, "abs": lambda self: self, "max": lambda self: 1.0})()  # живой адаптер
+    u = object.__new__(U.Unified)  # без __init__
+    u.domains = {  # журнал
+        "a_keep": {"sha": sha, "bytes": len(body), "ce": 0.3, "trained_at": "2026-12-01 00:00:00"},  # лучший: ce 0.3, ранний
+        "b_copy": {"sha": sha, "bytes": len(body), "ce": 0.9, "trained_at": "2026-12-05 00:00:00"},  # вторая копия
+        "c_live": {"sha": sha, "bytes": len(body), "ce": 0.4, "trained_at": "2026-12-06 00:00:00"},  # защищён адаптером
+    }
+    u.adapter_bank = type("Bank", (), {"bank": {"c_live": _Ad()}})()  # c_live защищён живым адаптером
+    u.fibers = {}; u.law_registry = {}  # вложений нет
+    monkeypatch.setattr(U.Unified, "BOOK_DEDUP", True)  # режим включён
+    removed = U.Unified._compact_book(u)  # свести копии
+    assert removed == 1, removed  # удалена ровно одна копия
+    assert "a_keep" in u.domains  # хранитель — с измеренной ce и самым ранним обучением
+    assert "b_copy" not in u.domains  # вторая копия сведена
+    assert "c_live" in u.domains  # запись с живым адаптером не тронута
+    assert not (d / "b_copy.bin").exists()  # файл копии удалён
+    assert (d / "a_keep.bin").exists() and (d / "c_live.bin").exists()  # байты остались

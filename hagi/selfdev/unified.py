@@ -3244,6 +3244,86 @@ class Unified:
 
     # ---- восстановление книги доменов ----
 
+    BOOK_DEDUP = os.environ.get("HAGI_BOOK_DEDUP", "1") == "1"  # компактификация книги при загрузке: точные копии (один sha) сводятся к одной записи
+
+    @classmethod  # метод класса
+    def _compact_book(cls, u) -> int:  # метод класса: не зависит от экземпляра
+        """Свести точные копии доменов к одной записи (один отпечаток — одна единица книги).
+
+            Копии попадают в книгу исторически: приём отпечатка не принимает (DEDUP_EXACT), но
+            приёмы до этой проверки и перезапуски с частичным журналом оставили по 2–16 файлов на
+            одни и те же байты (замер живой книги: 57 групп, 31,5 МБ из 121,5 — 25,9 %; 85 файлов
+            вообще без записи в журнале). Группы строятся по содержимому файлов, а не только по
+            журналу — иначе копии без записи остаются. Хранитель группы — запись с ИЗМЕРЕННОЙ ce
+            и самым ранним обучением. Удаляется только файл копии: те же байты остаются под именем
+            хранителя, а запись с уникальным вложением (адаптер, волокно, закон) не удаляется.
+            Возвращает число удалённых файлов."""
+        if not cls.BOOK_DEDUP:  # выключено
+            return 0  # ничего не делаем
+        dom = u.domains if isinstance(u.domains, dict) else {}  # книга
+        bank = getattr(u, "adapter_bank", None)  # банк адаптеров (может отсутствовать)
+        keep_names = set()  # имена, которые нельзя терять: живые вложения
+        for _nm, _ad in ((getattr(bank, "bank", {}) or {}).items() if bank is not None else ()):  # по адаптерам
+            try: _live = float(_ad.B.detach().abs().max()) > 0.0  # отозванный адаптер (B = 0) вложением не считается
+            except Exception: _live = True  # форму не разобрать — считать живым
+            if _live: keep_names.add(_nm)  # живой адаптер — имя защищено
+        keep_names |= set(getattr(u, "fibers", {}) or {})  # имена с волокном
+        keep_names |= set(getattr(u, "law_registry", {}) or {})  # имена с законом
+        ddir = CKPT_DIR / "domains"  # каталог байтов доменов
+        if not ddir.exists():  # каталога нет
+            return 0  # нечего сводить
+        groups = {}  # отпечаток байтов -> имена файлов
+        import hashlib as _hl  # отпечаток содержимого
+        for pth in ddir.glob("*.bin"):  # по файлам доменов
+            nm = pth.stem  # имя домена
+            if nm.startswith("_") or nm.startswith("merged_"):  # служебные и составные не трогаем
+                continue  # пропустить строку
+            e = dom.get(nm) or {}  # запись книги (может отсутствовать)
+            sha = e.get("sha") if isinstance(e, dict) else None  # отпечаток из журнала
+            if not sha or e.get("bytes") is None:  # записи нет — считать отпечаток по байтам
+                if pth.stat().st_size < 4096:  # слишком короткий
+                    continue  # пропустить строку
+                try: sha = _hl.sha1(pth.read_bytes()).hexdigest()[:10]  # отпечаток файла
+                except OSError: continue  # файл недоступен
+            if int(e.get("bytes") or pth.stat().st_size) < 4096:  # короткий домен
+                continue  # пропустить строку
+            groups.setdefault(sha, []).append(nm)  # в группу
+        removed = 0  # счётчик удалённых файлов
+        for sha, names in groups.items():  # по группам
+            if len(names) < 2:  # копий нет
+                continue  # пропустить строку
+            cands = [n for n in names if n not in keep_names]  # копии без уникального вложения
+            if not cands:  # у всех копий есть вложения — каждая нужна
+                continue  # пропустить строку
+            def _rank(n):  # порядок выбора хранителя: измеренная ce, затем самое раннее обучение
+                e = dom.get(n) or {}  # запись
+                return (0 if e.get("ce") is not None else 1, str(e.get("trained_at") or "9999"), n)  # порядок хранителя
+            keeper = sorted(cands, key=_rank)[0]  # хранитель среди копий без вложений
+            for n in cands:  # по копиям без вложений
+                if n == keeper:  # хранитель остаётся
+                    continue  # пропустить строку
+                pth = ddir / (n + ".bin")  # файл копии
+                try: pth.unlink()  # удалить: те же байты остаются под именем хранителя
+                except OSError: continue  # файл занят — запись оставить
+                dom.pop(n, None); cls.drop_domain(n); removed += 1  # убрать запись и кэш памяти
+        by_sha = {}  # отпечаток -> имена записей журнала (в том числе без файла)
+        for nm, e in dom.items():  # по записям журнала
+            if isinstance(e, dict) and not nm.startswith("_") and e.get("sha"):  # только записи доменов
+                by_sha.setdefault(e["sha"], []).append(nm)  # в группу по отпечатку
+        for sha, names in by_sha.items():  # по группам журнала
+            if len(names) < 2:  # копий нет
+                continue  # пропустить строку
+            have_file = [n for n in names if (ddir / (n + ".bin")).exists()]  # записи с байтами на диске
+            if not have_file or any(n in keep_names for n in names):  # байтов нет либо есть живое вложение — не чистить
+                continue  # пропустить строку
+            keeper = sorted(have_file)[0]  # оставить запись с файлом (её байты и есть содержимое группы)
+            for n in names:  # по записям группы
+                if n == keeper or n in have_file:  # хранитель и все записи с файлами остаются
+                    continue  # пропустить строку
+                dom.pop(n, None); cls.drop_domain(n); removed += 1  # снять запись без файла (её байты уже сведены)
+        if removed: print("    [load] книга: сведено точных копий %d (один отпечаток — одна запись)" % removed, flush=True)  # печать
+        return removed  # число удалённых
+
     def reindex_domains(self) -> int:
         """Перестроить книгу доменов по файлам CKPT_DIR/domains/*.bin.
 
@@ -3604,6 +3684,10 @@ class Unified:
         u.domains = (  # книга доменов ...
             json.loads(_ledger_js().read_text(encoding="utf-8")) if _ledger_js().exists() else {}  # ... из JSON-файла в utf-8, иначе пустой словарь
         )
+        if cls._compact_book(u) and _ledger_js().exists():  # свести точные копии (25,9 % живой книги — повторные байты) и записать книгу без них
+            _tmp_l = _ledger_js().with_suffix(".json.tmp")  # временный файл книги
+            _tmp_l.write_text(_ledger_text(u.domains), encoding="utf-8")  # книга без сведённых копий
+            _replace_with_retry(_tmp_l, _ledger_js())  # атомарно заменить файл книги
         _n_bin = 0  # разовая массовая пометка бинарных доменов книги (по заголовку 4 КБ): 175 из 882 оказались exe/png — судили worst-гейт и попадали в ремонт
         for _nm, _e in u.domains.items():  # по книге
             if isinstance(_e, dict) and not _e.get("degenerate") and (int(_e.get("bytes") or 0) >= 4096):  # без пометки
