@@ -980,12 +980,12 @@
 | Heterarchy disagreement_survives_configs | Носителя нет (disagreement_survives_configs: 0 вхождений); неравенство 2/d² > 0 |
 | Heterarchy no_global_ranking, cycle_breaks_ranking | Носителя нет (no_global_ranking, cycle_breaks_ranking: 0 вхождений); алгоритма нет |
 | IsoFrobCascade isoFrobEnergy, columnEnergy_basis | Носителя нет (isoFrobEnergy: 0 вхождений); energy = frob/d — тождество |
-| Information/Capacity counting floor | Pigeonhole-лемма: skip when K > |S|; живой ADAPTER_RANKS ограничен indivisible plan |
+| Information/Capacity counting floor | Pigeonhole-лемма: skip when K > \|S\|; живой ADAPTER_RANKS ограничен indivisible plan |
 | Capacity no_free_recovery (DPP) | Носителя нет (no_free_recovery: 0 вхождений); DPP на квантователе — лемма; в коде DPP нет (rg: 0) |
 | Capacity GainRecoverability | Capacity GainRecoverability (recoverable_avg ≥ E/N) |
 | Capacity repRate trichotomy | Носителя нет (repRate: 0 вхождений); trichotomy repRate — числа суть число примеров |
 | FannesPinsker Pinsker KL ≥ 2t² | Pinsker KL ≥ 2t² — неравенство; KL на живом пути не вычисляется |
-| FannesPinsker shannon_le_log_card | Носителя нет (shannon_le_log_card: 0 вхождений); H ≤ log|S| |
+| FannesPinsker shannon_le_log_card | Носителя нет (shannon_le_log_card: 0 вхождений); H ≤ log\|S\| |
 | FannesPinsker mix_entropy_lower | Носителя нет (mix_entropy_lower: 0 вхождений); вогнутость энтропии |
 | Azuma adaptive_success | Носителя нет (adaptive_success_azuma: 0 вхождений); в коде _cp_lower_success (Clopper–Pearson, не Азума) |
 | Azuma azuma_tail | Носителя нет (azuma_tail_low: 0 вхождений); нижний хвост Азумы |
