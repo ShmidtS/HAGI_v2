@@ -721,3 +721,35 @@ def test_live_adapter_guard_accepts_parameter() -> None:  # свойство 38 
     _B_np = (ad.B.detach().cpu().numpy() if hasattr(ad.B, "detach") else np.asarray(ad.B))  # то же правило
     assert _B_np.any()  # ненулевой B — гейт запускается, без исключения
 
+def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
+    """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
+    (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
+    Теперь дельта волокна прибавляется к логитам ствола явно."""
+    import torch as _t  # тензоры
+    class _Fib:  # волокно-заглушка
+        def __init__(self, y): self.y = y; self.called = 0  # цели и счётчик вызовов
+        def logits_delta(self, h, x):  # добавка к логитам
+            self.called += 1  # гейт обязан позвать
+            d = _t.zeros(h.shape[0], h.shape[1], 256)  # нулевая добавка
+            d[:, :, :] = 0.0  # база
+            for b in range(h.shape[0]):  # по окнам
+                for j in range(h.shape[1]):  # по позициям
+                    d[b, j, int(self.y[b, j])] = 8.0  # сильный подъём верного байта
+            return d  # добавка
+    class _M:  # модель-заглушка
+        k = 4; device = "cpu"; g_out = None; active_fiber = None  # атрибуты
+        def forward_hidden(self, x): return _t.zeros(x.shape[0], x.shape[1], 8)  # скрытое
+        def _rms(self, h, g): return h  # нормировка-заглушка
+        def forward_seq(self, x): return _t.zeros(x.shape[0], x.shape[1], 256)  # логиты ствола (волокно НЕ применяет)
+    u = object.__new__(Unified)  # без __init__
+    u.model = _M()  # модель-заглушка
+    y = _t.zeros(24, 4, dtype=_t.long)  # цели
+    fib = _Fib(y)  # волокно
+    arr = np.zeros(200, dtype=np.int64)  # байты домена
+    u._domain_bytes = lambda nm, e: bytes(arr.astype(np.uint8))  # байты
+    u.domains = {"d": {}}  # запись домена
+    u.fibers = {"d": fib}  # банк
+    r = u._live_fiber("d")  # живой гейт
+    assert fib.called == 1  # дельта волокна обязана быть применена
+    assert r is fib  # сильная добавка проходит гейт (прежде разность была нулевой -> None)
+

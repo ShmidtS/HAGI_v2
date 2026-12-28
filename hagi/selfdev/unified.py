@@ -2161,13 +2161,15 @@ class Unified:
         import numpy as _np2, torch as _t2  # массивы и тензоры
         arr = _np2.frombuffer(d, dtype=_np2.uint8).astype(_np2.int64)  # индексы
         pos = _np2.linspace(self.model.k, len(arr) - 66, 24).astype(_np2.int64)  # 24 окна
-        m = self.model; prev = m.active_fiber  # прежнее волокно
+        m = self.model  # модель
         with _t2.no_grad():  # без графа
-            X = _t2.as_tensor(_np2.stack([arr[i: i + m.k] for i in pos]), dtype=_t2.long)  # окна
-            y = _t2.as_tensor(_np2.stack([arr[i + 1: i + 1 + m.k] for i in pos]))  # цели
-            m.active_fiber = None; ce0 = _t2.nn.functional.cross_entropy(m.forward_seq(X).reshape(-1, 256), y.reshape(-1), reduction="none").reshape(len(pos), -1).mean(dim=1)  # CE без волокна по окнам
-            m.active_fiber = fib; ce1 = _t2.nn.functional.cross_entropy(m.forward_seq(X).reshape(-1, 256), y.reshape(-1), reduction="none").reshape(len(pos), -1).mean(dim=1)  # CE с волокном по окнам
-            m.active_fiber = prev  # вернуть
+            _dev = getattr(m, "device", "cpu")  # устройство модели: тензоры обязаны лежать там же
+            X = _t2.as_tensor(_np2.stack([arr[i: i + m.k] for i in pos]), dtype=_t2.long, device=_dev)  # окна (P2-81: без device падало на cuda)
+            y = _t2.as_tensor(_np2.stack([arr[i + 1: i + 1 + m.k] for i in pos]), dtype=_t2.long, device=_dev)  # цели
+            _base = m.forward_seq(X)  # логиты ствола по всем позициям (словари, скип биграмм, клип)
+            _h_out = m._rms(m.forward_hidden(X), m.g_out)  # то же скрытое, которое использует logits_delta
+            ce0 = _t2.nn.functional.cross_entropy(_base.reshape(-1, 256), y.reshape(-1), reduction="none").reshape(len(pos), -1).mean(dim=1)  # CE без волокна по окнам
+            ce1 = _t2.nn.functional.cross_entropy((_base + fib.logits_delta(_h_out, X)).reshape(-1, 256), y.reshape(-1), reduction="none").reshape(len(pos), -1).mean(dim=1)  # CE с волокном: дельта прибавлена к логитам ствола
         diff = (ce0 - ce1).double().cpu().numpy()  # выигрыш по окнам
         se = float(diff.std() / max(1, len(diff)) ** 0.5)  # стандартная ошибка
         return fib if float(diff.mean()) > 2.4 * se and float(diff.mean()) > 0 else None  # живой гейт
@@ -2183,7 +2185,8 @@ class Unified:
         if len(hist) < m.k + 8:  # мало истории
             return None  # нет
         arr = _np2.asarray(hist, dtype=_np2.int64)  # индексы
-        x = _t2.as_tensor(arr[:-1], dtype=_t2.long)[None]; y = _t2.as_tensor(arr[1:], dtype=_t2.long)[None]  # вход и цели (1, T)
+        _dev = getattr(m, "device", "cpu")  # устройство модели
+        x = _t2.as_tensor(arr[:-1], dtype=_t2.long, device=_dev)[None]; y = _t2.as_tensor(arr[1:], dtype=_t2.long, device=_dev)[None]  # вход и цели (1, T) (P2-81: без device падало на cuda)
         K = len(self.fibers) + 1; eta = 0.35  # эксперты: волокна + «ствол без волокна» (индекс 0) — лучший из предъявленных должен существовать и для чужого текста (TO-CODE 220a)
         _win = max(1, y.shape[1])  # окно селектора T (число позиций обновления)
         _G = ROUTE_MIN_GAIN; _T_min = (4.0 * math.log(K) / (_G * _G)) if _G > 0 else 0.0  # порог длины окна (router_window_threshold): T >= 4·ln K / G²; G = 0 — порога нет
