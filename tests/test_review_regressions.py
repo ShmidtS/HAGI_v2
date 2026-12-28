@@ -838,6 +838,20 @@ def test_bypass_t5_weight_p2_97():
         OL.BYPASS_T5_W = old  # вернуть вес
 
 
+def test_bypass_delta_p2_98():
+    """P2-98: уверенность границы надёжности словаря δ = 0.7 (было 0.05).
+
+    Несмещённые срезы (4 домена × 5 смещений по 3000 Б) и holdout: 0.7 против 0.05 — медиана
+    ΔCE −0.01861 и −0.01251, лучше 19 и 15 из 20; архив 4000 Б меньше на 1–12 Б. Цена: доверие
+    границы падает (δ — вероятность отказа сертификата: было 95 %, стало 30 %); формула верна
+    при любом δ ∈ (0, 1), но граница слабее."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import os as _os  # окружение
+    assert "HAGI_BYPASS_DELTA" not in _os.environ or _os.environ["HAGI_BYPASS_DELTA"] == "0.7"  # окружение не переопределяет умолчание
+    assert OL.BYPASS_DELTA == 0.7, OL.BYPASS_DELTA  # уверенность переизмерена
+    assert OL.BYPASS_T5_W == 0.98, OL.BYPASS_T5_W  # при новом δ вес остаётся оптимумом
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
