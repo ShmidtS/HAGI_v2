@@ -613,3 +613,19 @@ def test_tail_panel_runs_with_class_defaults() -> None:  # свойство 31 (
     assert Unified.TAIL_WORST_N > 0 and Unified.TAIL_EVERY >= 1  # осмысленные значения
     u.k = 64; u.domains = {"ns_00": {"bytes": 100000, "ce": 1.0}, "_tail_meta": {"ingests": 1}}  # один живой домен и мета-запись
     assert u._tail_panel() == ["ns_00"]  # панель собрана, мета-записи в неё не попадают
+
+def test_clip_ceiling_keeps_gates_powerful() -> None:  # свойство 32 (P2-64)
+    """P2-64: клип c ограничивает ДОКАЗУЕМЫЙ вред сверху: lcb ≤ mean(clip_c h) ≤ c, то есть lcb ≤ c − radius.
+    При c ≤ допуска гейт структурно слеп (PairedGain.worst_gate_blind_below_radius). Константы клипа обоих гейтов
+    обязаны держать потолок выше допуска с запасом: якорный c = 1 при допуске 0.25, хвостовой c = 1 при допуске 0.5."""
+    from hagi.base.trunk_ops import paired_harm_lcb  # граница вреда
+    n = 564; K = 372  # окна и Бонферрони якорного гейта
+    h = np.full(n, 0.6)  # равномерный вред 0.6 ната — худший случай для клипа
+    lcb, r, _t = paired_harm_lcb(h, c=1.0, n_states=K, delta=0.05)  # якорный гейт (c = 1.0 в коде)
+    assert lcb <= 1.0 - r + 1e-9  # потолок c − r соблюдается
+    assert lcb > 0.25  # равномерный вред 0.6 доказуем при допуске 0.25 — гейт не слеп
+    nt = 256; Kt = 8; ht = np.full(nt, 0.8)  # хвостовой гейт: окна хвоста и n_states = 8
+    lcb_t, r_t, _t2 = paired_harm_lcb(ht, c=1.0, n_states=Kt, delta=0.05)  # хвостовой гейт (c = 1.0 в коде)
+    assert lcb_t > 0.5  # равномерный вред 0.8 доказуем при допуске 0.5
+    lcb_bad, _r_bad, _ = paired_harm_lcb(ht, c=3.0, n_states=Kt, delta=0.05)  # прежний выбор c = 3 (P2-61) — слеп
+    assert lcb_bad < 0.5  # при c = 3 тот же вред НЕ доказуем: радиус растёт ∝ c
