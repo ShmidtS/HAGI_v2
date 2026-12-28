@@ -721,6 +721,25 @@ def test_live_adapter_guard_accepts_parameter() -> None:  # свойство 38 
     _B_np = (ad.B.detach().cpu().numpy() if hasattr(ad.B, "detach") else np.asarray(ad.B))  # то же правило
     assert _B_np.any()  # ненулевой B — гейт запускается, без исключения
 
+def test_hedge_floor_p2_88():
+    """P2-88: пол весов Хеджа переизмерен после правки нейронного пути (P2-84).
+
+    Прежний пол 0.01 удерживал 2.2 % массы на слабых PPM/LZP, когда нейрон был хуже на 0.21 ната
+    (β* обхода считался по нулевым логитам). Теперь нейрон доминирует, и пол 0.01 стоит 0.01689 ната
+    медианы на 23 доменах. Инварианты: сумма весов ровно 1, вес не падает ниже пола (эксперт жив)."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
+    assert OL.HEDGE_FLOOR == 0.001, OL.HEDGE_FLOOR  # пол переизмерен: 0.01 → 0.001
+    pr = MirrorHedgeStreamPredictor(None, eta=0.05)  # без модели: эксперты [PPM, LZP]
+    import numpy as _np  # массивы
+    for s in range(300):  # поток байтов
+        pr.predict_probs()  # предсказание до байта
+        pr.update(s % 256)  # фактический байт
+        w = pr.weights  # веса после обновления
+        assert abs(float(w.sum()) - 1.0) < 1e-12, float(w.sum())  # сумма ровно 1 (посылка теоремы смеси)
+        assert float(w.min()) >= OL.HEDGE_FLOOR - 1e-12, float(w.min())  # ни один эксперт не умирает
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
