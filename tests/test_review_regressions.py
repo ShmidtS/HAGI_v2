@@ -740,6 +740,20 @@ def test_hedge_floor_p2_88():
         assert float(w.min()) >= OL.HEDGE_FLOOR - 1e-12, float(w.min())  # ни один эксперт не умирает
 
 
+def test_hedge_eta_model_p2_89():
+    """P2-89: шаг Хеджа различается для предиктора с моделью и без неё.
+
+    После правки нейронного пути (P2-84) шаг 0.05 для случая «модель есть» устарел:
+    η = 0.35 лучше на 22 из 23 доменов (медиана −0.00707 ната). Для символьного предиктора
+    (без модели) 0.05 остаётся оптимумом, поэтому HEDGE_ETA не трогается."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
+    assert OL.HEDGE_ETA == 0.05, OL.HEDGE_ETA  # символьный случай — прежний оптимум
+    assert OL.HEDGE_ETA_MODEL == 0.35, OL.HEDGE_ETA_MODEL  # случай с моделью — переизмерен
+    assert MirrorHedgeStreamPredictor(None).eta == 0.05  # без модели — 0.05
+    assert MirrorHedgeStreamPredictor(None, eta=0.7).eta == 0.7  # явный η уважается
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
