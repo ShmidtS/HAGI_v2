@@ -814,7 +814,9 @@ class HagiOptimalLM:
             self.bypass_boost = bb; self._trunk_mask = tm  # вернуть ПРЕЖНИЕ значения (маска шага — режим шага, TO-CODE 79)
         if bb == 0 or not (self.bypass_t5 or self.bypass_l):  # словаря нет
             return lg_trunk, lg_trunk  # одно и то же
-        return lg_trunk, lg_trunk + self.bypass_apply(ctx[:, -BYPASS_L:], t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device))[:, -1]  # ствол и ствол + прибавка словаря
+        _base = t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device)  # база окна
+        _base[:, -1] = lg_trunk  # P2-85: β* формулы обхода решается ПО ЛОГИТАМ позиции — нули давали неверную прибавку (как в step и logits())
+        return lg_trunk, self.bypass_apply(ctx[:, -BYPASS_L:], _base)[:, -1]  # ствол и ствол + прибавка словаря
 
     def logits(self, ctx: t.Tensor) -> t.Tensor:  # логиты следующего байта (B, 256) с адаптером, если задан
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
@@ -2354,7 +2356,7 @@ class StreamState:
                 self.exact_answered = bool(getattr(m, "_bypass_last", 0)) if m.bypass_boost != 0 else False  # точный словарь ответил на этой позиции (MVP-7)
             fib = getattr(m, "active_fiber", None)  # волокно домена
             if fib is not None:  # задано
-                lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,)). P2-83: ПЕРЕНЕСЕНО ПОСЛЕ обхода — в logits волокно последнее, здесь было до обхода, и словари глушили его (Δp 1e-8 против 5e-3)
+                lg = lg + fib.logits_delta(h_out[None, None], t.as_tensor([[b]], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,)). P2-86: h_out[None] давал (1, d), logits_delta возвращал (1, 256) и [0, 0] брал СКАЛЯР — прибавка ко всем 256 логитам сразу, softmax-инвариантна (Δp 1e-6, CE ровно 0)
         _mx = lg.max()  # максимум строки (клип относительный — как в forward_seq)
         lg = _mx + (lg - _mx).clamp(min=-LOGIT_CLIP)  # потолок зазора до максимума: без него поток давал зазор до 107 нат и CE на 0.21 ната хуже forward_seq
         self.n += 1  # счётчик шагов
