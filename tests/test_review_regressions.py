@@ -768,6 +768,34 @@ def test_sem_cap_p2_90():
     assert pr.sem_k == 8, pr.sem_k  # голосов по-прежнему 8
 
 
+def test_sem_lam_p2_91():
+    """P2-91: множитель голоса соседей семантической памяти переизмерен (0.3 → 2.5).
+
+    Замер на живом чекпоинте, 6 доменов по 15 КБ: 2.5 против 0.3 — лучше на 6 из 6
+    (Δ −0.00005…−0.01085). Плато по сетке: 2.0 → 0.38082, 2.5 → 0.37994, 3.0 → 0.37984;
+    при 4.0 уже хуже (0.39343), при 8.0 — 0.51090. Потолок sem_last ≤ 1 обязателен:
+    иначе вес (1 − sem_last) становится отрицательным и выход перестаёт быть распределением."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import os as _os  # окружение
+    assert "HAGI_SEM_LAM" not in _os.environ or _os.environ["HAGI_SEM_LAM"] == "2.5"  # окружение не переопределяет умолчание
+    pr = OL.MirrorHedgeStreamPredictor(None)  # предиктор без модели
+    assert pr.sem_lam == 2.5, pr.sem_lam  # множитель переизмерен
+    from hagi.models.optimal_lm import HagiOptimalLM  # маленькая модель для потока
+    mm = HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель
+    mm.spike_k = None  # без спайков
+    pr = OL.MirrorHedgeStreamPredictor(mm)  # предиктор с моделью
+    pr.sem_lam = 8.0; pr.sem_k = 4; pr.sem_cap = 64  # большое значение множителя
+    rng = __import__("numpy").random.default_rng(0)  # генератор
+    pr._sem_h = rng.standard_normal(16)  # нормированное скрытое
+    pr._sem_h /= (pr._sem_h ** 2).sum() ** 0.5  # нормировать
+    for i in range(64):  # заполнить память одинаковыми строками
+        pr._sem_push(pr._sem_h.copy(), i % 256)  # строка памяти
+    pr.sem_hist = [(True, False)] * 16  # соседи угадывали, модель нет
+    pr.st.h_out = __import__("torch").as_tensor(pr._sem_h * 0 + 1.0, dtype=__import__("torch").float32)  # скрытое позиции
+    q = pr._sem_probs()  # голос соседей
+    assert q is not None and pr.sem_last <= 1.0, pr.sem_last  # вес ограничен единицей
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
