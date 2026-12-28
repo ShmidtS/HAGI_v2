@@ -740,18 +740,19 @@ def test_hedge_floor_p2_88():
         assert float(w.min()) >= OL.HEDGE_FLOOR - 1e-12, float(w.min())  # ни один эксперт не умирает
 
 
-def test_hedge_eta_reverted_p2_89():
-    """P2-89 ОТКАЧЕНО: шаг Хеджа 0.35 был выбран по смещённой выборке (только хвосты доменов).
+def test_hedge_eta_unbiased_p2_95():
+    """P2-89 откачен (смещённый замер на хвостах), затем P2-95: шаг 0.015 по несмещённым срезам.
 
-    Несмещённый замер (4 домена × 5 срезов внутри домена, 3000 байт): 0.35 хуже 0.05 в 18 из 20,
-    медиана +0.02134 ната. Шаг по умолчанию возвращён к HEDGE_ETA = 0.05 (как для символьного,
-    так и для предиктора с моделью)."""
+    Несмещённый замер (4 домена × 5 смещений по 3000 Б) + holdout (ещё 4 домена): 0.015 против 0.05 —
+    медиана ΔCE −0.00724 и −0.00955, лучше в 17 и 18 из 20. Отдельного шага для модели нет:
+    HEDGE_ETA_MODEL удалён (P2-93)."""
     import hagi.models.optimal_lm as OL  # модуль модели
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     assert not hasattr(OL, "HEDGE_ETA_MODEL"), "HEDGE_ETA_MODEL удалён"  # отдельного шага для модели нет
-    assert OL.HEDGE_ETA == 0.05, OL.HEDGE_ETA  # шаг по умолчанию
-    assert MirrorHedgeStreamPredictor(None).eta == 0.05  # без модели
+    assert OL.HEDGE_ETA == 0.015, OL.HEDGE_ETA  # шаг по умолчанию (P2-95)
+    assert MirrorHedgeStreamPredictor(None).eta == 0.015  # без модели
     assert MirrorHedgeStreamPredictor(None, eta=0.35).eta == 0.35  # явный η уважается
+
 
 
 

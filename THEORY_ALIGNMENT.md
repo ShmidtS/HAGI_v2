@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (491)
+## в коде (492)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -500,6 +500,7 @@
 | Hagi/Cert/PathNoise.lean: deployedGain_error_bound, threshold_below_path_mismatch_no_certificate, reportedGain_certified (сертификат гейта не переносится на живой путь без запаса 2δ) | `hagi/models/optimal_lm.py::StreamState.step`, `hagi/models/optimal_lm.py::HagiOptimalLM.logits`, `hagi/models/optimal_lm.py::HagiOptimalLM.forward_seq`, `hagi/models/optimal_lm.py::HagiOptimalLM.logits_pair` | В коде: до P2-84 пути расходились на 29.4 ната (β* обхода считался по нулевым логитам) — сертификаты гейта не переносились; после P2-84/85/86 шаг − forward_seq = 8.4e−5, logits() − forward_seq[-1] = 1.5e−5, logits_pair − forward_seq = 1.8e−2 (в пределах клипа). Запас сертификата гейта намного больше 2δ |
 | Hagi/Cert/PathNoiseAggregate.lean: mean_gain_error_bound, mean_reported_certified, signed_mean_mismatch_invalid, mean_lt_of_strict_max (агрегат по окнам: граница — среднее суммы модулей, не максимум и не signed-среднее) | `hagi/selfdev/unified.py::Unified._live_fiber`, `hagi/selfdev/unified.py::Unified._live_adapter` | В коде: гейты сравнивают CE на одних и тех же окнах по одному пути; signed-среднее не используется как граница |
 | Hagi/Optimization/ZeroAbsorbingGrowth.lean: step_fixed_iff, dead_step_fixed, dead_forever (нулевой сигнал — поглощающее состояние: обнулённая часть не оживает никогда) | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.update` (`HEDGE_FLOOR`), `hagi/base/trunk_ops.py::LowRankAdapter` | В коде: пол весов Хеджа HEDGE_FLOOR = 0.001 не даёт эксперту обнулиться навсегда (P2-88: пол 0 не взят именно поэтому); B = ε·шум адаптера — та же ε-дорожка (P2-70) |
+| P2-95: шаг Хеджа 0.05 устарел — на несмещённых срезах оптимум 0.015 | `hagi/models/optimal_lm.py::HEDGE_ETA` | ИСПРАВЛЕНО — прежнее `HEDGE_ETA` = 1/(2·HEDGE_CLIP) = 0.05 шло от устаревшей посылки η·ℓ ≤ ½. Замер на НЕСМЕЩЁННЫХ срезах (4 домена × 5 смещений 10/30/50/70/90 % по 3000 Б, 20 срезов) и holdout (ещё 4 домена): 0.015 против 0.05 — медиана ΔCE −0.00724 и −0.00955, лучше в 17 и 18 из 20. Сетка: 0.006 → −0.00295, 0.01 → −0.00502, 0.0125 → −0.00671, 0.015 → −0.00724, 0.02 → −0.00694, 0.025 → −0.00596. Размер архива на головах 5 КБ: −19 Б, −13 Б, +9 Б. Связка clip 20 / η 0.025 даёт −0.00585 (18 из 20), clip 40 / η 0.0125 — −0.00706 (17 из 20); сам `HEDGE_CLIP` 10 оставлен (clip 4 → +0.00150, clip 20 при том же η → +0.00021). Формализация `Optimization/HedgeOptimalStep.lean` (η* ∝ 1/√n) объясняет направление: оптимум зависит от горизонта; расписание не внедрено. Тесты: 222 passed |
 
 ## измерено — не принято (177)
 
