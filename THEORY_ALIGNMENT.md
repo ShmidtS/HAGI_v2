@@ -952,56 +952,56 @@
 | Cert/Empirical measured-MSE-drop guard | MSE-допуск был только в удалённом guarded_optimizer_step; живой certified_step пользуется мажорантой |
 | LatentContraction | LatentContraction: итерация сжатия z ∈ [0, 1/(m−δ)] |
 | GDNRAM | GDNRAM: используется живого ядра |
-| FactLedger, KnowledgeConsolidation | FactLedger / KnowledgeConsolidation: на живом пути remember/consolidate — текстовый поиск по SemanticMemory; книги фактов и консолидации нет; hagi/memory_store импортируется |
-| Audit.lean aitken_consistency | Носителя нет (aitken_consistency: 0 вхождений). aitken_consistency: consistency test for Aitken delta^2 estimator; _secant_min_step в коде есть, имени aitken нет-consistency lemma; no live-path algorithm required) |
-| Core/Ambig.lse_shift | Носителя нет (lse_shift: 0 вхождений). lse_shift — инвариантность logsumexp к сдвигу, свойство softmax; живой код считает устойчивую CE (сдвигоинвариантную по построению) |
-| Growth/search_cost_bound | Носителя нет (search_cost_bound: 0 вхождений). search_cost_bound — оценка цены числом кандидатов m; живой путь ограничивает кандидатов через ADAPTER_RANKS=(1,2,4) () |
-| Foundations/Telescope telescope_le_sub | Носителя нет (telescope_le_sub: 0 вхождений). telescope_le_sub — субаддитивная форма границы телескопа, шаг доказательства; живые гейты выполняют телескоп без именованной функции (paired_margin_eb, `_anchor_exceeds`) |
-| Foundations/Ortho ortho_norm_sq | Носителя нет (ortho_norm_sq: 0 вхождений). ortho_norm_sq : //Px//^2=//x//^2 for orthogonal P — Live: GPM projection _proj_out (uses it implicitly) |
-| Foundations/Potential sq_decomp | Носителя нет (sq_decomp: 0 вхождений). Potential.sq_decomp: variance decomposition — pure identity. Live: paired variance in trunk_ops.paired_gain |
-| Growth/IntegrationOrder sum_perm_invariant | Носителя нет (sum_perm_invariant: 0 вхождений). IntegrationOrder.sum_perm_invariant: сумма инвариантна к перестановке identity. Live: school.curriculum_total (off-live) implements order-free sum; anchor_total=30 constant: 0 hits in code |
-| FiberNecessity (configs_injective_on_separated → fiber_params_floor) | Носителя нет (configs_injective_on_separated, fiber_params_floor: 0 вхождений). FiberNecessity — дубликаты не добавляют покрытия, обоснование MDL-отсечения; следствие в коде — DEDUP_EXACT=1 (и гейт MDL_PRICE (:1083)) |
-| Spectral/Sparsity sparse_step0 | Носителя нет (sparse_step0: 0 вхождений). sparse_step0: zero step on unselected directions — property of masked gradient. Live: GPM projection _proj_out (zeroes protected directions. No separate algorithm) |
-| FOOF (foof_normal_eq / step_identity) | Носителя нет (foof_normal_eq, step_identity: 0 вхождений). fit_domain_fiber использует AdamW, не замкнутую форму FOOF |
-| Learning/RegCovPD regCov_posDef | RegCov_posDef — ковариация + λI положительно определена; живой код ridge-памяти не строит (волокно через AdamW) |
-| Step/GradClip (clip_norm_le/idem/dir) | Носителя нет (clip_norm_le: 0 вхождений). Step/GradClip (clip_norm_le/idem/dir): properties of norm clipping — Live: nv = t.linalg.norm clipping at. No separate algorithm |
-| CompressionCert merged_bound / deltaCost_sum | Носителя нет (merged_bound: 0 вхождений). merged_bound, deltaCost_sum — слитый эксперт не хуже худшего источника; живой `_merge_small_domains` (сливает байты, не экспертов) |
-| RoundViability safe_consensus_harmless / dominated_collateral_bound | Носителя нет (safe_consensus_harmless, dominated_collateral_bound: 0 вхождений). safe_consensus_harmless, dominated_collateral_bound — «отклонить безопасно», лемма о структуре раунда; рабочий путь — откат в Unified.ingest |
-| RoundViability (round_viable / cycle_criterion) | Носителя нет (round_viable, cycle_criterion: 0 вхождений). RoundViability round_viable / cycle_criterion: gate pass => round accepted — definitional. Live: accept_via in ledger (trunk 83, adapter 49, None 1562/1694) |
-| Growth/SeedOnly greedy_strict_search_terminates | Носителя нет (greedy_strict_search_terminates: 0 вхождений). Growth/SeedOnly greedy_strict_search_terminates: finite knob-space => termination — Live: ADAPTER_RANKS (1,2,4) finite candidate loop |
-| EnergyCoordinateStep serial_divergence_cap | Носителя нет (serial_divergence_cap: 0 вхождений). EnergyCoordinateStep serial_divergence_cap: thermodynamic bound on parallel workers — No worker-pool divergence cap in code |
-| EnergyCoordinateStep coordinate_kl_nonneg | Носителя нет (coordinate_kl_nonneg: 0 вхождений). coordinate_kl_nonneg — KL не убывает при шаге по координате |
-| MergePrice price_zero_iff_ker | Носителя нет (price_zero_iff_ker: 0 вхождений). price_zero_iff_ker — цена дубликата эксперта нулевая; DEDUP_EXACT (отбрасывает точные дубликаты, объекта цены нет) |
-| Probability/CertifiedEstimator prodPq ≤ 1 | Носитель — δ-реестр: alpha_rem (unified.py:733–737), audit_false_harm_bounded / audit_alpha_spends_radius (Contracts/AuditLedger.lean). Расхождение с теоремой: книга тратит α/шаг = DELTA_TOTAL/n_dom, а гейты шага считают радиусы при фиксированных δ (0.05 в worst-гейте, якоре, Катони; 0.01 в двух); согласование δ = α сделано только в unified.py:2270. Σδ за шаг превышает списываемое α, поэтому alpha_rem — заниженная граница ложного приёма. Кандидат: брать δ каждого гейта из того же списка α. |
-| Dynamics/ControllerPolicy budget_allocation_dominance | Dynamics/ControllerPolicy budget_allocation_dominance: budget to dominant direction — lemma. Live: best_feasible_plan implement allocation; no "dominance" object |
-| Configuration config_storage_beats_dense | Носителя нет (config_storage_beats_dense: 0 вхождений). (N·r)·d < d² — арифметика; рабочая форма — LowRankAdapter по доменам |
-| Configuration selector_never_flips_verdict | Носителя нет (selector_never_flips_verdict: 0 вхождений). selector_never_flips_verdict — селектор не меняет вердикт; `_route_fiber` (только маршрутизирует, вердикт за гейтами) |
-| Configuration switchable_beats_naive_dense | Носителя нет (switchable_beats_naive_dense: 0 вхождений). Configuration switchable_beats_naive_dense: N*r<d arithmetic hypothesis |
-| Heterarchy disagreement_survives_configs | Носителя нет (disagreement_survives_configs: 0 вхождений). Heterarchy disagreement_survives_configs: 2//d//^2>0 |
-| Heterarchy no_global_ranking, cycle_breaks_ranking | Носителя нет (no_global_ranking, cycle_breaks_ranking: 0 вхождений). ранжирование зависит от контекста — алгоритма нет |
-| IsoFrobCascade isoFrobEnergy, columnEnergy_basis | Носителя нет (isoFrobEnergy: 0 вхождений). IsoFrobCascade isoFrobEnergy, columnEnergy_basis: energy=frob/d — pure identity |
-| Information/Capacity counting floor | Information/Capacity counting floor: skip when K > /S/ — pigeonhole lemma. Live: ADAPTER_RANKS bounded by indivisible plan |
-| Capacity no_free_recovery (DPP) | Носителя нет (no_free_recovery: 0 вхождений). Capacity no_free_recovery (DPP): determinantal process on quantiser — lemma. Live: no DPP (rg: 0) |
-| Capacity GainRecoverability | Capacity GainRecoverability (recoverable_avg >= E/N) |
-| Capacity repRate trichotomy | Носителя нет (repRate: 0 вхождений). trichotomy repRate (5/5, 3/7, 0/4) — числа суть число примеров |
+| FactLedger, KnowledgeConsolidation | FactLedger / KnowledgeConsolidation: на живом пути remember/consolidate — поиск по SemanticMemory; книги фактов нет |
+| Audit.lean aitken_consistency | Носителя нет (aitken_consistency: 0 вхождений); имя aitken — лемма без алгоритма |
+| Core/Ambig.lse_shift | Носителя нет (lse_shift: 0 вхождений); свойство softmax, живой код считает устойчивую CE |
+| Growth/search_cost_bound | Носителя нет (search_cost_bound: 0 вхождений); живой путь ограничивает кандидатов через ADAPTER_RANKS |
+| Foundations/Telescope telescope_le_sub | Носителя нет (telescope_le_sub: 0 вхождений); шаг доказательства, гейты выполняют телескоп |
+| Foundations/Ortho ortho_norm_sq | Носителя нет (ortho_norm_sq: 0 вхождений); живая проекция _proj_out использует это неявно |
+| Foundations/Potential sq_decomp | Носителя нет (sq_decomp: 0 вхождений); живая paired variance в trunk_ops.paired_gain |
+| Growth/IntegrationOrder sum_perm_invariant | Носителя нет (sum_perm_invariant: 0 вхождений); school.curriculum_total — вне живого пути |
+| FiberNecessity (configs_injective_on_separated → fiber_params_floor) | Носителя нет (configs_injective_on_separated, fiber_params_floor: 0 вхождений); следствие — DEDUP_EXACT = 1 |
+| Spectral/Sparsity sparse_step0 | Носителя нет (sparse_step0: 0 вхождений); живая проекция _proj_out обнуляет защищённые направления |
+| FOOF (foof_normal_eq / step_identity) | Носителя нет (foof_normal_eq, step_identity: 0 вхождений); fit_domain_fiber использует AdamW, не FOOF |
+| Learning/RegCovPD regCov_posDef | RegCov_posDef — ковариация + λI положительно определена; живой код ridge-памяти не строит |
+| Step/GradClip (clip_norm_le/idem/dir) | Носителя нет (clip_norm_le: 0 вхождений); свойства norm clipping, живого отдельного алгоритма нет |
+| CompressionCert merged_bound / deltaCost_sum | Носителя нет (merged_bound: 0 вхождений); живой _merge_small_domains сливает байты, не экспертов |
+| RoundViability safe_consensus_harmless / dominated_collateral_bound | Носителя нет (safe_consensus_harmless: 0 вхождений); лемма о структуре раунда |
+| RoundViability (round_viable / cycle_criterion) | Носителя нет (round_viable, cycle_criterion: 0 вхождений); определение; живой accept_via в книге |
+| Growth/SeedOnly greedy_strict_search_terminates | Носителя нет (greedy_strict_search_terminates: 0 вхождений); ADAPTER_RANKS — конечный цикл кандидатов |
+| EnergyCoordinateStep serial_divergence_cap | Носителя нет (serial_divergence_cap: 0 вхождений); пула воркеров в коде нет |
+| EnergyCoordinateStep coordinate_kl_nonneg | Носителя нет (coordinate_kl_nonneg: 0 вхождений); KL при шаге по координате |
+| MergePrice price_zero_iff_ker | Носителя нет (price_zero_iff_ker: 0 вхождений); DEDUP_EXACT отбрасывает точные дубликаты |
+| Probability/CertifiedEstimator prodPq ≤ 1 | Носитель — δ-реестр: alpha_rem, audit_false_harm_bounded; книга тратит α/шаг = DELTA_TOTAL/n_dom |
+| Dynamics/ControllerPolicy budget_allocation_dominance | Носителя нет (budget_allocation_dominance: 0 вхождений); best_feasible_plan реализует выделение |
+| Configuration config_storage_beats_dense | Носителя нет (config_storage_beats_dense: 0 вхождений); рабочая форма — LowRankAdapter по доменам |
+| Configuration selector_never_flips_verdict | Носителя нет (selector_never_flips_verdict: 0 вхождений); _route_fiber только маршрутизирует |
+| Configuration switchable_beats_naive_dense | Носителя нет (switchable_beats_naive_dense: 0 вхождений); арифметическая гипотеза N·r < d |
+| Heterarchy disagreement_survives_configs | Носителя нет (disagreement_survives_configs: 0 вхождений); неравенство 2/d² > 0 |
+| Heterarchy no_global_ranking, cycle_breaks_ranking | Носителя нет (no_global_ranking, cycle_breaks_ranking: 0 вхождений); алгоритма нет |
+| IsoFrobCascade isoFrobEnergy, columnEnergy_basis | Носителя нет (isoFrobEnergy: 0 вхождений); energy = frob/d — тождество |
+| Information/Capacity counting floor | Pigeonhole-лемма: skip when K > |S|; живой ADAPTER_RANKS ограничен indivisible plan |
+| Capacity no_free_recovery (DPP) | Носителя нет (no_free_recovery: 0 вхождений); DPP на квантователе — лемма; в коде DPP нет (rg: 0) |
+| Capacity GainRecoverability | Capacity GainRecoverability (recoverable_avg ≥ E/N) |
+| Capacity repRate trichotomy | Носителя нет (repRate: 0 вхождений); trichotomy repRate — числа суть число примеров |
 | FannesPinsker Pinsker KL ≥ 2t² | Pinsker KL ≥ 2t² — неравенство; KL на живом пути не вычисляется |
-| FannesPinsker shannon_le_log_card | Носителя нет (shannon_le_log_card: 0 вхождений). FannesPinsker shannon_le_log_card: H <= log/S/ |
-| FannesPinsker mix_entropy_lower | Носителя нет (mix_entropy_lower: 0 вхождений). FannesPinsker mix_entropy_lower: concavity of entropy |
-| Azuma adaptive_success | Носителя нет (adaptive_success_azuma: 0 вхождений). Azuma adaptive_success_azuma (Probability/Azuma.lean:483) — полы p₀ при префиксных успехах; в коде _cp_lower_success (Clopper–Pearson, не Азума). |
-| Azuma azuma_tail | Носителя нет (azuma_tail_low: 0 вхождений). Azuma azuma_tail_low (Probability/Azuma.lean:334) — нижний хвост Азумы. |
-| ChernoffCGF kl_dv_attained | Носителя нет (kl_dv_attained: 0 вхождений). «200/200 распределений» — численная проверка без теста |
-| ChernoffCGF Hellinger H²=1−BC | ChernoffCGF Hellinger H^2 = 1 - BC: identity + H^2 <= KL/2 |
-| CertifiedArgmax certified_selection_slack | Носителя нет (certified_selection_slack: 0 вхождений). CertifiedArgmax certified_selection_slack: slack lemma |
-| CertifiedArgmax 3ε-форма | CertifiedArgmax 3eps-form / 2eps-convention: convention lemma |
-| EndpointContraction contraction_limit | Носителя нет (contraction_limit: 0 вхождений). EndpointContraction contraction_limit (E = delta/(1-gamma)): geometric-series lemma. Live: MIN_SCALE floor (prevents vanishing step |
-| ControllerPolicy ratio_dominance | Носителя нет (ratio_dominance: 0 вхождений). ProductiveTransition ratio_dominance (Dynamics/ProductiveTransition.lean:100) — лемма о доминировании по отношению; Live: indivisible.best_feasible_plan (unified.py:2304). |
-| Growth/Ceilings gain_product_bound | Носителя нет (gain_product_bound: 0 вхождений). Research/Ceilings gain_product_bound (//T2 o T1// <= //T2// //T1//): operator-norm submultiplicativity — Live: composed blocks in trunk |
-| Ceilings gain_stack_ceiling | Носителя нет (gain_stack_ceiling: 0 вхождений). Ceilings gain_stack_ceiling (q^L when per-layer <= q): geometric lemma |
-| IntegrationOrder | Удаление отрицательного члена отбора увеличивает сумму; рабочая форма — `_revoke_harmful_adapter` () |
-| FiberNecessity configs injective | Lean Hagi/…/FiberNecessity; symbol absent in hagi/scripts; pure counting lemma, no algorithm |
-| SigmaKernel quad_form_factorization | Носителя нет (quad_form_factorization: 0 вхождений). SigmaKernel/quad_form_factorization/kernel_interference_zero: 0 py hits; exact algebraic identity |
-| PolicyCompatibility MOPDApproved | PolicyCompatibility/MOPDApproved: 0 py hits; "teacher" hits are unrelated; predicate definition, no algorithm |
-| QFormerBridge punctured_expectation | Носителя нет (punctured_expectation: 0 вхождений). QFormerBridge/punctured_expectation: 0 py hits; unbiasedness lemma |
+| FannesPinsker shannon_le_log_card | Носителя нет (shannon_le_log_card: 0 вхождений); H ≤ log|S| |
+| FannesPinsker mix_entropy_lower | Носителя нет (mix_entropy_lower: 0 вхождений); вогнутость энтропии |
+| Azuma adaptive_success | Носителя нет (adaptive_success_azuma: 0 вхождений); в коде _cp_lower_success (Clopper–Pearson, не Азума) |
+| Azuma azuma_tail | Носителя нет (azuma_tail_low: 0 вхождений); нижний хвост Азумы |
+| ChernoffCGF kl_dv_attained | Носителя нет (kl_dv_attained: 0 вхождений); «200/200 распределений» — численная проверка без теста |
+| ChernoffCGF Hellinger H²=1−BC | ChernoffCGF Hellinger H² = 1 − BC — тождество + H² ≤ KL/2 |
+| CertifiedArgmax certified_selection_slack | Носителя нет (certified_selection_slack: 0 вхождений); slack-лемма |
+| CertifiedArgmax 3ε-форма | CertifiedArgmax 3ε-форма — соглашение |
+| EndpointContraction contraction_limit | Носителя нет (contraction_limit: 0 вхождений); геометрический ряд; живой MIN_SCALE |
+| ControllerPolicy ratio_dominance | Носителя нет (ratio_dominance: 0 вхождений); лемма о доминировании; живой indivisible.best_feasible_plan |
+| Growth/Ceilings gain_product_bound | Носителя нет (gain_product_bound: 0 вхождений); операторная норма субаддитивна; живые блоки в стволе |
+| Ceilings gain_stack_ceiling | Носителя нет (gain_stack_ceiling: 0 вхождений); геометрическая лемма q^L |
+| IntegrationOrder | Удаление отрицательного члена отбора увеличивает сумму; рабочая форма — _revoke_harmful_adapter |
+| FiberNecessity configs injective | Символ отсутствует в hagi/scripts; чистая комбинаторная лемма, алгоритма нет |
+| SigmaKernel quad_form_factorization | Носителя нет (quad_form_factorization: 0 вхождений); точное алгебраическое тождество |
+| PolicyCompatibility MOPDApproved | PolicyCompatibility/MOPDApproved: 0 py hits; предикат-определение, алгоритма нет |
+| QFormerBridge punctured_expectation | Носителя нет (punctured_expectation: 0 вхождений); лемма о несмещённости |
 | HadamardParseval | HadamardParseval, HᵀH=I; код Адамара есть, лемма — чистая математика |
 | PertTelescope | PertTelescope: 0 py hits; telescope identity |
 | BitBudget | BitBudget/network_bit_error: 0 py hits; error-probability bound |
