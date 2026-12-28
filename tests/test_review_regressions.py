@@ -37,6 +37,8 @@
 17. P2-52: запуск отличается от ревизии кода (run_id + cycle в записи приёма); причина
     перезапуска (code_change/operator/crash) пишется в _run_meta; clean_exit отмечает штатный выход;
     сводка прогона по записям run_id даёт n/откаты/регрессии/params_start/params_end.
+18. P2-61: клип-правило вреда вычитает хвост УЛУЧШЕНИЙ mean((−c − h)₊) — нижняя граница E[h] по
+    PairedGain.mean_clip_lower_one_sided; без хвоста граница завышала доказанный вред (откат без доказательства).
 
 Проверки 3 и 4 — статические (по дереву ingest): полный приём в тесте требует
 обучаемой модели и книги. Проверки 5 и 6 поведенческие: реальный метод отзыва
@@ -501,3 +503,63 @@ def test_run_revision_summary_filters_run(tmp_path) -> None:  # свойство
     assert s["n"] == 2 and s["rolled_back"] == 1 and s["regression"] == 1  # только записи запуска
     assert s["params_start"] == 1000 and s["params_end"] == 1200 and s["code_rev"] == "revX" and s["cycle"] == 3  # стартовая/конечная цена и ревизия
     assert summ(domains, "r-none") == {}  # записей запуска нет
+
+def _harm_with_improvements(n: int = 400, frac_bad: float = 0.1, harm: float = 1.0, gain: float = -10.0) -> "np.ndarray":  # вред по окнам: часть окон — сильные улучшения
+    h = np.full(n, harm, dtype=float)  # умеренный вред на большинстве окон
+    h[: int(n * frac_bad)] = gain  # сильные улучшения на части окон (h < −c)
+    return h  # вектор вреда
+
+
+def test_paired_harm_lcb_subtracts_improvement_tail() -> None:  # свойство 25 (P2-61)
+    """P2-61: нижняя граница среднего ВРЕДА = mean(clip_c h) − mean((−c − h)₊) − radius (PairedGain.mean_clip_lower_one_sided).
+    Хвост УЛУЧШЕНИЙ обязателен: без него граница завышает доказанный вред. При отсутствии улучшений хвост нулевой."""
+    from hagi.base.trunk_ops import paired_harm_lcb, paired_margin_eb_clipped  # граница вреда и клип-радиус
+    h = _harm_with_improvements()  # 10 % окон улучшились на 10 нат, остальные ухудшились на 1 нат
+    lcb, r, tail = paired_harm_lcb(h, c=1.0, n_states=16)  # нижняя граница, радиус, хвост улучшений
+    old = float(np.clip(h, -1.0, 1.0).mean()) - r  # правило кода до P2-61 (хвост отбрасывался)
+    assert tail > 0.0 and lcb < old  # хвост вычтен — граница строго ниже прежней
+    assert abs(tail - float(np.maximum(-1.0 - h, 0.0).mean())) < 1e-12  # хвост = mean((−c − h)₊)
+    assert lcb <= float(h.mean())  # граница не превышает истинного среднего (нижняя граница)
+    assert abs(r - paired_margin_eb_clipped(h, c=1.0, n_states=16)[0]) < 1e-12  # радиус тот же, что у клип-радиуса
+    h2 = np.clip(h, -0.9, 0.9)  # улучшений за клипом нет
+    l2, r2, t2 = paired_harm_lcb(h2, c=1.0, n_states=16)  # граница без хвоста
+    assert t2 == 0.0 and abs(l2 - (float(np.clip(h2, -1.0, 1.0).mean()) - r2)) < 1e-12  # без улучшений правила совпадают
+
+
+def test_anchor_clip_rule_subtracts_improvement_tail() -> None:  # свойство 26 (P2-61)
+    """P2-61: гейт по опоре (парная ветка + клип) считает вред с вычетом хвоста улучшений. Домен, у которого 10 % окон
+    улучшились на 10 нат, а остальные ухудшились на 1 нат (истинное среднее −0.1 ната — улучшение), прежним правилом
+    mean(clip h) − radius откатывался бы без доказательства вреда."""
+    from hagi.base.trunk_ops import paired_harm_lcb  # граница вреда
+    u = object.__new__(Unified); u.model = _EmptyModel(); u._anchor_lone = None  # без конструктора
+    txt = b"the quick brown fox jumps over the lazy dog while the model reads bytes of a plain text domain " * 200  # байты домена-заглушки
+    u._domain_bytes = (lambda txt: (lambda name, entry: txt))(txt)  # один текст на все домены
+    k = u.model.k; n = len(txt) - k; nf = len(range(0, n, max(k, n // Unified.WINDOW_GRID_REF)))  # полная сетка окон
+    h = _harm_with_improvements(n=nf)  # вред по окнам полной сетки
+    v_pre = np.full(nf, 2.0); v_post = v_pre + h  # CE до и после приёма
+    u.domains = {"ns_00": {"ce": 2.0, "gate_anchor": 2.0, "gate_anchor_vec": [float(x) for x in v_pre]}}  # опора на полной сетке
+    u._vec_names = ["ns_00"]; u._vec_bounds = [0, nf]  # раскладка вектора
+    hit, _drift, _nm = u._anchor_exceeds(v_post, v_pre)  # реальный гейт по опоре
+    lcb, _r, _t = paired_harm_lcb(h, c=1.0, n_states=max(u.WORST_GATE_BONF, 1), delta=u.ANCHOR_ALPHA)  # ожидаемая граница
+    old = float(np.clip(h, -1.0, 1.0).mean()) - _r  # прежнее правило (хвост отброшен)
+    assert old > u.WORST_TOL_ROLLBACK  # прежнее правило «доказывало» вред выше допуска
+    assert lcb < u.WORST_TOL_ROLLBACK and hit is False  # с хвостом улучшений вреда нет — отката нет
+    assert abs(float(u._anchor_step_worst) - lcb) < 5e-4  # решение гейта — именно граница с хвостом (значение округлено до 4 знаков)
+
+
+def test_worst_gate_rule_subtracts_improvement_tail() -> None:  # свойство 27 (P2-61)
+    """P2-61: worst-гейт (откат приёма) считает вред с вычетом хвоста улучшений. Истинное среднее вреда −0.1 ната
+    (10 % окон улучшились на 10 нат): прежнее правило mean(clip h) − radius откатило бы приём без доказательства."""
+    from hagi.base.trunk_ops import paired_harm_lcb  # граница вреда
+    u = object.__new__(Unified); u.model = _EmptyModel()  # без конструктора
+    u.ANCHOR_GATE = False; u.WORST_LONE = False; u.TAIL_WORST = 0; u.WORST_STRATIFY_BYPASS = False  # только правило наихудшего домена
+    n = 400; h = _harm_with_improvements(n=n)  # вред по окнам
+    v_pre = np.full(n, 2.0); v_post = v_pre + h  # CE до и после приёма
+    names = ["ns_00"]; bounds = [0, n]  # раскладка одного домена
+    u.domains = {"ns_00": {"bytes": 100000, "ce": 2.0}}; u._vec_names = names; u._vec_bounds = bounds  # книга и раскладка
+    res = u._worst_exceeds((v_pre, bounds, names), "ns_new", v_post)  # реальный гейт
+    lcb, r, _t = paired_harm_lcb(h, c=1.0, n_states=max(u.WORST_GATE_BONF, len(names)), delta=0.05)  # ожидаемая граница
+    old = float(np.clip(h, -1.0, 1.0).mean()) - r  # прежнее правило
+    assert old > u.WORST_TOL_ROLLBACK and lcb < u.WORST_TOL_ROLLBACK  # прежнее «доказывало» вред, новое — нет
+    assert res is False  # приём не откатывается
+    assert abs(float(u._worst_decision["harm_lcb_clip"]) - lcb) < 5e-4  # решение записано с хвостом улучшений (значение округлено до 4 знаков)

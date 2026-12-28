@@ -181,6 +181,22 @@ def paired_margin_eb_clipped(d, c: float, n_states: int = 1, delta: float = 0.05
     return float(_np.sqrt(2.0 * sig2 * L / n) + 14.0 * (2.0 * c) * L / (3.0 * (n - 1))), tail  # радиус Maurer–Pontil 2009 (теорема 4) с b = 2c: свободный член 14bL/(3(n−1)); прежде 2bL/n — занижение в 7n/(3(n−1)) ≈ 2.33 раза (EmpiricalBernstein.code_radius_le_mp), гейт принимал шум за сигнал чаще заявленного δ
 
 
+def paired_harm_lcb(h, c: float = 1.0, n_states: int = 1, delta: float = 0.05) -> tuple[float, float, float]:
+    """Доказуемая НИЖНЯЯ граница среднего ВРЕДА (h > 0 — окно стало хуже): mean(clip_c(h)) − mean((−c − h)₊) − radius'.
+
+    PairedGain.mean_clip_lower_one_sided: E[h] ≥ E[clip c h] − E[(−c − h)₊]; концентрация — по клипнутым значениям
+    (|clip| ≤ c ⇒ b = 2c, PairedGain.admit_false_le_clipped). Хвост УЛУЧШЕНИЙ mean((−c − h)₊) (окна с h < −c) обязан
+    вычитаться: без него граница завышает доказанный вред на величину хвоста и гейт откатывает приём без доказательства
+    (P2-61; замер 27.12 на живой книге: хвост улучшений медиана 0.056, p90 0.105, max 0.164 ната при допуске 0.25).
+    Возвращает (lcb, radius', tail): lcb — нижняя граница E[h]; radius' — радиус клипа; tail — вычтенный хвост улучшений."""
+    h = _np.asarray(h, dtype=float)  # вред по окнам
+    if len(h) < 2 or not _np.isfinite(h).all() or not (c > 0.0):  # меньше двух значений, нечисловое или недопустимый клип
+        return float("-inf"), float("inf"), float("inf")  # вред не доказан никогда
+    r, _ = paired_margin_eb_clipped(-h, c, n_states, delta)  # радиус по клипнутым значениям (дисперсия clip(−h) = clip(h))
+    tail = float(_np.maximum(-c - h, 0.0).mean())  # хвост улучшений: mean((−c − h)₊)
+    return float(_np.clip(h, -c, c).mean()) - tail - float(r), float(r), tail  # нижняя граница вреда, радиус, хвост
+
+
 def paired_gain_lcb(d, c: float = 1.0, n_states: int = 1, delta: float = 0.05) -> float:
     """Доказанная нижняя граница парного выигрыша: mean(clip_c(d)) − tail − radius' (PairedGain.admit_false_le_clipped, clip_lower_one_sided).
 
