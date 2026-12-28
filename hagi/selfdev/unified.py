@@ -2712,7 +2712,7 @@ class Unified:
         гейт слеп к дрейфу и видит только разрушение ≥ ~1 ната.
         всё равно даёт ~3% ложных срабатываний (замер, шум окна 1.6), при 64 и более — ноль."""
         names = list(getattr(self, "_vec_names", [])); bounds = list(getattr(self, "_vec_bounds", []))  # раскладка вектора
-        from hagi.base.trunk_ops import paired_margin_eb  # радиус эмпирического Бернстайна (общий для решения и диагностики)
+        from hagi.base.trunk_ops import paired_margin_eb, paired_harm_lcb  # радиус эмпирического Бернстайна (общий для решения и диагностики) и нижняя граница вреда с хвостом улучшений (P2-61)
         worst, worst_name = float("-inf"), None  # наихудший прирост от опоры
         self._anchor_step_worst = float("-inf")  # наихудший прирост за приём
         _n_hit, _cat_hit, _n_cmp = 0, False, 0  # число доменов с доказанным дрейфом, катастрофа на ком-либо, число сравниваемых доменов
@@ -2765,7 +2765,7 @@ class Unified:
             elif self.ANCHOR_RADIUS:  # запас: eps = √(2·sig2·L/n) + 2·b·L/n (paired_margin_eb), L = ln(2·n_states/alpha); b — наибольший встретившийся разброс окон (хвост тяжёлый: на книге до 24,5 ната, 0,6% окон дальше 6 — априорной границы нет)
                 _r_eb = float(paired_margin_eb(seg - anchor, n_states=_n_st, delta=self.ANCHOR_ALPHA)); _b_d = float(np.abs(seg - anchor).max()); scored = drift - _r_eb  # прирост минус радиус (b — по выборке): априорный клип c=1 здесь НЕПРИМЕНИМ — аддитивный член 2·c·L/n = 0.40 нат при 64 окнах и 0.22 при 117 (больше допуска 0.25) даёт ложные откаты на шуме 300/300 и слепоту к разбросу окон до 24 нат (tests/test_anchor_gate.py)
                 if v_pre is not None:  # нет вектора опоры на окнах — решение по приросту за приём на тех же окнах
-                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); scored = float(np.clip(_ps, -1.0, 1.0).mean()) - paired_margin_eb(-_ps, n_states=_n_st, delta=self.ANCHOR_ALPHA)  # прирост за приём минус радиус (b — по выборке; априорный клип неприменим — ветка ANCHOR_RADIUS выше)
+                    _ps = np.asarray(seg, dtype=float) - np.asarray(v_pre[int(bounds[i]):int(bounds[i + 1])], dtype=float); _lcb_r, _r_eb2, _t_r = paired_harm_lcb(_ps, c=1.0, n_states=_n_st, delta=self.ANCHOR_ALPHA); _r_eb, _b_d = _r_eb2, float(np.abs(_ps).max()); scored = _lcb_r  # P2-61: прирост за приём — нижняя граница с хвостом улучшений и клип-радиусом (прежде клипнутое среднее бралось с СЫРЫМ радиусом EB — смешанная величина)
                     _sq_a = float(np.mean(_ps > self.WORST_CAT_D)); self._anchor_cat = {"cat_frac": round(_sq_a, 4), "n_windows": int(len(_ps)), "cat_d": float(self.WORST_CAT_D), "mean_step": round(float(np.clip(_ps, -1.0, 1.0).mean()), 4)}  # диагностика катастрофы
                     if _sq_a - bernoulli_excess_radius(_sq_a, len(_ps), _n_st, self.ANCHOR_ALPHA) > self.WORST_CAT_FRAC: scored = self.WORST_TOL_ROLLBACK + 1e-6; _cat_hit = True  # доказанная доля окон с вредом за приём (радиус берётся): условие «средний вред положителен» снято — та же маскировка катастрофы улучшениями остальных окон
             else:  # прежний запас
