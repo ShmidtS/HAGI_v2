@@ -690,3 +690,20 @@ def test_reanchor_counter_survives_tuple() -> None:  # свойство 36 (P2-7
     assert not isinstance(_ar, (int, float))  # кортеж НЕ является числом — прежний int() падал
     assert (int(_ar) if isinstance(_ar, (int, float)) else 0) + 1 == 1  # исправленное правило даёт 1, без TypeError
 
+def test_adapter_warm_start_accepts_parameter() -> None:  # свойство 37 (P2-78)
+    """P2-78: adapter_warm_start падал на адаптере, восстановленном из сохранения (A — Parameter
+    с requires_grad): np.asarray на таком тензоре даёт RuntimeError. Копия обязана работать для
+    обоих видов источника и не менять источник."""
+    import torch as _t  # тензоры
+    from hagi.base.trunk_ops import LowRankAdapter, adapter_warm_start  # адаптер и перенос
+    src = LowRankAdapter(8, 2, seed=1)  # источник
+    src.A = _t.nn.Parameter(_t.as_tensor(np.asarray(src.A), dtype=_t.float64))  # как в банке: Parameter с requires_grad
+    src.B = _t.nn.Parameter(_t.as_tensor(np.asarray(src.B), dtype=_t.float64))  # то же для B
+    dst = LowRankAdapter(8, 2, seed=2)  # приёмник
+    assert adapter_warm_start(src, dst) is True  # копия выполнена
+    assert isinstance(dst.A, np.ndarray) and isinstance(dst.B, np.ndarray)  # приёмник — массивы numpy
+    assert np.allclose(np.asarray(dst.A), src.A.detach().cpu().numpy())  # значения совпадают
+    assert src.A.requires_grad and src.B.requires_grad  # источник не изменён
+    assert adapter_warm_start(LowRankAdapter(8, 2, seed=3), LowRankAdapter(8, 2, seed=4)) is True  # numpy-источник тоже работает
+    assert adapter_warm_start(src, LowRankAdapter(8, 4, seed=5)) is False  # ранги не совпали — отказ
+

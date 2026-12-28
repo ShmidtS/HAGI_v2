@@ -145,8 +145,9 @@ def adapter_warm_start(src_adapter: "LowRankAdapter",  # перенос адап
     # # работало в обоих случаях.
     # # (сохранение записывает адаптеры как есть).
     import numpy as _np  # numpy под именем _np (локальный импорт)
-    dst.A = _np.asarray(src_adapter.A).copy()  # dst.A = копия A источника
-    dst.B = _np.asarray(src_adapter.B).copy()  # dst.B = копия B источника
+    _to_np = lambda _w: (_w.detach().cpu().numpy() if hasattr(_w, "detach") else _np.asarray(_w))  # тензор torch (в т.ч. Parameter с requires_grad) -> numpy; массив numpy — как есть
+    dst.A = _np.array(_to_np(src_adapter.A)).copy()  # dst.A = копия A источника (P2-78: np.asarray на Parameter с requires_grad давал RuntimeError)
+    dst.B = _np.array(_to_np(src_adapter.B)).copy()  # dst.B = копия B источника
     return True  # успех
 
 
