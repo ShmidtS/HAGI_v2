@@ -643,3 +643,23 @@ def test_catastrophe_radius_uses_its_own_sample_size() -> None:  # свойст�
     wrong = a - _ber(a, 400, 379)  # как было: n = len(_d) = 400 при доле по 100 окнам
     right = a - _ber(a, 100, 379)  # как надо: n = len(_d_s) = 100
     assert wrong > Unified.WORST_CAT_FRAC >= right  # прежнее правило давало ложный флаг катастрофы
+
+def test_muon_clip_does_not_leak_to_next_matrices() -> None:  # свойство 34 (P2-66)
+    """P2-66: клип шага по теореме (η·L̂ ≤ c_eff) — СВОЙ для каждой матрицы. Прежде клип писал в общий lr_m,
+    и урезанный шаг доставался всем следующим матрицам шага: при c_eff ≤ 0 у одной матрицы остальные
+    получали нулевой шаг (заморозка остатка модели). Матрица с клипом — 0, остальные — полный шаг."""
+    from hagi.models.optimal_lm import HybridMuonAdamW  # оптимизатор
+    g = t.Generator().manual_seed(0)  # зерно фиксировано
+    mats = [t.nn.Parameter(t.randn(4, 4, generator=g)) for _ in range(3)]  # три матрицы
+    vecs = [t.nn.Parameter(t.randn(6, generator=g))]  # один вектор (AdamW)
+    opt = HybridMuonAdamW(mats, vecs, lr_muon=0.03, lr_adam=5e-3, momentum=0.9, wd=0.0, ns_iters=5)  # оптимизатор
+    opt.names = ["m0", "m1", "m2", "v0"]  # имена весов
+    opt._lhat = {0: [1e9, [1e9]]}  # матрица 0: огромная L̂ — шаг вне теоремы; матрицы 1 и 2: L̂ = 0 — клип не нужен
+    for p in mats + vecs:  # градиенты
+        p.grad = t.randn(p.shape, generator=g)  # случайный градиент
+    before = [p.detach().clone() for p in mats]  # веса до шага
+    opt.step()  # один шаг
+    steps = [float((p.detach() - before[i]).norm()) for i, p in enumerate(mats)]  # применённые шаги
+    assert opt.lr_clipped == 1  # клип сработал ровно на матрице 0
+    assert steps[0] == 0.0  # матрица 0 урезана до нуля (c_eff/L̂ ≈ 0)
+    assert steps[1] > 1e-3 and steps[2] > 1e-3  # матрицы 1 и 2 получили ПОЛНЫЙ шаг — клип не утёк

@@ -535,12 +535,13 @@ class HybridMuonAdamW:
                 _lh = MUON_KAPPA_L * self._lhat.get(idx, [0.0, []])[0]  # L̂ с запасом
                 _dn2 = float((delta * delta).sum()); _c_eff = float((delta * g).sum()) / _dn2 if _dn2 > 0 else 0.0  # фактический gain направления (на СВОЁМ батче — смещён вверх, 21zk)
                 _sgl = getattr(self, "_lhat_sigma", None); _sg_med = (sorted(_sgl)[len(_sgl) // 2] if _sgl else None)  # медианная оценка σ_batch (диагноз: вклад шума в секущую 2σ/‖Δθ‖)
-                _nominal_out = _lh > 0.0 and lr_m * _lh > _c_eff  # номинальный шаг вне теоремы (θ ← θ − (c_eff/L)·Δ)
+                _lr = lr_m  # P2-66: шаг ЭТОЙ матрицы — локальная переменная; прежде клип писал в общий lr_m, и урезанный шаг доставался ВСЕМ следующим матрицам шага (при c_eff ≤ 0 — нулевой: остаток модели не двигался)
+                _nominal_out = _lh > 0.0 and _lr * _lh > _c_eff  # номинальный шаг вне теоремы (θ ← θ − (c_eff/L)·Δ)
                 if _nominal_out and MUON_LR_THEOREM:  # клип шага — рабочая механика, не нарушение: счётчик клипов, а не сертификата
-                    self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; lr_m = min(lr_m, max(_c_eff, 0.0) / _lh)  # минимальный допустимый шаг (c_eff ≤ 0 ⇒ 0)
+                    self.lr_clipped = getattr(self, "lr_clipped", 0) + 1; _lr = min(_lr, max(_c_eff, 0.0) / _lh)  # минимальный допустимый шаг (c_eff ≤ 0 ⇒ 0) — только этой матрице
                 # нарушение сертификата — только РЕАЛЬНЫЙ шаг вне теоремы (клип выключен); после клипа инвариант η·L̂ ≤ c_eff выполнен
-                _ok = _lh <= 0.0 or lr_m <= 0.0 or cert_check(lr_m * _lh <= _c_eff * (1.0 + 1e-9), "muon.lr_in_theorem", f"lr={lr_m:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}" + ("" if _sg_med is None else f" sigma_hat={_sg_med:.3g}"))  # шаг внутри теоремы?
-                if DUAL_TRUST and _lh > 0.0 and _ok: _dE_cert += max(0.0, lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh))  # ΔE ≥ η‖Δ‖²·(c_eff − ηL̂/2) ≥ η‖Δ‖²c_eff/2 при η·L̂ ≤ c_eff (muon_direction_descent)
+                _ok = _lh <= 0.0 or _lr <= 0.0 or cert_check(_lr * _lh <= _c_eff * (1.0 + 1e-9), "muon.lr_in_theorem", f"lr={_lr:.3g} L={_lh:.3g} c_eff={_c_eff:.3g}" + ("" if _sg_med is None else f" sigma_hat={_sg_med:.3g}"))  # шаг внутри теоремы?
+                if DUAL_TRUST and _lh > 0.0 and _ok: _dE_cert += max(0.0, _lr * _dn2 * (_c_eff - 0.5 * _lr * _lh))  # ΔE ≥ η‖Δ‖²·(c_eff − ηL̂/2) ≥ η‖Δ‖²c_eff/2 при η·L̂ ≤ c_eff (muon_direction_descent)
                 if (idx & 7) == 0:  # бюджет разрыва момента (TO-CODE 20cc, диагностика): разрыв D = ‖(1−μ)·buf − g‖² нормированного буфера и убывание энергии за шаг; рост cum_gap при cum_drop ≈ 0 — шаги вне сертификата
                     _mh = (1.0 - self.momentum) * buf  # нормированный буфер: в стационаре совпадает с градиентом
                     self._storm_prev = getattr(self, "_storm_prev", {}); _ps = self._storm_prev.get(idx)  # журнал точек по матрицам; [градиент, разрыв²] предыдущего шага этой матрицы либо None
@@ -552,14 +553,14 @@ class HybridMuonAdamW:
                         self.storm_shift_n = getattr(self, "storm_shift_n", 0) + 1  # число пар соседних шагов (по каждой наблюдаемой матрице — свой ряд)
                     _gap_sq = float((_mh - g).pow(2).sum())  # разрыв текущего шага
                     self.storm_gap_sq = getattr(self, "storm_gap_sq", 0.0) + _gap_sq  # накопленный разрыв
-                    self.storm_drop = getattr(self, "storm_drop", 0.0) + (max(0.0, lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh)) if (_lh > 0.0 and _ok) else 0.0)  # накопленное сертифицированное убывание
+                    self.storm_drop = getattr(self, "storm_drop", 0.0) + (max(0.0, _lr * _dn2 * (_c_eff - 0.5 * _lr * _lh)) if (_lh > 0.0 and _ok) else 0.0)  # накопленное сертифицированное убывание
                     self._storm_prev[idx] = [g.detach().clone(), _gap_sq]  # точка текущего шага
-                self._accum_step(idx, p, W - lr_m * delta)  # шаг через суб-сеточный аккумулятор (TwoCutoffAccum.step_invariant): малые обновления (клип lr) не теряются в float32
-                if MUON_LR_THEOREM and _ok and lr_m > 0.0:  # диагностика посылки клипа (TO-CODE 21zd): секущая L̂ — нижняя оценка L, сертификат верен условно (L ≤ 2L̂); шаг не меняет
+                self._accum_step(idx, p, W - _lr * delta)  # шаг через суб-сеточный аккумулятор (свой шаг матрицы) (TwoCutoffAccum.step_invariant): малые обновления (клип lr) не теряются в float32
+                if MUON_LR_THEOREM and _ok and _lr > 0.0:  # диагностика посылки клипа (TO-CODE 21zd): секущая L̂ — нижняя оценка L, сертификат верен условно (L ≤ 2L̂); шаг не меняет
                     _jf = getattr(self, "_muon_fact", None) or {}; _pv = _jf.get(idx)  # журнал по матрице: [pred, Δ = lr·delta, ⟨g_prev, delta⟩, lr] прошлого шага
                     if _pv is not None:  # градиент СЛЕДУЮЩЕГО шага пришёл (g): фактическое убывание по трапеции fact = −(lr/2)·(⟨g_prev, Δ⟩ + ⟨g_next, Δ⟩)
                         self._muon_fact_log = getattr(self, "_muon_fact_log", []); self._muon_fact_log.append((float(_pv[0]), -0.5 * _pv[3] * (_pv[2] + float((g * _pv[1]).sum())), float(_pv[4]), float((g * _pv[1]).sum()) / max(float((_pv[1] * _pv[1]).sum()), 1e-30)))  # (pred, fact, c_eff на СВОЁМ батче, c_eff на СЛЕДУЮЩЕМ независимом; TO-CODE 21zk)
-                    _jf[idx] = [float(lr_m * _dn2 * (_c_eff - 0.5 * lr_m * _lh)), delta.detach(), float((delta * g).sum()), lr_m, float(_c_eff)]  # pred = lr‖delta‖²·(c_eff − lr·κL̂/2) — нижняя граница убывания по сертификату; 5-е поле — c_eff на своём батче (сравнение с независимым, TO-CODE 21zk)
+                    _jf[idx] = [float(_lr * _dn2 * (_c_eff - 0.5 * _lr * _lh)), delta.detach(), float((delta * g).sum()), _lr, float(_c_eff)]  # pred = lr‖delta‖²·(c_eff − lr·κL̂/2) — нижняя граница убывания по сертификату; 5-е поле — c_eff на своём батче (сравнение с независимым, TO-CODE 21zk)
                     self._muon_fact = _jf  # журнал шагов по матрицам — для fact на следующем шаге
             b1, b2, eps = ADAM_B1, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый; первый — константа инварианта O92)
             ts = self.step_count  # номер шага
