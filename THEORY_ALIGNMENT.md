@@ -1002,56 +1002,56 @@
 | SigmaKernel quad_form_factorization | Носителя нет (quad_form_factorization: 0 вхождений); точное алгебраическое тождество |
 | PolicyCompatibility MOPDApproved | PolicyCompatibility/MOPDApproved: 0 py hits; предикат-определение, алгоритма нет |
 | QFormerBridge punctured_expectation | Носителя нет (punctured_expectation: 0 вхождений); лемма о несмещённости |
-| HadamardParseval | HadamardParseval, HᵀH=I; код Адамара есть, лемма — чистая математика |
-| PertTelescope | PertTelescope: 0 py hits; telescope identity |
-| BitBudget | BitBudget/network_bit_error: 0 py hits; error-probability bound |
+| HadamardParseval | HadamardParseval, HᵀH = I; код Адамара есть, лемма — чистая математика |
+| PertTelescope | PertTelescope: 0 py hits; тождество телескопа |
+| BitBudget | BitBudget/network_bit_error: 0 py hits; граница вероятности ошибки |
 | NetworkBudget | NetworkBudget/network_bit_error: 0 py hits |
-| RCDL gauge_shift | Носителя нет (gauge_shift: 0 вхождений). RCDL gauge_shift: 0 py hits; difference invariance identity |
-| RegCovPD regCov_quad | RegCovPD/regCov_quad: 0 py hits; exact identity |
-| LogicChoiceCert | LogicChoiceCert: 0 py hits; "choice" hits are, unrelated |
-| InterpretiveGrowth | InterpretiveGrowth: 0 py hits; negative causal statement |
-| RouterMix switch | RouterMix: 0 py hits; "switch" hits in unrelated; cross-talk=0 definitional |
-| SleepingRouter | SleepingRouter/swWeight/ewWeight: 0 py hits; reduction lemma |
-| SpectralBudget | SpectralBudget: 0 py hits; energy decomposition identity |
-| Semantics/Split combineObjective | Носителя нет (combineObjective: 0 вхождений). CertifiedStepLM — спекулятивная лемма |
-| State/Transition TrainingInput | State/Transition TrainingInput: 0 py hits; record/contract definition |
-| Theory/MasterTheorem master_trajectory_bound | Носителя нет (master_trajectory_bound: 0 вхождений). MasterTheorem/master_trajectory_bound: 0 py hits; telescope bound |
-| Theory/MasterTheorem MasterBudgetCert | MasterTheorem/MasterBudgetCert: 0 py hits; Σcost≤B pin |
-| Theory/OnlinePL tracking | Theory/OnlinePL tracking: 0 py hits; affine recursion |
-| Theory/CEChain universal safe step | Theory/CEChain: 0 py hits; safe-step lemma |
-| TwoDomainConfidence | TwoDomainConfidence: 0 py hits; union bound |
-| CompressedSafeStep | CompressedSafeStep/compressedRefusal: 0 py hits; Hold correctness lemma |
-| Theory/Interpretability rebuildable_of_compressible | Носителя нет (rebuildable_of_compressible: 0 вхождений). Theory/Interpretability rebuildable_of_compressible: only in Interpretability.lean:21; negative counting result |
-| Theory/MasterEF | Theory/MasterEF: 0 py hits; endpoint correction identity |
-| Training TTCAT joint theorem | Training/TransitionCert FourCert/TTCAT: 0 py hits; joint union-bound theorem |
-| Training CRMSM skeleton | Training/CRMSM skeleton: 0 py hits; structural statement (core+fabric+ledger exist separately) |
-| Training TransitionCert FourCert | Training/TransitionCert: 0 py hits; four-certificate conjunction |
-| Model/SoftmaxHead | Model/SoftmaxHead (headCE_ident, Probability… SoftmaxHead.lean:91): 1 упоминание в комментарии optimal_lm.py:2452, механики нет; reparametrization identity не используется. |
-| Model/Routing deadlock_witness | Носителя нет (deadlock_witness: 0 вхождений). Model/Routing deadlock_witness: 0 py hits; negative witness |
+| RCDL gauge_shift | Носителя нет (gauge_shift: 0 вхождений); тождество инвариантности разности |
+| RegCovPD regCov_quad | RegCovPD/regCov_quad: 0 py hits; точное тождество |
+| LogicChoiceCert | LogicChoiceCert: 0 py hits; «choice» — совпадения не по теме |
+| InterpretiveGrowth | InterpretiveGrowth: 0 py hits; негативное причинное утверждение |
+| RouterMix switch | RouterMix: 0 py hits; cross-talk = 0 по определению |
+| SleepingRouter | SleepingRouter/swWeight/ewWeight: 0 py hits; лемма редукции |
+| SpectralBudget | SpectralBudget: 0 py hits; тождество разложения энергии |
+| Semantics/Split combineObjective | Носителя нет (combineObjective: 0 вхождений); CertifiedStepLM — спекулятивная лемма |
+| State/Transition TrainingInput | State/Transition TrainingInput: 0 py hits; определение контракта |
+| Theory/MasterTheorem master_trajectory_bound | Носителя нет (master_trajectory_bound: 0 вхождений); граница телескопа |
+| Theory/MasterTheorem MasterBudgetCert | MasterTheorem/MasterBudgetCert: 0 py hits; Σcost ≤ B |
+| Theory/OnlinePL tracking | Theory/OnlinePL tracking: 0 py hits; аффинная рекурсия |
+| Theory/CEChain universal safe step | Theory/CEChain: 0 py hits; лемма о безопасном шаге |
+| TwoDomainConfidence | TwoDomainConfidence: 0 py hits; объединённая граница |
+| CompressedSafeStep | CompressedSafeStep/compressedRefusal: 0 py hits; Hold-корректность |
+| Theory/Interpretability rebuildable_of_compressible | Носителя нет (rebuildable_of_compressible: 0 вхождений); негативный результат подсчёта |
+| Theory/MasterEF | Theory/MasterEF: 0 py hits; тождество поправки на конце |
+| Training TTCAT joint theorem | Training/TransitionCert FourCert/TTCAT: 0 py hits; объединённая теорема |
+| Training CRMSM skeleton | Training/CRMSM skeleton: 0 py hits; структурное утверждение (core+fabric+ledger отдельно) |
+| Training TransitionCert FourCert | Training/TransitionCert: 0 py hits; конъюнкция четырёх сертификатов |
+| Model/SoftmaxHead | Model/SoftmaxHead (headCE_ident): 1 упоминание в комментарии optimal_lm.py:2452, механики нет |
+| Model/Routing deadlock_witness | Носителя нет (deadlock_witness: 0 вхождений); негативный свидетель |
 | Model/TanhCEStep | TanhCEStep — лемма о tanh-волокне |
-| Model/AlignmentRisk kl_budget_risk_bound | Носителя нет (kl_budget_risk_bound: 0 вхождений). Model/AlignmentRisk/kl_budget_risk_bound/Pinsker: 0 py hits; Pinsker bound |
-| Model/MeasuredEffects | Model/MeasuredEffects: 0 py hits; premise-channel definition |
+| Model/AlignmentRisk kl_budget_risk_bound | Носителя нет (kl_budget_risk_bound: 0 вхождений); Pinsker bound |
+| Model/MeasuredEffects | Model/MeasuredEffects: 0 py hits; определение premise-channel |
 | Theory/FlowMatching | Theory/FlowMatching/sqDiffObjective: 0 py hits; CFM bridge lemma |
-| Theory/MasterBudget budget_from_resource_ledger | Budget_from_resource_ledger — 0 вхождений в hagi/, scripts/; AuditLedger в коде есть, лемма — тождество инстанцирования |
-| Semantics/StateUnification tie/invariant | Semantics/StateUnification: 0 py hits; structural coherence |
-| Model/GDNTransfer | Submultiplicativity для GDNTransfer (primes/ALGORITHMS.md:835); GDNRAM есть, алгоритмического содержания у леммы нет |
-| Benchmarks/QuadraticEndToEnd qStep_loss_exact | Benchmarks/QuadraticEndToEnd qLoss/qGrad/qStep: only in.lean; toy benchmark on ℝ, no code |
+| Theory/MasterBudget budget_from_resource_ledger | Budget_from_resource_ledger — 0 вхождений; AuditLedger в коде есть, лемма — тождество |
+| Semantics/StateUnification tie/invariant | Semantics/StateUnification: 0 py hits; структурная когерентность |
+| Model/GDNTransfer | Субмультипликативность для GDNTransfer; GDNRAM есть, алгоритмического содержания нет |
+| Benchmarks/QuadraticEndToEnd qStep_loss_exact | Benchmarks/QuadraticEndToEnd: только в .lean; toy benchmark на ℝ, кода нет |
 | GrowthBridge growth_state_geometric_growth_probabilistic | Dynamics/GrowthBridge growth_state_geometric_growth_probabilistic: 0 py hits |
-| Semantics/FunctionalState | Semantics/FunctionalState/FunState: 0 py hits; record def |
-| Semantics/DerivedStateCoherence | Semantics/DerivedStateCoherence: 0 py hits; invariance lemma |
-| Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | Contracts/BatchCE* BudgetGuard/AlignmentBudget/BudgetedPareto: BudgetGuard (Hagi/Contracts/BatchCEBudgetGuard.lean, 465 строк) имеет носитель — optimal_lm.py::certified_step (см. batchCEBudgetGuard empty-batch guard, batchCEObjective_nonneg); Pareto/AlignmentBudget — 0 py hits, forms only |
-| CommitGate | CommitGate: code has only a doc URL ( transfer_eval 0 py hits; gate ⟺ win>cost lemma) |
-| DescentCore descent_drop | Носителя нет (descent_drop: 0 вхождений). формула §3.9 реализована без имени |
-| Liveness | Liveness: 0 py hits; liveness statement |
-| Probability/Azuma | Probability/Azuma: 0 py hits; Azuma-Hoeffding radius formula (hoeffding_radius matches classic) |
-| GPM A-GEM conditional | A-GEM — 0 вхождений в hagi/, scripts/; код делает GPM-проекцию на каждом шаге (строже); алгоритма в лемме нет |
-| Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | Model/* docstring unification, LabelSmoothing, NormAct: 0 py hits; doc-level items |
-| Numerics/SoftmaxFix ce_grad_sum_zero | Носителя нет (ce_grad_sum_zero: 0 вхождений). чистое свойство softmax: градиент CE суммируется в ноль при любых логитах |
-| SoftmaxFix ce_loss_margin | Носителя нет (ce_loss_margin: 0 вхождений). потолок маржи AdamW log(1/ε) = 18.4 не активен: измеренный CE старых доменов 2.6–2.8 нат (книга, old_ce) даёт маржу мягкой CE около 2.6 — равновесие затухания не достигается; отдельный прямой замер маржи не получен (пробник давал CE 22 — ошибка пробника, результат не использован) |
-| DirectionPacking Welch bound (welch_bound_core, welch_min_dimension, welch_capacity_full; TO-CODE 21w) | Носителя нет (welch_bound_core, welch_min_dimension, welch_capacity_full: 0 вхождений). только математика, формулы сверены с primes: d_min(M, μ) = ⌈M/(1 + (M−1)·μ²)⌉, μ_min = √((M−d)/(d(M−1))); триггер роста d ≥ (M+1)/(1 + M·μ²). В коде единственный сертификат на ключи GDN — gdn_nonexpansive (GDN_BETA_MAX·‖K1‖² ≤ 2), это нерасширительность, а не упаковка; измерителя когерентности ключей нет, применения нет — «до замера пользы не внедрять» (21w). Общая степень k не формализована |
-| Откат и состояние оптимизатора (21c: loop_potential_mono, rollback_restores) | Носителя нет (loop_potential_mono, rollback_restores: 0 вхождений). оптимизатор создаётся заново в каждом train_optimal (моменты не живут между приёмами) — восстанавливать нечего |
-| ρ в ветви удлинения шага (21n: rho_endpoint_max_valid; 21o: remainder_bound_of_deriv2_on; 21p; 21q) | Носителя нет (rho_endpoint_max_valid, remainder_bound_of_deriv2_on: 0 вхождений). ветвь удлинения правее η_cert как ШАГ не исполняется: при аргмине правее края шаг ставится в край скобки eta_cert (certified_step.argmin_beyond_cert — диагностика, расширение удвоением только оценивает аргмин); «шаг не длиннее η₀» (21q, вариант 1) — уже сделано. Измерять ρ в середине отрезка нечего — отрезка шага нет. Удлинение за сертификатом нулевого порядка — отдельная строка ArmijoAcceptance (21u) в разделе «измерено» |
-| Закон на всём домене / базисе и 2-адический запрос (21i: lawEquiv, query_eliminating, affine_law_basis_check; 21k: two_adic_fiber_card; 21l: классы операторов DSL) | Носителя нет (lawEquiv, query_eliminating, affine_law_basis_check: 0 вхождений). символьное ядро прежних поколений, рабочий цикл его не исполняет (в цикле — diagnosis → invent_multi → ProofCarryingANFLearner; ядро только импортируется через hagi/__init__). 21m это подтверждает: на снапшоте реестр законов пуст. По решению «символьная часть — убрать холостой ход» ядро в цикл не возвращается; при возврате потребуется: PROVEN только после проверки на всём домене (или на базисе для GF(2)-линейных операторов), таблица классов операторов DSL (expr_dsl не линеен над GF(2)), активный запрос в точке с нечётной разностью |
+| Semantics/FunctionalState | Semantics/FunctionalState/FunState: 0 py hits; определение записи |
+| Semantics/DerivedStateCoherence | Semantics/DerivedStateCoherence: 0 py hits; лемма инвариантности |
+| Contracts/BatchCE* BudgetGuard, Pareto, AlignmentBudget | BudgetGuard имеет носитель — optimal_lm.py::certified_step; AlignmentBudget/Pareto — нет |
+| CommitGate | CommitGate: в коде только doc URL; transfer_eval 0 py hits; gate ⟺ win > cost |
+| DescentCore descent_drop | Носителя нет (descent_drop: 0 вхождений); формула §3.9 реализована без имени |
+| Liveness | Liveness: 0 py hits; утверждение о живости |
+| Probability/Azuma | Probability/Azuma: 0 py hits; формула радиуса Азумы-Хёфдинга (совпадает с классической) |
+| GPM A-GEM conditional | A-GEM — 0 вхождений; код делает GPM-проекцию на каждом шаге (строже) |
+| Model/* объединённые докстринги, Probability фундаменты, LabelSmoothing/NormAct | Model/* docstring unification, LabelSmoothing, NormAct: 0 py hits; doc-level |
+| Numerics/SoftmaxFix ce_grad_sum_zero | Носителя нет (ce_grad_sum_zero: 0 вхождений); свойство softmax: градиент CE суммируется в ноль |
+| SoftmaxFix ce_loss_margin | Носителя нет (ce_loss_margin: 0 вхождений); потолок маржи log(1/ε) = 18.4 не активен (CE 2.6–2.8) |
+| DirectionPacking Welch bound (welch_bound_core, welch_min_dimension, welch_capacity_full; TO-CODE 21w) | Носителя нет (welch_bound_core…: 0 вхождений); только математика: d_min = ⌈M/(1 + (M−1)·μ²)⌉ |
+| Откат и состояние оптимизатора (21c: loop_potential_mono, rollback_restores) | Носителя нет (loop_potential_mono, rollback_restores: 0 вхождений); оптимизатор создаётся заново в каждом train_optimal |
+| ρ в ветви удлинения шага (21n: rho_endpoint_max_valid; 21o: remainder_bound_of_deriv2_on; 21p; 21q) | Носителя нет (rho_endpoint_max_valid…: 0 вхождений); ветвь удлинения правее η_cert не исполняется |
+| Закон на всём домене / базисе и 2-адический запрос (21i: lawEquiv, query_eliminating, affine_law_basis_check; 21k: two_adic_fiber_card; 21l: классы операторов DSL) | Носителя нет (lawEquiv, query_eliminating…: 0 вхождений); символьное ядро прежних поколений |
 | fixed-scale EF21 PIN: телеметрия zero-fraction | EF21-компрессор (фиксированный масштаб в CertifiedStepLM-моделях ) — код вне живого пут: рабочий цикл (HAGI_ARCH=optimal) его не исполняет, ядро только импортируется; символы ef21_scale_support / ef21_error_decomp удалены как мёртвые. Телеметрию zero_fraction добавлять некуда — шагов EF21 в цикле нет, доля шагов с zero_fraction > 0.5 равна 0 по построению. Остаток компрессора — атрибут _ef21_s в hagi/models/lm.py:223, 561 (ByteLM/RopeAttentionByteLM, вне живого пути); zero_fraction: 0 вхождений. |
 | Температуры доменов τ_i во взвешенном водоналивании ремонта (TO-CODE 21zm) | На данных живого журнала: 7560 записей отдачи ремонта (домен, прирост до, квота байтов, прирост после), из них 6611 с вредом > 0.05 и снижением. Медианный остаток post/pre = 0.114, у 10 % раундов остаток отрицательный (реплей вернул домен лучше исходного) — модель c_i·e^(−n/τ_i) не описывает режим: квота одного раунда почти всегда снимает вред целиком. Оценка τ = q / ln(pre/post): медиана 1157 байт, 10–90 %: 86–9409; но у одного домена между раундами τ различается в медианно 38.6 раза (203 домена с ≥ 3 замерами), согласовано (отношение < 2) лишь у 4.9 % — τ_i как свойство домена не наблюдается, взвешивать водоналивание не по чему. Существующее водоналивание с общим r* (теория 18) и калибровкой по отдаче (TO-CODE 52) остаётся |
 | §44 Байесовский floor: дискретные vs непрерывные параметры (Hagi/Probability/Optimality.lean) (Hagi/Probability/Optimality, OptimalityFamily.lean) | Теорема о minimax-риске линейных оценок (σ₀²σ²/(Tσ₀²+σ²), скорость 1/T) и о floor категориального параметра 1/(∣V∣(2∣V∣)^T). В коде нет пороговых фильтров редких классов (CurriculumMacro нет), категориальные головы (bypass t5/t3) наблюдений не отбрасывают. Бюджет шагов задаётся GROW_WARM_STEPS/эпохами, а не этой теоремой |
