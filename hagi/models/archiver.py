@@ -230,7 +230,7 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if eta is None:  # шаг не задан явно
         from hagi.models.optimal_lm import HEDGE_ETA  # шаг по умолчанию
-        eta = float(os.environ.get("HAGI_HEDGE_ETA", str(HEDGE_ETA)))  # по умолчанию 1/(2·HEDGE_CLIP)
+        eta = float(os.environ.get("HAGI_HEDGE_ETA", str(HEDGE_ETA)))  # P2-89/P2-93 ОТКАЧЕНО: несмещённый замер показал 0.05 лучше 0.35 в 18 из 20 срезов
     eta_q = min(65534, int(round(eta * 65535)))  # η квантованный — кодер и декодер используют одно значение
     pr = _make_predictor(model, eta)  # предиктор (CUDA-graph на GPU, иначе CPU-копия) — ОДИН путь с decompress
     eta_q = pr._eta_q  # η квантованный — кодер и декодер используют одно значение

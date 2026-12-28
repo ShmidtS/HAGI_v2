@@ -740,18 +740,19 @@ def test_hedge_floor_p2_88():
         assert float(w.min()) >= OL.HEDGE_FLOOR - 1e-12, float(w.min())  # ни один эксперт не умирает
 
 
-def test_hedge_eta_model_p2_89():
-    """P2-89: шаг Хеджа различается для предиктора с моделью и без неё.
+def test_hedge_eta_reverted_p2_89():
+    """P2-89 ОТКАЧЕНО: шаг Хеджа 0.35 был выбран по смещённой выборке (только хвосты доменов).
 
-    После правки нейронного пути (P2-84) шаг 0.05 для случая «модель есть» устарел:
-    η = 0.35 лучше на 22 из 23 доменов (медиана −0.00707 ната). Для символьного предиктора
-    (без модели) 0.05 остаётся оптимумом, поэтому HEDGE_ETA не трогается."""
+    Несмещённый замер (4 домена × 5 срезов внутри домена, 3000 байт): 0.35 хуже 0.05 в 18 из 20,
+    медиана +0.02134 ната. Шаг по умолчанию возвращён к HEDGE_ETA = 0.05 (как для символьного,
+    так и для предиктора с моделью)."""
     import hagi.models.optimal_lm as OL  # модуль модели
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
-    assert OL.HEDGE_ETA == 0.05, OL.HEDGE_ETA  # символьный случай — прежний оптимум
-    assert OL.HEDGE_ETA_MODEL == 0.35, OL.HEDGE_ETA_MODEL  # случай с моделью — переизмерен
-    assert MirrorHedgeStreamPredictor(None).eta == 0.05  # без модели — 0.05
-    assert MirrorHedgeStreamPredictor(None, eta=0.7).eta == 0.7  # явный η уважается
+    assert not hasattr(OL, "HEDGE_ETA_MODEL"), "HEDGE_ETA_MODEL удалён"  # отдельного шага для модели нет
+    assert OL.HEDGE_ETA == 0.05, OL.HEDGE_ETA  # шаг по умолчанию
+    assert MirrorHedgeStreamPredictor(None).eta == 0.05  # без модели
+    assert MirrorHedgeStreamPredictor(None, eta=0.35).eta == 0.35  # явный η уважается
+
 
 
 def test_sem_cap_p2_90():
@@ -805,7 +806,7 @@ def test_expert_constants_p2_92():
     import hagi.models.optimal_lm as OL  # модуль модели
     pr = OL.MirrorHedgeStreamPredictor(None)  # предиктор без модели
     assert pr.ppm_alpha_k == 0.2, pr.ppm_alpha_k  # сглаживание PPM переизмерено
-    assert pr.lzp_cmax == 0.99, pr.lzp_cmax  # потолок уверенности LZP переизмерен
+    assert pr.lzp_cmax == 0.94, pr.lzp_cmax  # потолок уверенности LZP оставлен (несмещённый замер не подтвердил 0.99)
     assert pr.lzp_c0 == 0.30 and pr.lzp_c1 == 0.08  # наклон и база не менялись
     assert pr.sem_temp == 0.02, pr.sem_temp  # температура соседей подтверждена
 
