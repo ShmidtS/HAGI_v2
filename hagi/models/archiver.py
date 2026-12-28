@@ -158,6 +158,25 @@ _CPU_CACHE: dict = {}  # кэш CPU-копий модели: отпечаток 
 _CPU_SRC: dict = {}  # id исходной модели -> отпечаток, по которому построена копия (перестраивать только при изменении весов)
 
 
+def _propagate_active(model, mc) -> None:
+    """P2-83: отпечаток весов не включает active_fiber/active_adapter, поэтому кэшированная CPU-копия
+    держала устаревшее значение (None со времени создания) — волокно домена не доходило до генерации."""
+    import copy as _copy  # копия
+    import torch as _t  # тензоры
+    _af = getattr(model, "active_fiber", None)  # активное волокно оригинала
+    if _af is None:  # волокна нет
+        mc.active_fiber = None  # тождество
+    else:  # волокно есть — копия на процессор (параметры на cuda несовместимы с CPU-копией модели)
+        _f = _copy.deepcopy(_af)  # отдельный объект
+        for _q in _f.params(): _q.data = _q.data.to("cpu")  # параметры волокна — на процессор
+        mc.active_fiber = _f  # волокно на копии
+    _ad = getattr(model, "active_adapter", None)  # активный адаптер оригинала
+    if _ad is None:  # адаптера нет
+        mc.active_adapter = None  # тождество
+    else:  # адаптер есть — кортеж (A, B, sc) с тензорами на устройстве оригинала
+        _A, _B, _sc = _ad  # распаковать
+        mc.active_adapter = (_t.as_tensor(_A, device="cpu"), _t.as_tensor(_B, device="cpu"), _sc)  # на процессор
+
 def _cpu_model(model):
     """CPU-копия модели для потокового шага (StreamState): на GPU шаг стоит 4.5 мс (launch overhead
     сотен мелких ядер на байт), на CPU — 0.77 мс; вычисления CPU детерминированы — архив одинаков
@@ -171,7 +190,9 @@ def _cpu_model(model):
         mc.__dict__.update({k: (v if isinstance(v, (types.ModuleType, dict, list, bytearray)) or type(v).__name__ == "StreamState" else copy.deepcopy(v)) for k, v in model.__dict__.items()})  # модули и таблицы (словари обхода — только чтение при предсказании) — по ссылке, тензоры — глубоко
         mc.device = "cpu"; mc.sync_device()  # все параметры на процессор
         _CPU_CACHE.clear(); _CPU_CACHE[fp] = (model, mc); _CPU_SRC[id(model)] = fp  # хранить одну копию
+        _propagate_active(model, mc)  # волокно/адаптер: deepcopy оставил бы параметры на cuda — перенести на процессор
         return mc  # новая копия
+    _propagate_active(model, cached[1])  # активное волокно и адаптер не входят в отпечаток весов — переносить на копию явно
     return cached[1]  # готовая копия
 
 

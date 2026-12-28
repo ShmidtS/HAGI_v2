@@ -2342,12 +2342,12 @@ class StreamState:
             lg = (m._head(h_out) @ m.emb.T) * m.out_scale + m.b_out  # логиты
             if m.use_bigram_logit_skip:  # скип
                 lg = lg + m.B_u[b] @ m.B_v  # по текущему байту
-            fib = getattr(m, "active_fiber", None)  # волокно домена
-            if fib is not None:  # задано
-                lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,))
             if m.bypass_boost != 0:  # включён  # точный обход включён — как в forward_seq (по последним 5 байтам истории)
                 lg = lg + m.bypass_apply(t.as_tensor(list(self.hist)[-BYPASS_L:], dtype=t.long, device=h_out.device)[None], t.zeros((1, min(len(self.hist), BYPASS_L), 256), device=h_out.device))[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция (1, 1, 256)
                 self.exact_answered = bool(getattr(m, "_bypass_last", 0)) if m.bypass_boost != 0 else False  # точный словарь ответил на этой позиции (MVP-7)
+            fib = getattr(m, "active_fiber", None)  # волокно домена
+            if fib is not None:  # задано
+                lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,)). P2-83: ПЕРЕНЕСЕНО ПОСЛЕ обхода — в logits волокно последнее, здесь было до обхода, и словари глушили его (Δp 1e-8 против 5e-3)
         self.n += 1  # счётчик шагов
         return lg  # логиты следующего байта
 
