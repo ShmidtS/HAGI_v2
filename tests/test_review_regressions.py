@@ -663,3 +663,15 @@ def test_muon_clip_does_not_leak_to_next_matrices() -> None:  # свойство
     assert opt.lr_clipped == 1  # клип сработал ровно на матрице 0
     assert steps[0] == 0.0  # матрица 0 урезана до нуля (c_eff/L̂ ≈ 0)
     assert steps[1] > 1e-3 and steps[2] > 1e-3  # матрицы 1 и 2 получили ПОЛНЫЙ шаг — клип не утёк
+
+def test_anchor_lone_harm_does_not_block() -> None:  # свойство 35 (P2-67)
+    """P2-67: одиночный доказанный дрейф от опоры приём НЕ блокирует (замысел ccb9a48: блокируют не меньше
+    WORST_MIN_HARM_DOMAINS доменов или катастрофа). Правка P2-46 вставила комментарий ПЕРЕД return, и возврат
+    оказался внутри комментария — гейт снова блокировал приём при одном пострадавшем домене."""
+    u, v_pre, v_post = _anchor_book({"ns_03": 3.0})  # ОДИН домен с большим вредом
+    hit, _drift, _nm = u._anchor_exceeds(v_post, v_pre)  # реальный гейт по опоре
+    assert u._anchor_lone is not None and u._anchor_lone[1] == "ns_03" and u._anchor_lone[0] > 0  # жертва записана, вред положителен
+    assert hit is False  # приём не блокируется одним доменом
+    u2, v_pre2, v_post2 = _anchor_book({"ns_03": 3.0, "ns_07": 3.0})  # ДВА домена с большим вредом
+    hit2, _d2, _n2 = u2._anchor_exceeds(v_post2, v_pre2)  # тот же гейт
+    assert hit2 is True  # два домена — блокируют
