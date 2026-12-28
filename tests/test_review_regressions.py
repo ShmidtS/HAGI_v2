@@ -852,6 +852,18 @@ def test_bypass_delta_p2_98():
     assert OL.BYPASS_T5_W == 0.98, OL.BYPASS_T5_W  # при новом δ вес остаётся оптимумом
 
 
+def test_bypass_l_min_p2_99():
+    """P2-99: порог голосов дальнего словаря 1 (было 3).
+
+    Несмещённые срезы (4 домена × 5 смещений по 3000 Б) и holdout: L_MIN 1 против 3 — медиана
+    ΔCE −0.01037 (19 из 20) и −0.01892 (18 из 20); архив 4000 Б меньше на 1–8 Б. Порог избыточен:
+    надёжность по n уже входит в цель через c(n) = δ^(1/n)."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import os as _os  # окружение
+    assert "HAGI_BYPASS_L_MIN" not in _os.environ or _os.environ["HAGI_BYPASS_L_MIN"] == "1"  # окружение не переопределяет умолчание
+    assert OL.BYPASS_L_MIN == 1, OL.BYPASS_L_MIN  # порог переизмерен
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
