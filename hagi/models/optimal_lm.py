@@ -824,12 +824,16 @@ class HagiOptimalLM:
         h_out = self._apply_adapter(h_out)  # адаптер домена
         h_last = h_out[:, -1, :]  # последняя позиция
         lg = (self._head(h_last) @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги
-        if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
-            lg = lg + self.bypass_apply(ctx[:, -BYPASS_L:], t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device))[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
-        if self.use_bigram_logit_skip:  # скип
+        if self.use_bigram_logit_skip:  # скип — ПЕРЕД обходом, как в forward_seq (иначе β* решается по базе без скипа)
             lg = lg + self.B_u[ctx[:, -1]] @ self.B_v  # по последнему байту
+        if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
+            _base = t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device)  # база окна
+            _base[:, -1] = lg  # P2-84: β* формулы обхода решается ПО ЛОГИТАМ позиции — нули давали неверную прибавку
+            lg = self.bypass_apply(ctx[:, -BYPASS_L:], _base)[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
         if getattr(self, "active_fiber", None) is not None:  # волокно домена
             lg = lg + self.active_fiber.logits_delta(h_out, ctx)[:, -1, :]  # добавка волокна на последней позиции
+        _mx = lg.max(dim=-1, keepdim=True).values  # максимум строки (клип относительный — как в forward_seq и step)
+        lg = _mx + (lg - _mx).clamp(min=-LOGIT_CLIP)  # потолок зазора: без него logits() давал зазор до 107 нат
         return lg  # логиты
 
     def logits_with(self, ctx: t.Tensor, At: t.Tensor, Bt: t.Tensor) -> t.Tensor:  # логиты с явной парой адаптера
@@ -2343,11 +2347,16 @@ class StreamState:
             if m.use_bigram_logit_skip:  # скип
                 lg = lg + m.B_u[b] @ m.B_v  # по текущему байту
             if m.bypass_boost != 0:  # включён  # точный обход включён — как в forward_seq (по последним 5 байтам истории)
-                lg = lg + m.bypass_apply(t.as_tensor(list(self.hist)[-BYPASS_L:], dtype=t.long, device=h_out.device)[None], t.zeros((1, min(len(self.hist), BYPASS_L), 256), device=h_out.device))[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция (1, 1, 256)
+                _n = min(len(self.hist), BYPASS_L)  # длина окна истории
+                _base = t.zeros((1, _n, 256), device=h_out.device)  # база окна
+                _base[0, -1] = lg  # P2-84: β* формулы обхода решается ПО ЛОГИТАМ позиции — нули давали неверную прибавку
+                lg = m.bypass_apply(t.as_tensor(list(self.hist)[-BYPASS_L:], dtype=t.long, device=h_out.device)[None], _base)[0, -1]  # прибавка словарей: история как окно (1, n), логит как позиция
                 self.exact_answered = bool(getattr(m, "_bypass_last", 0)) if m.bypass_boost != 0 else False  # точный словарь ответил на этой позиции (MVP-7)
             fib = getattr(m, "active_fiber", None)  # волокно домена
             if fib is not None:  # задано
                 lg = lg + fib.logits_delta(h_out[None], t.as_tensor([b], device=h_out.device))[0, 0]  # добавка волокна (h_out — (d,)). P2-83: ПЕРЕНЕСЕНО ПОСЛЕ обхода — в logits волокно последнее, здесь было до обхода, и словари глушили его (Δp 1e-8 против 5e-3)
+        _mx = lg.max()  # максимум строки (клип относительный — как в forward_seq)
+        lg = _mx + (lg - _mx).clamp(min=-LOGIT_CLIP)  # потолок зазора до максимума: без него поток давал зазор до 107 нат и CE на 0.21 ната хуже forward_seq
         self.n += 1  # счётчик шагов
         return lg  # логиты следующего байта
 
