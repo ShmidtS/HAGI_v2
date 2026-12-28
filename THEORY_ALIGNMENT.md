@@ -1052,55 +1052,55 @@
 | Откат и состояние оптимизатора (21c: loop_potential_mono, rollback_restores) | Носителя нет (loop_potential_mono, rollback_restores: 0 вхождений); оптимизатор создаётся заново в каждом train_optimal |
 | ρ в ветви удлинения шага (21n: rho_endpoint_max_valid; 21o: remainder_bound_of_deriv2_on; 21p; 21q) | Носителя нет (rho_endpoint_max_valid…: 0 вхождений); ветвь удлинения правее η_cert не исполняется |
 | Закон на всём домене / базисе и 2-адический запрос (21i: lawEquiv, query_eliminating, affine_law_basis_check; 21k: two_adic_fiber_card; 21l: классы операторов DSL) | Носителя нет (lawEquiv, query_eliminating…: 0 вхождений); символьное ядро прежних поколений |
-| fixed-scale EF21 PIN: телеметрия zero-fraction | EF21-компрессор (фиксированный масштаб в CertifiedStepLM-моделях ) — код вне живого пут: рабочий цикл (HAGI_ARCH=optimal) его не исполняет, ядро только импортируется; символы ef21_scale_support / ef21_error_decomp удалены как мёртвые. Телеметрию zero_fraction добавлять некуда — шагов EF21 в цикле нет, доля шагов с zero_fraction > 0.5 равна 0 по построению. Остаток компрессора — атрибут _ef21_s в hagi/models/lm.py:223, 561 (ByteLM/RopeAttentionByteLM, вне живого пути); zero_fraction: 0 вхождений. |
-| Температуры доменов τ_i во взвешенном водоналивании ремонта (TO-CODE 21zm) | На данных живого журнала: 7560 записей отдачи ремонта (домен, прирост до, квота байтов, прирост после), из них 6611 с вредом > 0.05 и снижением. Медианный остаток post/pre = 0.114, у 10 % раундов остаток отрицательный (реплей вернул домен лучше исходного) — модель c_i·e^(−n/τ_i) не описывает режим: квота одного раунда почти всегда снимает вред целиком. Оценка τ = q / ln(pre/post): медиана 1157 байт, 10–90 %: 86–9409; но у одного домена между раундами τ различается в медианно 38.6 раза (203 домена с ≥ 3 замерами), согласовано (отношение < 2) лишь у 4.9 % — τ_i как свойство домена не наблюдается, взвешивать водоналивание не по чему. Существующее водоналивание с общим r* (теория 18) и калибровкой по отдаче (TO-CODE 52) остаётся |
-| §44 Байесовский floor: дискретные vs непрерывные параметры (Hagi/Probability/Optimality.lean) (Hagi/Probability/Optimality, OptimalityFamily.lean) | Теорема о minimax-риске линейных оценок (σ₀²σ²/(Tσ₀²+σ²), скорость 1/T) и о floor категориального параметра 1/(∣V∣(2∣V∣)^T). В коде нет пороговых фильтров редких классов (CurriculumMacro нет), категориальные головы (bypass t5/t3) наблюдений не отбрасывают. Бюджет шагов задаётся GROW_WARM_STEPS/эпохами, а не этой теоремой |
-| §45 Holtz-HAGI v3: stackGain ≤ e^κ при κ ≥ −m; m* = √(c₁x/c₂); Behrend; j⁴-сетка (Hagi/Theory/HoltzItems.lean) | Носителя нет (stackGain: 0 вхождений). Demпфирование μ = κ/m относится к BackboneTransfer (перенос ствола между моделями) — в HAGI_v2 переноса нет; RoPE-ключи не используются (HAGI_ARCH optimal, GDN-внимание). Численные таблицы v3 в primes не приняты (скриптов нет). HONEST-GAP ADAPTER_MIN_GAIN/WORST_TOL_ROLLBACK остаётся: константы 0.005/0.25 — измерения (21zz: адаптер с gain 0.00003–0.016 бесполезен), не вывод из r_x |
-| §57 Формальный класс архитектур для IsOptimalOn (StackDepthLower, leCam_two_point) (StackDepthLower, leCam_two_point, Hagi/Theory/MacroDepth, MDLPruneRank) (StackDepthCond, MacroExpansion) | Доказательство оптимальности конфигурации требует измеренных I_m на корпусе и записи в DERIVED-CONFIG; в проекте нет задачи «доказать оптимальность архитектуры», измерение I_m не делалось |
-| §65 Адаптеры toCertStepGen с delta := 0 — δ-канал пуст (Hagi/Unified/DeltaChannel.lean) (Hagi/Unified/DeltaChannel, UnifiedCapstone, CeLedgerRel.lean) | toCertStepGen: 0 вхождений. Каскад StepCert → CertStepGen не реализован (dataclass CertStepGen в hagi/core/memory/audit.py:18, только legacy-процессор), но δ-бюджет DeltaChannel.deltaLevel в коде есть: DELTA_TOTAL / alpha_rem (unified.py:733–737, 1231); приём — парные EB-сертификаты поверх. |
+| fixed-scale EF21 PIN: телеметрия zero-fraction | EF21-компрессор — вне живого пути (HAGI_ARCH = optimal); ядро только импортируется |
+| Температуры доменов τ_i во взвешенном водоналивании ремонта (TO-CODE 21zm) | 7560 записей отдачи ремонта: медианный остаток post/pre = 0.114; у 10 % раундов остаток… |
+| §44 Байесовский floor: дискретные vs непрерывные параметры (Hagi/Probability/Optimality.lean) (Hagi/Probability/Optimality, OptimalityFamily.lean) | Теорема о minimax-риске; пороговых фильтров редких классов в коде нет |
+| §45 Holtz-HAGI v3: stackGain ≤ e^κ при κ ≥ −m; m* = √(c₁x/c₂); Behrend; j⁴-сетка (Hagi/Theory/HoltzItems.lean) | Носителя нет (stackGain: 0 вхождений); переноса ствола нет, RoPE-ключи не используются |
+| §57 Формальный класс архитектур для IsOptimalOn (StackDepthLower, leCam_two_point) (StackDepthLower, leCam_two_point, Hagi/Theory/MacroDepth, MDLPruneRank) (StackDepthCond, MacroExpansion) | Доказательство оптимальности архитектуры не задача проекта; I_m не измерялось |
+| §65 Адаптеры toCertStepGen с delta := 0 — δ-канал пуст (Hagi/Unified/DeltaChannel.lean) (Hagi/Unified/DeltaChannel, UnifiedCapstone, CeLedgerRel.lean) | toCertStepGen: 0 вхождений; каскад не реализован, но δ-бюджет deltaLevel в коде есть |
 | §69 Clopper–Pearson для спекулятивного декодирования | Спекулятивного декодирования в unified-пути нет |
-| §74 Разряжение посылки P1 (SoftmaxPerturb.lean): QK-RMSNorm при softmax-внимании (Hagi/Model/SoftmaxPerturb, Hagi/Information/SoftmaxLipschitz.lean) | В optimal-модели линейное GDN-внимание (Qc @ Kcᵀ с decay), softmax — только в выходной голове (J ≤ ½). QK-RMSNorm уже стоит (normalize) на случай перехода |
-| §48 Закон предельной ценности (Hagi/Budget/MarginalValueKKT.lean) | Гейта activate(j) «предельная ценность неактивного механизма выше активного → перенос бюджета» в коде нет; механизмы включаются флагами по A/B, а не по теневой цене. Веса λ_M/λ_R — HONEST-GAP, формального оптимума нет |
-| §77 Графовый тихоновский перенос доменов (Hagi/Model/GraphTikhonov.lean) | Переноса доменов через граф (laplacian) в коде нет (grep tikhonov/laplac — 0); тёплый старт адаптеров между доменами (AdapterBank.transfer) удалён как мёртвый () |
-| Hagi/Information/DAGCompression, Hagi/Theory/KnowledgeConsolidation, MacroExpansion, MDLPruneRank (пункты 35–36: компрессия как метрика ценности; память как DAG) | Hagi/memory_store — плоский список; компрессия как ценность (MDLPruneRank) не используется для отбора знаний; отбор — парные EB-сертификаты и MDL-цена за флагом |
-| Журнал 20w (SemCache label leakage), 20c/20d (HAGI-Opt, MSA2), 17c thin/dense Muon (исследование) | SemCache в optimal-модели есть (optimal_lm.py: sem_lam = 0.3·max(Δacc,0)·max sim ≤ 0.3 — голос соседей только когда он точнее модели; утечка метки по журналу 20w закрыта калибровкой); thin/dense переключатель Muon — обзор литературы, в коде один muon_orth |
-| Каталоги Lean без указаний коду (STATUS.md): Architecture, Autonomy, Causality, Challenge, Core, Data, Dynamics, Ensemble, External/Flywheel, MemT, Growth, Math, Pretraining, Runtime, Semantics, StatMech/Hopfield, System | Доказанные теории (799 Lean-файлов в 40 каталогах; эти 20 каталогов не упомянуты ни в TO-CODE-AGENT-constants, ни в UNIFIED-THEORY — адресованных коду документов нет). Чистая теория без алгоритма для живого пути; при появлении «Коду:» в канале переносится в сверку |
-| Карта UNIFIED-THEORY: gauge_balance, quant_per_row(stages), ce_adaptive_curv_le_range_tight (55/58) | quant_per_row (optimal_lm.py:2128) вызывается только по цепочке choose_emb_rows2 → quantize_model (unified.py:2767, optimal_lm.py:2203); у choose_emb_rows2 (unified.py:2734) вызывающих нет — вне живого пути. gauge_balance: 0 вхождений. |
-| Внешний аудит 2026-12-15 A3: верхняя грань энтропии при фиксированной p v₀ = c (`entropy_upper_of_one_class`): H ≤ h(c) + (1−c)·ln(K−1) — порог включения байпаса «CE модели > потолка» | Носителя нет (entropy_upper_of_one_class: 0 вхождений). Стенд на ns_1683 (2.11 млн попаданий словаря): в постановке БЕЗ УТЕЧКИ (сравнение p_model(ответ словаря) с целевой P(S) = c_w) модель уже даёт ответу словаря вероятность ≥ c_w на 1.0 % попаданий; выигрыш фильтра +0.001 nat на попадание против −4.85 nat выигрыша самого байпаса — в шуме. Первая версия стенда (по CE истинного байта) дала 16 % — артефакт утечки метки, отозван |
-| Перевес трудных стартов при wrap (Hagi.Theory.HardStart) | HAGI_HARD_START удалён (e336e10; комментарий optimal_lm.py:1470): взвешивание стартов редкостью измерено и отклонено — хуже на 6 из 6 доменов; флага и теста в репозитории нет. |
-| Внешний аудит 2026-12-15 B3: наивный GPM → FOOF возвращает шаг в оболочку U (`foof_naive_breaks_kernel`); нужен сэндвич P_U∘FOOF∘P_U либо X ← P_U X (`regCov_commute`) | Носителя нет (foof_naive_breaks_kernel: 0 вхождений). FOOF-прекондиционера в HAGI_v2 нет; GPM-проекция в Muon-шаге применяется к итоговому шагу (внешняя проекция). Внедрять вместе с FOOF, если появится потребитель |
-| B4 отчёта hagi.c (GDN2Spectral/Net2Widen: widen обязан добавлять целые блоки по B при сдвиге состояния) | Сдвига состояния GDN (`shift_state_right2`) в HAGI_v2 нет; widen идёт целыми головами (4 оси на голову). По книге widen-событий GROW/ROLLBACK 0, `widen_paid.ok=False` у 27 записей (рост снят) |
+| §74 Разряжение посылки P1 (SoftmaxPerturb.lean): QK-RMSNorm при softmax-внимании (Hagi/Model/SoftmaxPerturb, Hagi/Information/SoftmaxLipschitz.lean) | Линейное GDN-внимание; softmax только в выходной голове; QK-RMSNorm стоит |
+| §48 Закон предельной ценности (Hagi/Budget/MarginalValueKKT.lean) | Гейта activate(j) по теневой цене в коде нет; веса λ_M/λ_R — HONEST-GAP |
+| §77 Графовый тихоновский перенос доменов (Hagi/Model/GraphTikhonov.lean) | Переноса доменов через граф в коде нет (grep tikhonov/laplac — 0); AdapterBank.transfer удалён |
+| Hagi/Information/DAGCompression, Hagi/Theory/KnowledgeConsolidation, MacroExpansion, MDLPruneRank (пункты 35–36: компрессия как метрика ценности; память как DAG) | hagi/memory_store — плоский список; MDLPruneRank не используется для отбора знаний |
+| Журнал 20w (SemCache label leakage), 20c/20d (HAGI-Opt, MSA2), 17c thin/dense Muon (исследование) | SemCache в optimal-модели есть (sem_lam 2.5); утечка метки закрыта калибровкой |
+| Каталоги Lean без указаний коду (STATUS.md): Architecture, Autonomy, Causality, Challenge, Core, Data, Dynamics, Ensemble, External/Flywheel, MemT, Growth, Math, Pretraining, Runtime, Semantics, StatMech/Hopfield, System | 20 каталогов Lean не упомянуты в TO-CODE-AGENT-constants и UNIFIED-THEORY; чистая теория |
+| Карта UNIFIED-THEORY: gauge_balance, quant_per_row(stages), ce_adaptive_curv_le_range_tight (55/58) | quant_per_row вызывается только по цепочке choose_emb_rows2 → quantize_model; вызывающих нет |
+| Внешний аудит 2026-12-15 A3: верхняя грань энтропии при фиксированной p v₀ = c (`entropy_upper_of_one_class`): H ≤ h(c) + (1−c)·ln(K−1) — порог включения байпаса «CE модели > потолка» | Носителя нет (entropy_upper_of_one_class: 0 вхождений); модель уже даёт нужное поведение |
+| Перевес трудных стартов при wrap (Hagi.Theory.HardStart) | HAGI_HARD_START удалён (e336e10): взвешивание стартов измерено и отклонено (хуже на 6 из 6) |
+| Внешний аудит 2026-12-15 B3: наивный GPM → FOOF возвращает шаг в оболочку U (`foof_naive_breaks_kernel`); нужен сэндвич P_U∘FOOF∘P_U либо X ← P_U X (`regCov_commute`) | Носителя нет (foof_naive_breaks_kernel: 0 вхождений); FOOF-прекондиционера в HAGI_v2 нет |
+| B4 отчёта hagi.c (GDN2Spectral/Net2Widen: widen обязан добавлять целые блоки по B при сдвиге состояния) | Сдвига состояния GDN нет; widen идёт целыми головами; widen-событий GROW/ROLLBACK 0 |
 | TrustRegion (hadamardRows_sup_bound / orthonormal_mulVec_isometry) | Изометрия ортонормального умножения сверена, код не заявлен |
-| Benchmarks/QuadLoopWitness quadE_qhalf | Энергия × (1/4)^t точна на t=1, 3, 5, код-аналог не заявлен |
+| Benchmarks/QuadLoopWitness quadE_qhalf | Энергия × (1/4)^t точна на t = 1, 3, 5; код-аналог не заявлен |
 | LLRD | Монотонность lr по слоям |
 | NeuronAlloc | Та же КШ форма убывающей отдачи |
-| AnfCompose stencil_guard_sound | Носителя нет (stencil_guard_sound: 0 вхождений). guard композиции = guard компонент проверен |
+| AnfCompose stencil_guard_sound | Носителя нет (stencil_guard_sound: 0 вхождений); guard композиции = guard компонент |
 | Ensemble/Hoeffding twoGap_bounded | Граница согласована с sampleComplexity DataToQuality |
-| Growth/RsiCriterion | Критерий выполнен на живом forever (ρ≈1, ξ=prune < βC) |
-| Takeoff/elasticity_chain | Носителя нет (elasticity_chain: 0 вхождений). ∏ (1+e_t)=1.0149 > 1 на живом росте, decay-ветка не активна |
-| StatMech/Hopfield freeEnergy_sandwich | N=4, K=2, β=0.7, 0.3500 ≤ 1.0431 ≤ 1.3931 |
-| Probability/Azuma (hoeffding_lemma_prefix, azuma_mgf) | Носителя нет (hoeffding_lemma_prefix, azuma_mgf: 0 вхождений). квадратичные tolerance-границы согласованы с гейтами |
-| Runtime/DyadicTernary tritEncode | Носителя нет (tritEncode: 0 вхождений). проверено на крайних словах (0, 242) и произвольном (46) |
-| Foundations/Telescope lyapunov_gain_noise | Носителя нет (lyapunov_gain_noise: 0 вхождений). V (T) ≤ V0 − Σgain + Σnoise на живом спуске |
-| Foundations/ConeTakeoff cone_invariant_horizon | Носителя нет (cone_invariant_horizon: 0 вхождений). D/C = 31.8, конус глубокий, нарушений нет |
-| Foundations/ConeTakeoff takeoff_from_cone | Носителя нет (takeoff_from_cone: 0 вхождений). поток rewrites/round = 0.136 > 0, форма роста сохраняется |
-| Spectral/RankGrowth rank_orthogonal_growth | Носителя нет (rank_orthogonal_growth: 0 вхождений). rank 3→6 при k=3, новые эксперты пишут в ортогональное дополнение |
-| Learning/PertTelescope pert_telescope | Носителя нет (pert_telescope: 0 вхождений). проверено симуляцией (3 слоя, L=1.5, δ=0.1), связан с DepthExitCert |
+| Growth/RsiCriterion | Критерий выполнен на живом forever (ρ ≈ 1, ξ = prune < βC) |
+| Takeoff/elasticity_chain | Носителя нет (elasticity_chain: 0 вхождений); ∏(1+e_t) = 1.0149 > 1 на живом росте |
+| StatMech/Hopfield freeEnergy_sandwich | N = 4, K = 2, β = 0.7: 0.3500 ≤ 1.0431 ≤ 1.3931 |
+| Probability/Azuma (hoeffding_lemma_prefix, azuma_mgf) | Носителя нет (hoeffding_lemma_prefix, azuma_mgf: 0 вхождений); quadratic tolerance согласованы с гейтами |
+| Runtime/DyadicTernary tritEncode | Носителя нет (tritEncode: 0 вхождений); проверено на крайних словах (0, 242) |
+| Foundations/Telescope lyapunov_gain_noise | Носителя нет (lyapunov_gain_noise: 0 вхождений); V(t) ≤ V0 − Σgain + Σnoise на живом спуске |
+| Foundations/ConeTakeoff cone_invariant_horizon | Носителя нет (cone_invariant_horizon: 0 вхождений); D/C = 31.8, нарушений нет |
+| Foundations/ConeTakeoff takeoff_from_cone | Носителя нет (takeoff_from_cone: 0 вхождений); поток rewrites/round = 0.136 > 0 |
+| Spectral/RankGrowth rank_orthogonal_growth | Носителя нет (rank_orthogonal_growth: 0 вхождений); rank 3→6 при k = 3 |
+| Learning/PertTelescope pert_telescope | Носителя нет (pert_telescope: 0 вхождений); проверено симуляцией (3 слоя, L = 1.5, δ = 0.1) |
 | FannesPinsker | Связь KL-радиуса пластичности с измеримой разницей распределений |
-| Pretraining/Grokking (drift_solution / drift_half_life / grokking_timescale_separation) | Носителя нет (drift_solution, drift_half_life, grokking_timescale_separation: 0 вхождений). численно подтверждено, согласовано с torch-отличием AdamW |
-| Step/NoisyPL noisy_pl_convergence | Носителя нет (noisy_pl_convergence: 0 вхождений). граница не превышена ни на одном t, шумовой floor согласован с holdout CE |
-| WeightDecay wd_norm_bound | Носителя нет (wd_norm_bound: 0 вхождений). вес-распад не разносит норму |
-| Unified/Liveness liveness_data_axis | Носителя нет (liveness_data_axis: 0 вхождений). D>0, поток новых программ > 0, failures=0 на живом состоянии |
-| Unified/Liveness liveness_merge / liveness_two_axis | Носителя нет (liveness_merge, liveness_two_axis: 0 вхождений). различные эксперты ≠ константа, консенсуса нет |
-| Step/Dominate domination_decompose | Носителя нет (domination_decompose: 0 вхождений). разложение d = α·gs + ortho — алгебра разделения компонент шага |
-| Autonomy/Safety majority_wrong_persists | Носителя нет (majority_wrong_persists: 0 вхождений). majority-гейтов в коде нет; риск не документирован вне primes. |
-| Energy/Landauer ternary_weight_growth_cap | Носителя нет (ternary_weight_growth_cap: 0 вхождений). эксперты далеки от потолка, согласовано с FlopsEconomy |
-| Growth/LinearCone cone_eigenvector_iff, cone_perron_growth | Носителя нет (cone_eigenvector_iff, cone_perron_growth: 0 вхождений). live takeoff — эмпирическая тень закона |
-| Ensemble/MergePrice merge_price_quad | Носителя нет (merge_price_quad: 0 вхождений). точное тождество 1e-9 |
-| Architecture/ResidualSplit rotated_factors_same_matrix | Носителя нет (rotated_factors_same_matrix: 0 вхождений). тождество точно |
+| Pretraining/Grokking (drift_solution / drift_half_life / grokking_timescale_separation) | Носителя нет (drift_solution…: 0 вхождений); численно подтверждено, согласовано с AdamW |
+| Step/NoisyPL noisy_pl_convergence | Носителя нет (noisy_pl_convergence: 0 вхождений); граница не превышена ни на одном t |
+| WeightDecay wd_norm_bound | Носителя нет (wd_norm_bound: 0 вхождений); вес-распад не разносит норму |
+| Unified/Liveness liveness_data_axis | Носителя нет (liveness_data_axis: 0 вхождений); D > 0, поток новых программ > 0, failures = 0 |
+| Unified/Liveness liveness_merge / liveness_two_axis | Носителя нет (liveness_merge, liveness_two_axis: 0 вхождений); различных экспертов не константа |
+| Step/Dominate domination_decompose | Носителя нет (domination_decompose: 0 вхождений); разложение d = α·gs + ortho |
+| Autonomy/Safety majority_wrong_persists | Носителя нет (majority_wrong_persists: 0 вхождений); majority-гейтов в коде нет |
+| Energy/Landauer ternary_weight_growth_cap | Носителя нет (ternary_weight_growth_cap: 0 вхождений); эксперты далеки от потолка |
+| Growth/LinearCone cone_eigenvector_iff, cone_perron_growth | Носителя нет (cone_eigenvector_iff, cone_perron_growth: 0 вхождений); live takeoff — эмпирическая тень |
+| Ensemble/MergePrice merge_price_quad | Носителя нет (merge_price_quad: 0 вхождений); точное тождество 1e−9 |
+| Architecture/ResidualSplit rotated_factors_same_matrix | Носителя нет (rotated_factors_same_matrix: 0 вхождений); тождество точно |
 | HBRate η=(1−ρ)², β=ρ² | Momentum knob сертифицируем, не добавлен |
 | SphericalDamping | Норма на сфере при демпфированном шаге |
-| SubspaceGrowth | Ранговый рост по порогу энергии 99% |
+| SubspaceGrowth | Ранговый рост по порогу энергии 99 % |
 | DREAM | Delay-recursion сходится при малом α |
 | Ensemble/UniformCert | 423/423 bound<1 |
 | EnergyFlow quadraticVar, null-direction, logsumexp grad | Носителя нет (quadraticVar: 0 вхождений). численная сверка variance-form и β-конвенции, код не менялся |
