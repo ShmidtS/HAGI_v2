@@ -902,56 +902,56 @@
 | ResidualSplit naive_latent_merge_kills_flipped | Носителя нет (naive_latent_merge_kills_flipped: 0 вхождений); слияния факторов на живом пути нет |
 | Ensemble/GapLaw pair identity | Ensemble/GapLaw не инстанцирован; «pair identity» — тождество без алгоритма |
 | GapLaw cosh-переформа | GapLaw cosh-переформа — открытый вопрос теории, не код |
-| FOOF normal_eq | Носителя нет (normal_eq: 0 вхождений). FOOF normal_eq — точное уравнение наименьших квадратов, чистая лемма без алгоритма; ridge-решатели живого ядра утверждение не проверяют и не нуждаются в нём |
-| FOOFUnique | FOOFUnique — единственность оптимума при λ>0, чистая лемма без алгоритма |
-| «Надя»: BitAlloc-QAT (1.6 бита) | BitAlloc-QAT 1.6 бита («Надя») — QAT-экспорт вне живого пути обучения; таблица уже содержит «не применимо: NadyaOptimal — носители чужих компонентов» |
-| MirrorHedge mirrorStep/router_regret_bound, SoftRouterMix (смесь адаптеров) | Носителя нет (mirrorStep, router_regret_bound: 0 вхождений). MirrorHedge mirrorStep/SoftRouterMix (смесь адаптеров) требует метрики близости доменов, которой нет (bank.get нового домена = тождество); объект отсутствует |
-| Momentum.lean step_bracket/bracket_bisect, SphericalDamping angular_damping_window | Носителя нет (step_bracket, bracket_bisect, angular_damping_window: 0 вхождений). Momentum.lean step_bracket и bracket_bisect, SphericalDamping angular_damping_window — леммы о шаге момента; в HybridMuonAdamW.step шаг по скобке не проверяется, объекта сферического демпфирования на живом пути нет, алгоритма нет |
-| PLConvergence.lean (η ≤ 1/(2L), горизонт μ/L) | PLConvergence (η <= 1/(2L), горизонт μ/L): μ и L для трансформера не известны, проверки условия Поляка-Лоясевича в коде нет — лемма без алгоритма |
-| TO-CODE 19a/19c энергетический гомеостаз (atp) | Энергетический гомеостаз atp (19a/19c): контура энергии нет (TO-CODE 19w: «19a отсутствует») |
-| ExpKKT / InterferenceKKT | ExpKKT/InterferenceKKT: S_i не измеряется, матрицы интерференции на живом пути нет |
-| RademacherQuadratic, quadForm_var_exact, TraceEstimateCert (след гессиана) | RademacherQuadratic/Hessian trace (TO-CODE 21h): инструмент оценки кривизны, потребность не измерена, алгоритма для живого пути нет |
-| Insight.experience_cycle_bound | Носителя нет (experience_cycle_bound: 0 вхождений). Лемма Ляпунова о бюджете цикла: алгоритма нет; операционная запись цикла есть (Psi5Tracker, только запись, решений не меняет) |
-| TTTStability.ttt_bibo | Носителя нет (ttt_bibo: 0 вхождений). TTTStability: модуля TTT (test-time training) на живом пути нет; утверждение /W/<=1 — тест-проверка, не алгоритм обучения |
-| CanaryRamp linearRamp | Носителя нет (linearRamp: 0 вхождений). CanaryRamp linearRamp — рампа доли canary-выката; объекта поэтапного выката доли на живом пути нет (ADAPTER_STEPS — прогрев адаптера, не рампа доли) |
-| Dynamics/ProductiveTransition.lean:208 BudgetAlive / guarantee_horizon_bound | Носителя нет (guarantee_horizon_bound: 0 вхождений). BudgetAlive/guarantee_horizon_bound: объекта горизонта BudgetAlive на живом пути нет; лемма без алгоритма (рабочий планировщик — _replay_quotas + best_feasible_plan) |
-| Dynamics/ProxyGap budget_consumed | Budget_consumed («бюджет только растёт»): в коде счётчика нет, и по книге посылка не воспроизводится — alpha_rem не возрастает лишь в 203 из 541 соседних пар (сбросы); лемма без алгоритма |
-| Generalization/ModeState generalization_safe_step / hagiPotential | Носителя нет (generalization_safe_step, hagiPotential: 0 вхождений). Generalization/ModeState safe_step/hagiPotential — паттерн Ляпунова; Psi5Tracker только записывает (решений не меняет), именованного объекта нет и алгоритма нет |
-| HRCN cross_talk_zero | Носителя нет (cross_talk_zero: 0 вхождений; теорема — hrcn_cross_talk_zero, Learning/HRCN.lean:54). |
-| Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | Носителя нет (noisy_pareto_select: 0 вхождений). ParetoController (dirTau_char/noisy_pareto_select): контроллера Парето на живом пути нет; распределитель нескольких целей уже работает (_replay_quotas + best_feasible_plan). Замера потребности нет |
-| CertifiedLoopKernel legacy_obj_anti | Носителя нет (legacy_obj_anti: 0 вхождений). legacy_obj_anti (measured != legacy objective): запись в книге есть (psi5: in_theorem False в 143 из 249 записей), решений она не меняет; именованный assert — тест, не алгоритм |
-| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | Носителя в коде нет; теоремы есть в primes: Research/SeedOnly.lean:39 cycle_decay_mono, :185 seed_only_grow_stop. |
-| BatchRangeBF16Cert | autocast bf16 нет, в стволе счёт float32; объект BF16 есть только как гард в GPM — hagi/core/neural/neural.py::bf16_nearest_float (neural.py:32), use_bf16_guard (neural.py:54, 115): проверка, что округление BF16 не съедает убывание EF21-Muon. |
-| EC group law (N*G=O) | EC group law: «group law» 0 попаданий в primes, EC-модуля в коде нет |
-| Architecture/CascadeLeak cascade_leak_bound | Носителя нет (cascade_leak_bound: 0 вхождений). CascadeLeak (граница утечки через каскад): сертифицируется шаг (certified_step: C = R^2/8 + 2ρD^2), композиции радиусов по блокам нет; польза не измерялась, готового алгоритма нет |
-| Capacity router K ≤ 2^B | Capacity router K <= 2^B: AdapterBank — не маршрутизатор с B-битным адресом, B на живом пути не определено; проверять нечего |
-| Cert/Adapters risk-polarity | Risk-polarity (Cert/Adapters): полярность риска уже обеспечена знаком парной разности в safe_head_step и paired_gain; отдельный тест знака — не алгоритм обучения |
-| ProxyGap budget monotone | ProxyGap budget monotone: имени ProxyGap нет ни в коде, ни в primes; посылка не воспроизводится книгой (alpha_rem не возрастает лишь в 203 из 541 пар) |
-| AdaGrad accumulator monotone | AdaGrad в коде нет; лемма о монотонности аккумулятора не даёт алгоритма, а горизонт приёма короткий (60 шагов), аналог с заниженным вторым моментом измерен как вредный (β2-прогрев Ma-Yarats 2.909 против 2.249, TO-CODE l.609) |
-| EF21Quantizer scaling instance | EF21Quantizer scaling instance — лемма об экземпляре квантователя с масштабом; компрессор EF21 ядра жив, но потребителя масштабируемого экземпляра на пути ствола нет, алгоритма нет |
-| InexactContraction | InexactContraction: итерации с квантованными шагами и правила остановки tau > eps/(1−q) в коде нет — лемма без объекта |
-| Lion ‖sign step‖ = η√d | Lion: норма шага по знаку = η√d — чистая лемма о норме без алгоритма (сам Lion — строки 13/20) |
-| RobbinsMonro | Роббинс—Монро: живое расписание — прогрев, затем линейный/косинусный спад на конечном горизонте шагов (set_lr_scale,; условия для бесконечного горизонта стохастической аппроксимации к нему не относятся) |
-| MomentumHB | MomentumHB: анализ корней Heavy-Ball при D<0 — лемма; Heavy-Ball в коде нет (момент b1=0.9 с коррекцией смещения), алгоритма для живого пути нет |
-| PLConvergence | PLConvergence: μ и L трансформера не известны (строка 41), проверки условия ПЛ в коде нет |
-| Growth/GainRenewal gain_renewal_floor_pos | Носителя нет (gain_renewal_floor_pos: 0 вхождений). gain_renewal_floor_pos: объекта relief/обновления выигрыша на живом пути нет; Ψ₅ — только запись |
-| GainRenewal closed form | GainRenewal closed form: замкнутой формы relief в коде нет, объекта нет; чистая формула без потребителя |
-| GainRenewal bounded_frontier | Носителя нет (bounded_frontier: 0 вхождений). GainRenewal bounded_frontier (потолок γ·D̄/α): объекта frontier-потолка нет; ADMIT_MEM_COST — цена, не потолок. Аналогичная априорная граница в гейте роста измерена без эффекта (21a, строка 46) |
-| GammaDeficit γ_min=αC*/D̄ | GammaDeficit γ_min = αC*/D̄: величины C* и D̄ в коде не определены, потребителя порога нет — формула без объекта |
-| FullPipeline.lean | FullPipeline (TRAIN→EF21→TERN→GROW→MERGE→STOP): сквозного объекта-пайплайна в коде нет; EF21 и тернарное квантование есть в ядре, MERGE в приёме — сливание байтов доменов, STOP отсутствует по построению. Теорема о несуществующем объекте |
-| v2 full_pipeline_sound, stop_never_commits | Носителя нет (full_pipeline_sound, stop_never_commits: 0 вхождений). full_pipeline_sound/stop_never_commits/delta_per_phase — утверждения о FullPipeline, которого нет в коде (строка 93) |
-| Аудит мёртвого кода | Аудит мёртвого кода: правило процесса (statement-level node / module entry point), не пункт теории алгоритма; есть |
-| TO-CODE 19p c_block | Символ в коде есть, вне живого пути ingest: c_block → unified.py; 19p c_block: константы цены блока в коде нет (только счётчик c_blocks); RepairLoop.loop_growth_le_fuel — лемма о топливе цикла ремонта без алгоритма |
-| CortexFiber fiberPythagoras | Носителя нет (fiberPythagoras: 0 вхождений). CortexFiber — низкоранговый остаток SiLU(h·A_h)·B_h без ортонормирования; теорема Пифагора (ортонормальные U,V, нулевой перекрёстный член) к этому объекту не применима, энергии волокно не раскладывает |
-| CortexFiber IsOrthoCol | IsOrthoCol для CortexFiber: волокно не ортонормируется (нет QR и UᵀU=I); проверка ортонормальности на живом пути относится к базисам GPM (через update_gpm_bases), другой объект |
-| ComputeToQuality (+ work model) | ComputeToQuality (+ модель работы): Unified.memory — синглтон SemanticMemory, текстовое хранилище; обучения до eps, адаптивного батча и деградации по размеру библиотеки нет |
-| Foundations/GrowthBand | GrowthBand: потолка роста нет по умолчанию (GROW_BLOCKS=0 — без потолка, полосы роста как объекта нет; рост ограничен только гейтом допуска в _maybe_grow/_maybe_widen) |
-| FactorizedMerge merge_core_residual_identity | Носителя нет (merge_core_residual_identity: 0 вхождений). FactorizedMerge merge_core_residual_identity: FactorizedSharedCore живого ядра (l.390: features, _mlp_encode, _fit_stage2_mlp, fit_residual) не содержит merge_core_residual_identity и разложения W = C + mean R; механизм не реализован |
-| FactorizedMerge mean_norm_le | Носителя нет (mean_norm_le: 0 вхождений). FactorizedMerge mean_norm_le: в живом FactorizedSharedCore нет mean_norm_le и проверки routed-specialization; механизм не реализован |
-| LiveDelta rank(AᵀB) ≤ r, zero-effect, budget | LiveDelta (rank(AᵀB) <= r, zero-effect, budget): объекта дельты с восстановлением через AuditLedger в коде нет (метода restore в нет); откат на живом пути — точная копия параметров (Unified._restore_blocks, incumbent_state), другая семантика |
-| Cert/Empirical measured-MSE-drop guard | Допуск по измеренному MSE был только в удалённом guarded_optimizer_step; живой шаг certified_step пользуется мажорантой, MSE-допуска нет |
+| FOOF normal_eq | Носителя нет (normal_eq: 0 вхождений); чистая лемма без алгоритма |
+| FOOFUnique | FOOFUnique — единственность оптимума при λ > 0, чистая лемма без алгоритма |
+| «Надя»: BitAlloc-QAT (1.6 бита) | BitAlloc-QAT 1.6 бита («Надя») — QAT-экспорт вне живого пути обучения |
+| MirrorHedge mirrorStep/router_regret_bound, SoftRouterMix (смесь адаптеров) | Носителя нет (mirrorStep, router_regret_bound: 0 вхождений); смесь адаптеров требует метрики близости доменов, которой нет |
+| Momentum.lean step_bracket/bracket_bisect, SphericalDamping angular_damping_window | Носителя нет (step_bracket, bracket_bisect, angular_damping_window: 0 вхождений) |
+| PLConvergence.lean (η ≤ 1/(2L), горизонт μ/L) | PLConvergence (η ≤ 1/(2L), горизонт μ/L): μ и L для трансформера не известны; проверки условия в коде нет |
+| TO-CODE 19a/19c энергетический гомеостаз (atp) | Контура энергии нет (TO-CODE 19w: «19a отсутствует») |
+| ExpKKT / InterferenceKKT | S_i не измеряется, матрицы интерференции на живом пути нет |
+| RademacherQuadratic, quadForm_var_exact, TraceEstimateCert (след гессиана) | Инструмент оценки кривизны, потребность не измерена, алгоритма для живого пути нет |
+| Insight.experience_cycle_bound | Носителя нет (experience_cycle_bound: 0 вхождений); операционная запись цикла — Psi5Tracker |
+| TTTStability.ttt_bibo | Носителя нет (ttt_bibo: 0 вхождений); модуля TTT на живом пути нет |
+| CanaryRamp linearRamp | Носителя нет (linearRamp: 0 вхождений); объекта поэтапного выката доли нет |
+| Dynamics/ProductiveTransition.lean:208 BudgetAlive / guarantee_horizon_bound | Носителя нет (guarantee_horizon_bound: 0 вхождений); лемма без алгоритма |
+| Dynamics/ProxyGap budget_consumed | Счётчика в коде нет, посылка не воспроизводится: alpha_rem не возрастает лишь в 203 из 541 пар |
+| Generalization/ModeState generalization_safe_step / hagiPotential | Носителя нет (generalization_safe_step, hagiPotential: 0 вхождений); Psi5Tracker только записывает |
+| HRCN cross_talk_zero | Носителя нет (cross_talk_zero: 0 вхождений; теорема — hrcn_cross_talk_zero) |
+| Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | Носителя нет (noisy_pareto_select: 0 вхождений); контроллера Парето на живом пути нет |
+| CertifiedLoopKernel legacy_obj_anti | Носителя нет (legacy_obj_anti: 0 вхождений); запись в книге есть (in_theorem False в 143 из 249), решений не меняет |
+| Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | Носителя в коде нет; теоремы есть в primes: Research/SeedOnly.lean |
+| BatchRangeBF16Cert | autocast bf16 нет, в стволе счёт float32; объект BF16 — только гард в GPM (bf16_nearest_float) |
+| EC group law (N*G=O) | «group law» 0 попаданий в primes, EC-модуля в коде нет |
+| Architecture/CascadeLeak cascade_leak_bound | Носителя нет (cascade_leak_bound: 0 вхождений); композиции радиусов по блокам нет |
+| Capacity router K ≤ 2^B | Capacity router K ≤ 2^B: AdapterBank — не маршрутизатор с B-битным адресом; B не определено |
+| Cert/Adapters risk-polarity | Полярность риска обеспечена знаком парной разности в safe_head_step и paired_gain; отдельный тест — не алгоритм |
+| ProxyGap budget monotone | Имени ProxyGap нет ни в коде, ни в primes; посылка не воспроизводится (203 из 541 пар) |
+| AdaGrad accumulator monotone | AdaGrad в коде нет; горизонт приёма короткий (60 шагов); аналог с заниженным вторым моментом измерен как вредный |
+| EF21Quantizer scaling instance | EF21Quantizer scaling instance — лемма; компрессор EF21 ядра жив, но потребителя масштабируемого экземпляра нет |
+| InexactContraction | InexactContraction: итераций с квантованными шагами и правила tau > eps/(1−q) в коде нет |
+| Lion ‖sign step‖ = η√d | Lion: норма шага по знаку = η√d — чистая лемма без алгоритма |
+| RobbinsMonro | Роббинс—Монро: живое расписание — прогрев и конечный спад; условия бесконечного горизонта не относятся |
+| MomentumHB | MomentumHB: анализ корней Heavy-Ball — лемма; Heavy-Ball в коде нет (момент b1 = 0.9 с коррекцией смещения) |
+| PLConvergence | PLConvergence: μ и L трансформера не известны, проверки условия PL в коде нет |
+| Growth/GainRenewal gain_renewal_floor_pos | Носителя нет (gain_renewal_floor_pos: 0 вхождений); объекта relief на живом пути нет; Ψ₅ — только запись |
+| GainRenewal closed form | Замкнутой формы relief в коде нет; чистая формула без потребителя |
+| GainRenewal bounded_frontier | Носителя нет (bounded_frontier: 0 вхождений); объекта frontier-потолка нет; ADMIT_MEM_COST — цена, не потолок |
+| GammaDeficit γ_min=αC*/D̄ | Величины C* и D̄ в коде не определены, потребителя порога нет |
+| FullPipeline.lean | Сквозного объекта-пайплайна в коде нет; EF21 и тернарное квантование в ядре, STOP отсутствует |
+| v2 full_pipeline_sound, stop_never_commits | Носителя нет (full_pipeline_sound, stop_never_commits: 0 вхождений); утверждения о FullPipeline, которого нет |
+| Аудит мёртвого кода | Аудит мёртвого кода: правило процесса, не пункт теории алгоритма |
+| TO-CODE 19p c_block | Символ в коде есть, вне живого пути ingest: c_block → unified.py; константы цены блока нет |
+| CortexFiber fiberPythagoras | Носителя нет (fiberPythagoras: 0 вхождений); CortexFiber без ортонормирования |
+| CortexFiber IsOrthoCol | Волокно не ортонормируется (нет QR и UᵀU = I); проверка относится к базисам GPM |
+| ComputeToQuality (+ work model) | Unified.memory — синглтон SemanticMemory; обучения до eps и адаптивного батча нет |
+| Foundations/GrowthBand | Потолка роста нет по умолчанию (GROW_BLOCKS = 0 — без потолка); рост ограничен гейтом допуска |
+| FactorizedMerge merge_core_residual_identity | Носителя нет (merge_core_residual_identity: 0 вхождений); FactorizedSharedCore живого ядра не содержит |
+| FactorizedMerge mean_norm_le | Носителя нет (mean_norm_le: 0 вхождений); механизм не реализован |
+| LiveDelta rank(AᵀB) ≤ r, zero-effect, budget | Объекта дельты с восстановлением через AuditLedger нет; откат на живом пути — точная копия параметров |
+| Cert/Empirical measured-MSE-drop guard | MSE-допуск был только в удалённом guarded_optimizer_step; живой certified_step пользуется мажорантой |
 | LatentContraction | LatentContraction: итерация сжатия z ∈ [0, 1/(m−δ)] |
-| GDNRAM | GDNRAM: (l.49-73; используется живого ядра) |
+| GDNRAM | GDNRAM: используется живого ядра |
 | FactLedger, KnowledgeConsolidation | FactLedger / KnowledgeConsolidation: на живом пути remember/consolidate — текстовый поиск по SemanticMemory; книги фактов и консолидации нет; hagi/memory_store импортируется |
 | Audit.lean aitken_consistency | Носителя нет (aitken_consistency: 0 вхождений). aitken_consistency: consistency test for Aitken delta^2 estimator; _secant_min_step в коде есть, имени aitken нет-consistency lemma; no live-path algorithm required) |
 | Core/Ambig.lse_shift | Носителя нет (lse_shift: 0 вхождений). lse_shift — инвариантность logsumexp к сдвигу, свойство softmax; живой код считает устойчивую CE (сдвигоинвариантную по построению) |
