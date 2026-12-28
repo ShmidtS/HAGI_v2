@@ -3009,7 +3009,7 @@ class Unified:
         beyond = bool(_lcb1 - self.WORST_TOL_ROLLBACK > 0.0)  # сертифицированный вред: нижняя граница прироста > tol
         if self.MDL_PRICE:  # MDL-цена прироста модели (UnifiedThreshold: допуск = radius + λ·ΔB, λ = 8 ln 2 / N; ΔB — только параметры, словарь обхода не учтён — HONEST-GAP)
             _mdl = getattr(self, "model", None); _npar1 = sum(q.numel() for q in _mdl.params()) if hasattr(_mdl, "params") else 0; _npar0 = getattr(self, "_incumbent_numel", _npar1)  # параметры после и до приёма
-            _dB = 4.0 * max(0, _npar1 - _npar0); _N = max(1, len(_d) * int(getattr(_mdl, "k", 1)))  # прирост байт (fp32) и объём оценки (окна × k байт)
+            _dB = 4.0 * max(0, _npar1 - _npar0); _N = max(1, len(_d))  # прирост байт (fp32) и объём оценки. P2-104: N — число ОЦЕНЁННЫХ СИМВОЛОВ (одно окно = один целевой байт, _old_domains_ce_vec берёт y_i = idx[i+k]), а не окна × k: прежнее len(_d)·k занижало MDL-цену ровно в k раз (k = 64) и переворачивало решение — прирост, который MDL обязан отвергнуть, проходил
             beyond = bool(_lcb1 - (self.WORST_TOL_ROLLBACK + (8.0 * float(np.log(2.0)) / _N) * _dB) > 0.0)  # единый допуск: радиус и хвост улучшений уже вычтены, цена байта добавлена
         if _n_strat < len(_d):  # стратификация отбросила окна без словарного ответа — судить и по ВСЕМ окнам (строгое из двух): ns_1019 принят с ростом 2.07 nat на ns_0889 (33/282 словарных окон, harm 0.14), ns_1020 — 0.68 при harm 0.08
             _r_all, _t_all = paired_margin_eb_clipped(-_d, c=1.0, n_states=_n_st, delta=0.05); _harm_all = float(np.clip(-_d, -1.0, 1.0).mean()); _lcb_all = _harm_all - _t_all - _r_all  # P2-61: своя граница по ВСЕМ окнам (хвост улучшений этой выборки)

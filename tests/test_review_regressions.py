@@ -864,6 +864,32 @@ def test_bypass_l_min_p2_99():
     assert OL.BYPASS_L_MIN == 1, OL.BYPASS_L_MIN  # порог переизмерен
 
 
+def test_mdl_price_uses_evaluated_symbols_p2_104():
+    """P2-104: MDL-цена worst-гейта делит на число ОЦЕНЁННЫХ символов (окно = один целевой байт), а не окна × k.
+
+    Прежнее _N = len(_d)·k занижало цену в k раз (k = 64) и переворачивало решение: прирост, который MDL обязан
+    отвергнуть (price 0.222 > lcb − tol 0.199), проходил. Теперь цена 0.222 — откат не срабатывает."""
+    import numpy as _np  # массивы
+    import torch as _t  # тензоры
+    from hagi.selfdev.unified import Unified  # гейт
+    class _M:  # модель с параметрами и окном k
+        k = 64  # окно
+        def params(self): return [_t.zeros(4)]  # 4 параметра
+    u = object.__new__(Unified); u.model = _M()  # без конструктора
+    u.ANCHOR_GATE = False; u.WORST_LONE = False; u.TAIL_WORST = 0; u.WORST_STRATIFY_BYPASS = False  # только правило
+    u.MDL_PRICE = True; u._incumbent_numel = 0  # MDL-цена включена: прирост 4 параметра = 16 байт
+    n = 400; h = _np.full(n, 0.6)  # равномерный вред 0.6 ната
+    v_pre = _np.full(n, 2.0); v_post = v_pre + h  # CE до и после
+    names = ["ns_00"]; bounds = [0, n]  # один домен
+    u.domains = {"ns_00": {"bytes": 100000, "ce": 2.0}}; u._vec_names = names; u._vec_bounds = bounds  # книга и раскладка
+    res = u._worst_exceeds((v_pre, bounds, names), "ns_new", v_post)  # реальный гейт
+    assert res is False  # с правильным N цена (0.222) покрывает вред — отката нет
+    _price = 8.0 * float(_np.log(2.0)) * 16.0 / n  # цена по формуле с N = число окон
+    _lcb = float(u._worst_decision["harm_lcb_clip"])  # нижняя граница вреда
+    assert _lcb - (u.WORST_TOL_ROLLBACK + _price) < 0.0  # цена действительно покрывает вред
+    assert _lcb - (u.WORST_TOL_ROLLBACK + _price / 64.0) > 0.0  # старое N = n·k дало бы откат
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
