@@ -852,54 +852,54 @@
 | Cert/Telescope additive_ledger_telescope | Носителя имени нет (additive_ledger_telescope: 0); аддитивный телескоп δ-бюджета есть: alpha_rem = DELTA_TOTAL − Σ шагов·α/n_dom |
 | Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | Носителя нет (concRadius: 0 вхождений); регрессионный набор — tests/, не механизм живого пути |
 | Cert/Core CertStep COMMIT | Cert/Core CertStep COMMIT: spend_anytime, record_floor |
-| OOS-бенчмарк | Отдельный измерительный скрипт (замер 3.45/3.87/5.05 → 2.91/3.74/3.76 нат), в цикл не входит; механизма для переноса нет |
-| EF21 in-step quantized training | Носителя нет (train_ef21, _ef21_step, ef21_qat: 0 вхождений — классов нет, а не мертвы). Реальный EF21: hagi/base/gpu.py::train_task_ef21_muon_gpu (GPM), hagi/models/lm.py (_ef21_s — масштаб EF21 в ByteLM, мёртвая модель). |
-| / budget allocation + Fisher tolerances | /fisher_tolerances — вне модуля вызовов нет; распределение бюджета по экспертам/допуски Фишера для byte-LM не нужны |
-| NonlinearMerge | Вызов только из тестов; слияние базисов/моделей с сертифицированной границей на живом пути не выполняется |
-| STEStep per-row ternary (b1.58) | STEStep per-row ternary (ByteLM/CertifiedStepLM.ternary_) — мёртвые модели; живой приём весов не квантует |
-| reifier save/restore_reified_ops_state | Носителя нет (restore_reified_ops_state: 0 вхождений). реификатор состояния (--resume) удалён |
-| AnytimeMartingale | AnytimeMartingale: anytime-расход значимости и радиус — и; в приёме ствола — δ-бюджет alpha_rem |
-| GrowthState potential_joint | Носителя нет (potential_joint: 0 вхождений). MIN_RELIEF=0.02 в; potential_joint в коде 0 попаданий |
-| loop.py двойное применение diff | Носителя нет: файла loop.py в hagi/ и scripts/ нет (selfdev/__init__.py перечисляет модуль loop, файла нет); двойного применения diff и fresh-slot skip в коде нет. |
-| lm.train_minibatch утечка holdout | Train_minibatch — только в hagi/models/lm.py (вне живого пути); holdout train_optimal — сплошной хвост |
+| OOS-бенчмарк | Отдельный измерительный скрипт (2.91/3.74/3.76 нат), в цикл не входит; механизма для переноса нет |
+| EF21 in-step quantized training | Носителя нет (train_ef21…: 0 вхождений); реальный EF21: train_task_ef21_muon_gpu и _ef21_s |
+| / budget allocation + Fisher tolerances | Fisher_tolerances — вне модуля вызовов нет; для byte-LM не нужны |
+| NonlinearMerge | Вызов только из тестов; слияние базисов/моделей на живом пути не выполняется |
+| STEStep per-row ternary (b1.58) | STEStep per-row ternary (ByteLM/CertifiedStepLM) — мёртвые модели; живой приём весов не квантует |
+| reifier save/restore_reified_ops_state | Носителя нет (restore_reified_ops_state: 0 вхождений); реификатор состояния (--resume) удалён |
+| AnytimeMartingale | AnytimeMartingale: anytime-расход значимости и радиус; в приёме ствола — δ-бюджет alpha_rem |
+| GrowthState potential_joint | Носителя нет (potential_joint: 0 вхождений); MIN_RELIEF = 0.02 в мёртвом коде |
+| loop.py двойное применение diff | Файла loop.py в hagi/ и scripts/ нет; двойного применения diff и fresh-slot skip в коде нет |
+| lm.train_minibatch утечка holdout | train_minibatch — только hagi/models/lm.py (вне живого пути); holdout train_optimal — сплошной хвост |
 | Unified.to_symbolic payload | Unified.to_symbolic payload — тот же мёртвый evolve_step, читает несуществующий W1 |
-| selfedit._gate_tests | Носителя нет (selfedit, _gate_tests: 0 вхождений); SelfModel в hagi/data/skill_engine.py — другой объект, тестовых гейтов не запускает. |
-| ContinualGPMMemoryV9 zero-forgetting | Класс — hagi/core/neural/neural.py::ContinualGPMMemory (neural.py:142), суффикса V9 нет; _consolidate_subspace_cpu (neural.py:207), energy_thresh ≥ 1.0 (neural.py:232); zero-forgetting не гарантировано и не проверяется. |
-| HoldoutWithoutReplacement | HoldoutWithoutReplacement: радиус Хёфдинга — (l.160; консервативен и для выборки без возвращения) |
-| CapabilityMeter | Носителя нет (CapabilityMeter: 0 вхождений, якорь файла утрачен); откат — по снимкам весов в Unified, «метров» старого процессора в коде нет. |
+| selfedit._gate_tests | Носителя нет (selfedit, _gate_tests: 0 вхождений); SelfModel — другой объект |
+| ContinualGPMMemoryV9 zero-forgetting | Класс — ContinualGPMMemory (neural.py:142), суффикса V9 нет; zero-forgetting не гарантирован |
+| HoldoutWithoutReplacement | HoldoutWithoutReplacement: радиус Хёфдинга — консервативен и для выборки без возвращения |
+| CapabilityMeter | Носителя нет (CapabilityMeter: 0 вхождений, якорь утрачен); откат — по снимкам весов в Unified |
 | reifier HMAC integrity tag | HMAC-тег состояния — 0 вхождений в hagi/, scripts/; восстановление с тегом не выполняется |
 | SandwichMonotone | Рациональный сэндвич для символьного argmax, вызовов нет |
-| RationalSoftmax Bernoulli mono | Bernoulli-мономонотонность рационального softmax, вызовов вне модуля нет; на живом пути гейты по парному радиусу EB |
-| NegativeTransfer (sufficient gate) | Тёплый старт адаптера выключен по умолчанию (HAGI_ADAPTER_WARM=0), NegativeTransfer в коде — только имя теоремы; объект переноса на живом пути отсутствует |
-| MergeQuant.lean merge_bound (L1+ в delta_mid) | Носителя нет (merge_bound, delta_mid: 0 вхождений). вызовы только; на живом пути нелинейного слияния моделей нет |
-| ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | (range coder) и — кодек сжатия, не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 на живом пути не проверяется и не нужно для приёма |
-| TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | B_eff ≈ B(1+μ)/(1−μ) записывается как диагностика beff_mom ( β₂ = 0.999 — фиксированная константа TO-CODE, применения B_eff к шагу нет и не предписано) |
-| TO-CODE 17s BitAlloc после Fisher-эквализации | TO-CODE 17s BitAlloc после Fisher-эквализаци: и |
-| TO-CODE 17w(1) importance по входным активациям | Носителя нет (_quantize_rows, importance: 0 вхождений). Реальный экспорт квантованной модели — hagi/core/neural/neural.py::quantize_bitalloc_exact; важности по входным активациям нет. |
-| quad_form_second_moment (второй момент квадратичной формы Радемахера) | Носителя нет (quad_form_second_moment: 0 вхождений). Инструмент анализа случайных проекций (второй момент квадратичной формы Радемахера); алгоритма нет, применения на живом пути нет |
-| compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | Носителя нет (compute_scaling_allocation_price: 0 вхождений). Гарантированная доля худшему домену выключена (REPAIR_TOP_SHARE=0): объекта «отклонение от оптимума» на живом пути нет, цену оценивать не на чем |
-| ALGORITHMS.md §9 thermostat_stop | Носителя нет (thermostat_stop: 0 вхождений). остановка — anytime-стоп и плато в train_optimal, термостата нет |
-| VilleMonitor / stitching_countable_ville | Носителя нет (stitching_countable_ville: 0 вхождений). Ville-мост (stitching_countable_ville) — теорема без алгоритма; TO-CODE 13g: единицы anytime-суммы на окне не супермартингал. Операционно лучший снимок выбирается в train_optimal (picked = «snapshot») |
-| Certified early exit depth routing (+) | Ранний выход по глубине сознательно не применён: floor_ladder в коде отсутствует (rg — 0), раннего выхода по глубине в HagiOptimalLM нет |
-| DepthExitCert exitLeak | Носителя нет (exitLeak: 0 вхождений). Сертификат утечки при раннем выходе (DepthExitCert): объекта раннего выхода на живом пути нет (строка 8), floor_ladder мёртв вместе с ним |
-| E-track (§23 EnergyReasoning/CRAM) | E-track (§23 EnergyReasoning/CRAM): (: энергия, среднее поле, скрытые состояния, псевдоправдоподобие) |
-| KVCacheCert | KV-кэш в обучении/выводе живого пути нет (генерация k=96, один слой); сертификат кэша применять не к чему |
-| KVCache (путь обучения) | KV-кэш на пути обучения отсутствует (живая модель — ByteLM без кэша, генерация k=96 один слой) |
-| Budget/ (BitAlloc, RDAlloc, ResidualVQ) | Budget/BitAlloc: точная бит-аллокация — и |
-| FlopsEconomy.pipeline_beats_baseline_iff | Носителя нет (pipeline_beats_baseline_iff: 0 вхождений). «Пайплайн бьёт базу» — теорема с эмпирической премизой (нетто-гейн), Lean решения не даёт, алгоритма нет |
-| Architecture/ (AlignedMerge, FactorizedMerge, Heterarchy) | Слияние нейро-ядер (AlignedMerge, FactorizedMerge, Heterarchy) — на живом пути нет; сливаются байты маленьких доменов (Unified._merge_small_domains (unified.py:1551, вызов :877)), а не ядра |
-| LLRD / NeuronAlloc | LLRD (послойное затухание шага) — фронт при скейле, послойной иерархии шага в стволе нет; часть NeuronAlloc этой строки уже на живом пути (Unified._repair_bytes, _old_domains_ce_vec — строка «в коде») |
-| KVCache | KV-кэш — фронт при скейле; на живом пути объекта нет (см. строку 14) |
-| DepthExit | DepthExit — фронт при скейле; раннего выхода по глубине на живом пути нет (строки 8-9) |
+| RationalSoftmax Bernoulli mono | Bernoulli-монотонность рационального softmax, вызовов вне модуля нет; живые гейты по радиусу EB |
+| NegativeTransfer (sufficient gate) | Тёплый старт адаптера выключен (HAGI_ADAPTER_WARM = 0); объекта переноса на живом пути нет |
+| MergeQuant.lean merge_bound (L1+ в delta_mid) | Носителя нет (merge_bound, delta_mid: 0 вхождений); нелинейного слияния моделей на живом пути нет |
+| ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | Кодек сжатия (range coder), не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 не проверяется |
+| TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | B_eff ≈ B(1+μ)/(1−μ) — диагностика beff_mom; применения B_eff к шагу нет |
+| TO-CODE 17s BitAlloc после Fisher-эквализации | BitAlloc после Fisher-эквализации — вне живого пути |
+| TO-CODE 17w(1) importance по входным активациям | Носителя нет (_quantize_rows, importance: 0 вхождений); важности по входным активациям нет |
+| quad_form_second_moment (второй момент квадратичной формы Радемахера) | Носителя нет (quad_form_second_moment: 0 вхождений); инструмент анализа случайных проекций |
+| compute_scaling_allocation_price (цена отклонения от оптимальной пропорции) | Носителя нет (compute_scaling_allocation_price: 0); REPAIR_TOP_SHARE = 0 — гарантированная доля худшему выключена |
+| ALGORITHMS.md §9 thermostat_stop | Носителя нет (thermostat_stop: 0 вхождений); остановка — anytime-стоп и плато в train_optimal |
+| VilleMonitor / stitching_countable_ville | Носителя нет (stitching_countable_ville: 0 вхождений); Ville-мост — теорема без алгоритма |
+| Certified early exit depth routing (+) | Ранний выход по глубине сознательно не применён: floor_ladder отсутствует (rg: 0) |
+| DepthExitCert exitLeak | Носителя нет (exitLeak: 0 вхождений); объекта раннего выхода на живом пути нет |
+| E-track (§23 EnergyReasoning/CRAM) | E-track (§23 EnergyReasoning/CRAM): энергия, среднее поле, скрытые состояния |
+| KVCacheCert | KV-кэша в обучении/выводе живого пути нет (генерация k = 96, один слой) |
+| KVCache (путь обучения) | KV-кэш на пути обучения отсутствует (живая модель — ByteLM без кэша) |
+| Budget/ (BitAlloc, RDAlloc, ResidualVQ) | Budget/BitAlloc: точная бит-аллокация — вне живого пути |
+| FlopsEconomy.pipeline_beats_baseline_iff | Носителя нет (pipeline_beats_baseline_iff: 0 вхождений); теорема с эмпирической премизой |
+| Architecture/ (AlignedMerge, FactorizedMerge, Heterarchy) | Слияния нейро-ядер нет; сливаются байты маленьких доменов (Unified._merge_small_domains) |
+| LLRD / NeuronAlloc | LLRD (послойное затухание) — фронт при скейле; часть NeuronAlloc уже на живом пути (_repair_bytes) |
+| KVCache | KV-кэш — фронт при скейле; на живом пути объекта нет |
+| DepthExit | DepthExit — фронт при скейле; раннего выхода по глубине на живом пути нет |
 | CRAM | CRAM |
-| Geometry SphericalSimplex | SphericalSimplex — чистая геометрия (лемма) для Venn-головки §17; сама головка теперь жива, но алгоритма в теореме нет |
-| Learning/HadamardParseval parseval / charProjR_cross_zero | HadamardParseval (parseval, charProjR_cross_zero) — лемма Парсеваля, алгоритма нет; блочный Адамар живого ядра —, низкоранговой бит-аллокации для Venn-головки это не добавляет |
-| Learning/NetworkBudget network_bit_error | Носителя нет (network_bit_error: 0 вхождений). NetworkBudget network_bit_error — ошибка n слоёв ternary-весов; живое обучение не квантует веса, квантование только в экспорте |
-| Step/Muon mup_grad_invariant / grad_norm_grows | Носителя нет (mup_grad_invariant, grad_norm_grows: 0 вхождений). μP-масштабирование — фронт при скейле ByteLM; в таблице уже есть «не применимо: у μP нет точек сравнения» |
-| Model/Attention mla_cache_saving | Носителя нет (mla_cache_saving: 0 вхождений). mla_cache_saving — расчёт экономии KV-cache для MLA; ни MLA, ни KV-cache на живом пути нет |
-| Model/EnergyReasoning/Pseudolikelihood pseudolikelihood_eq_conditional_ce | Носителя нет (pseudolikelihood_eq_conditional_ce: 0 вхождений). Pseudolikelihood — фундамент E-track; energy-голова не реализована |
-| Pseudolikelihood pseudolikelihood_nonneg | Носителя нет (pseudolikelihood_nonneg: 0 вхождений). Pseudolikelihood nonneg — фундамент E-track; energy-голова не реализована |
-| ResidualSplit naive_latent_merge_kills_flipped | Носителя нет (naive_latent_merge_kills_flipped: 0 вхождений). Наивный merge латентных факторов убивает перевёрнутые знак: слияния факторов на живом пути нет (сокращение — сброс блока роста в Unified._maybe_shrink, не merge) |
+| Geometry SphericalSimplex | SphericalSimplex — чистая геометрия (лемма) для Venn-головки §17; алгоритма нет |
+| Learning/HadamardParseval parseval / charProjR_cross_zero | HadamardParseval — лемма Парсеваля, алгоритма нет; блочный Адамар живого ядра |
+| Learning/NetworkBudget network_bit_error | Носителя нет (network_bit_error: 0 вхождений); живое обучение веса не квантует |
+| Step/Muon mup_grad_invariant / grad_norm_grows | Носителя нет (mup_grad_invariant, grad_norm_grows: 0 вхождений); μP — фронт при скейле |
+| Model/Attention mla_cache_saving | Носителя нет (mla_cache_saving: 0 вхождений); ни MLA, ни KV-cache на живом пути нет |
+| Model/EnergyReasoning/Pseudolikelihood pseudolikelihood_eq_conditional_ce | Носителя нет (pseudolikelihood_eq_conditional_ce: 0 вхождений); energy-голова не реализована |
+| Pseudolikelihood pseudolikelihood_nonneg | Носителя нет (pseudolikelihood_nonneg: 0 вхождений); energy-голова не реализована |
+| ResidualSplit naive_latent_merge_kills_flipped | Носителя нет (naive_latent_merge_kills_flipped: 0 вхождений); слияния факторов на живом пути нет |
 | Ensemble/GapLaw pair identity | Ensemble/GapLaw не инстанцирован; «pair identity» — тождество без алгоритма |
 | GapLaw cosh-переформа | GapLaw cosh-переформа — открытый вопрос теории, не код |
 | FOOF normal_eq | Носителя нет (normal_eq: 0 вхождений). FOOF normal_eq — точное уравнение наименьших квадратов, чистая лемма без алгоритма; ridge-решатели живого ядра утверждение не проверяют и не нуждаются в нём |
