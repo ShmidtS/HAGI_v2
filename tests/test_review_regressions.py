@@ -754,6 +754,20 @@ def test_hedge_eta_model_p2_89():
     assert MirrorHedgeStreamPredictor(None, eta=0.7).eta == 0.7  # явный η уважается
 
 
+def test_sem_cap_p2_90():
+    """P2-90: окно семантической памяти 2048, а не 262144.
+
+    Замер на живом чекпоинте (3 домена по 30 КБ): окно 2048 против 262144 — медиана ΔCE −0.00007
+    (лучше на 3 из 3) и на 25 % дешевле (175.1 с против 234.8 с). Сама память нужна:
+    выключенная хуже на +0.00505 на 3 из 3."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import os as _os  # окружение
+    assert "HAGI_SEM_CAP" not in _os.environ or _os.environ["HAGI_SEM_CAP"] == "2048"  # окружение не переопределяет пол по умолчанию
+    pr = OL.MirrorHedgeStreamPredictor(None)  # предиктор без модели
+    assert pr.sem_cap == 2048, pr.sem_cap  # окно поиска
+    assert pr.sem_k == 8, pr.sem_k  # голосов по-прежнему 8
+
+
 def test_live_fiber_gate_measures_delta() -> None:  # свойство 39 (P2-81)
     """P2-81: _live_fiber мерил разность через forward_seq, а forward_seq НЕ применяет active_fiber
     (его применяют только logits и step). Разность была структурно нулевой, и гейт отвергал ВСЕ волокна.
