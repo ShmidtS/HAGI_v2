@@ -802,56 +802,56 @@
 | ToyTrajectory/TrainingTransition | ToyTrajectory/TrainingTransition — учебная траектория экспертов |
 | Rational softmax sandwich (Theory/Softmax, BandTightening, CertSandwichBench) | Рациональный сэндвич softmax для символьного argmax, вызовов нет; живые гейты по радиусу EB |
 | EF21 (EF21Quantizer, honest-reject) | Вне живого пути: train_task_ef21_muon, вызовы только в selftest; в Unified не импортируется |
-| SupervisorSafety (no_restore_without_checkpoint) | Носителя нет (no_restore_without_checkpoint: 0 вхождений). Модуля SupervisorSafety нет; живой путь уже восстанавливает только проверенное состояние: Unified.load сверяет sha с книгой (откат — из снимков (_snapshot_model/_snapshot_wide). Нового механизма нет) |
-| Ternary quant (Energy/STEStep, Ternary.lean trits_fit_byte) | Носителя нет (trits_fit_byte: 0 вхождений). ternary_quant (— трёхзначное квантование ByteLM/CertifiedStepLM, мёртвые модели; живой приём весов не квантует) |
-| verify_all suite coverage (P0.2) | Символ в коде есть, вне живого пути ingest: verify_all → unified_processor.py, stored_growth.py, processor.py; verify_all — набор тестов экспертов, вызывается только; в Unified.ingest не входит |
-| CoverageReading | RopeAttentionByteLM._read_all_windows — только rope-архитектура (измерена и не принята: CE 0.37 против 0.031); у живой модели чтения всех окон нет |
+| SupervisorSafety (no_restore_without_checkpoint) | Носителя нет (no_restore_without_checkpoint: 0 вхождений); Unified.load сверяет sha с книгой |
+| Ternary quant (Energy/STEStep, Ternary.lean trits_fit_byte) | Носителя нет (trits_fit_byte: 0 вхождений); ternary_quant — квантование мёртвых моделей ByteLM |
+| verify_all suite coverage (P0.2) | verify_all → unified_processor.py, stored_growth.py, processor.py; в Unified.ingest не входит |
+| CoverageReading | RopeAttentionByteLM._read_all_windows — только rope; у живой модели чтения всех окон нет |
 | WindowTradeoff режим a (fixed cost) | WindowTradeoff — тот же _read_all_windows, rope-only; на живом пути объекта нет |
-| BatchCEDescentMgdaCode (MGDA на нормированных градиентах) | В живом обучении одна цель CE (optimal_lm.py::certified_step); многозадачного взвешивания MGDA над экспертами нет (mgda_weights: 0 вхождений). |
-| BatchGlobalTelescope (per-batch drops не телескопируют) | Суммы приращений CE по батчам с гарантией телескопа нет. train_guarded живой модели — optimal_lm.py::HagiOptimalLM.train_guarded (optimal_lm.py:703) → train_certified (вызов unified.py:543); per-batch drops не телескопируют. |
-| CoverageReading в legacy generate_auto | Символ в коде есть, вне живого пути ingest: generate_auto → lm.py, hnet_lm.py; CertifiedStepLM.generate_auto без вызовов, класс мёртвый; CoverageReading — rope-only |
-| Перевёрнутые окна (consumенты NEWEST-first) | Собранные якоря почти все мёртвой архитектуры (gather_all, _read_all_windows — rope). Живой Unified._windows (и train_optimal идут от старых к новым — согласовано, чинить нечего) |
-| «Надя»: HagiOptimalByteLM d=24 CE 0.13–0.30 | HNetByteLM требует HAGI_ARCH=hnet, по умолчанию optimal. Замер абляции «Надя»: выигрыш даёт ансамбль, без bigram-skip +0.038, без pooling +0.033 |
-| «Надя»: обратный порядок байтов в train_certified/predict_next_byte | train_certified (unified.py:543, 1351) и predict_next_byte (unified.py:3473) — живые; порядок байтов старые → новые уже соблюдён (unified.py:3533), чинить нечего. |
-| Выбор архитектуры HNet | Выбор архитектуры есть: HAGI_ARCH (unified.py::ARCH, unified.py:321), по умолчанию optimal; hnet измерен (1.54 против 1.81 rope) и по умолчанию не принят. |
-| TO-CODE 19k/19m/19o/19q/19r «реплей или расширение» | Без вызовов; рецепт 19r «принят» для модели 19 эволюции, а эволюция не принимает ни одного поколения после 12-10 (20 из 107). На живом пути расширение решает rho_free/WIDEN_MIN_RHO; величины c_w, c_r, C не измерены |
-| transfer_step_bound / transfer_descent | Носителя нет (transfer_step_bound, transfer_descent: 0 вхождений). derived_lipschitz в без вызовов; живой шаг уже ограничен секанс-оценкой L̂ (клип lr ← c_eff/L̂, аудит ). Тёплый старт адаптера выключен (строка 159) — переноса для ограничения нет |
-| ALGORITHMS.md §14b audit ledger | AuditLedger символьного ядра (hagi/core/memory/audit.py: allocate_stream, spend_anytime, record_floor) — в ingest исполняется только spend_anytime гейтовой диагностикой; записи аудита в книгу не ведётся |
-| ALGORITHMS.md §9 router_regret_bound | Носителя нет (router_regret_bound: 0 вхождений). router_regret_bound: (: eta=0.5, w = exp(−eta·l), снимок и восстановление) |
-| ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | Venn-голова §17 (boolvenn-exact): и: 4 ReLU-атома на ±1, w = биты маски, 16 масок |
-| CurriculumCert — curriculumTotal | Носителя нет (curriculumTotal: 0 вхождений). (PhaseRecord, curriculum_total) импортирует только — подсистема `hagi loop`; учебный план фаз для byte-LM не существует |
+| BatchCEDescentMgdaCode (MGDA на нормированных градиентах) | В живом обучении одна цель CE; многозадачного взвешивания MGDA нет (0 вхождений) |
+| BatchGlobalTelescope (per-batch drops не телескопируют) | Суммы приращений CE по батчам с гарантией телескопа нет; train_guarded → train_certified |
+| CoverageReading в legacy generate_auto | generate_auto → lm.py, hnet_lm.py; CertifiedStepLM.generate_auto без вызовов; CoverageReading — rope-only |
+| Перевёрнутые окна (consumенты NEWEST-first) | Живой Unified._windows идёт от старых к новым — согласовано |
+| «Надя»: HagiOptimalByteLM d=24 CE 0.13–0.30 | HNetByteLM требует HAGI_ARCH = hnet, по умолчанию optimal; выигрыш даёт ансамбль |
+| «Надя»: обратный порядок байтов в train_certified/predict_next_byte | train_certified и predict_next_byte — живые; порядок байтов старые → новые соблюдён |
+| Выбор архитектуры HNet | HAGI_ARCH = optimal по умолчанию; hnet измерен (1.54 против 1.81 rope) и не принят |
+| TO-CODE 19k/19m/19o/19q/19r «реплей или расширение» | Без вызовов; на живом пути расширение решает rho_free / WIDEN_MIN_RHO |
+| transfer_step_bound / transfer_descent | Носителя нет (transfer_step_bound: 0 вхождений); живой шаг ограничен секанс-оценкой L̂ |
+| ALGORITHMS.md §14b audit ledger | AuditLedger символьного ядра — в ingest исполняется только spend_anytime гейтовой диагностикой |
+| ALGORITHMS.md §9 router_regret_bound | Носителя нет (router_regret_bound: 0 вхождений) |
+| ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | Venn-голова §17 (boolvenn-exact): 4 ReLU-атома на ±1, w = биты маски, 16 масок |
+| CurriculumCert — curriculumTotal | Носителя нет (curriculumTotal: 0 вхождений); учебный план фаз для byte-LM не существует |
 | CurriculumCert — curriculumTotal_comm | Тот же lane; коммутативность учебного плана к Unified.ingest не относится |
-| CertifiedLoop gate_never_increases | Носителя нет (gate_never_increases: 0 вхождений). CertifiedLoop.gate_never_increases — гейт поколения экспертов (CertStepGen, cert_log), MIN_RELIEF в живом коде 0 попаданий |
-| Model/Logic/VennHead vennHead_exact | VennHead_exact: и venn_atoms — в точности vAtom = relu(±A±B−1) на {±1} |
-| Data/BoolVenn | Data/BoolVenn: семейство задач в живом ядре — (и; ANF семейства — (venn_atoms, pack_venn_16_flat) |
-| AnfDispatch | AnfDispatch в коде нет; dispatch-with-refusal соответствует certified_argmax (живых импортёров нет); гейты живого пути двоичные |
-| Growth/SelfDevelopment self_development_find | Носителя нет (self_development_find: 0 вхождений). Growth/SelfDevelopment self_development_find: поиск кандидатов-экспертов живого ядра — и verify_growth_lineage |
-| Cert/CertifiedArgmax certified_argmax_strict | Носителя нет (certified_argmax_strict: 0 вхождений). строгий зазор для символьного argmax, вызовов нет; живые гейты решают по парному радиусу EB, а не по argmax |
-| Cert/CertifiedArgmax certified_argmax_ambiguity | Носителя нет (certified_argmax_ambiguity: 0 вхождений). Тот же certified_argmax (: near-tie → HOLD; на живом пути вызовов нет) |
-| Growth/GainDecomposition | Growth/GainDecomposition (merge = mean экспертов): слияния экспертов усреднением в коде нет — в его нет, живой _merge_small_domains конкатенирует байты; живой merge — конкатенация, теорема к нему не относится |
-| Cert/Core CertStepDelta.deltaBound + delta_telescope | Носителя нет (deltaBound, delta_telescope: 0 вхождений). CertStepDelta.deltaBound и delta_telescope: (delta_rem, delta_spend, budget_rem, risk_rem, floors_kept) и |
-| StateBinding candidate_completeness_find | Носителя нет (candidate_completeness_find: 0 вхождений). StateBinding self_development_find со строго положительным выигрышем: и живого ядра; для ствола — ADAPTER_MIN_GAIN = 0.005 и FIBER_MIN_GAIN = 0.01 (153) |
-| Learning/SleepingRouter | SleepingRouter (спящие эксперты не получают веса): HedgeRouter ядра жив, но режима сна эксперта в нём нет, у ствола маршрутизатора над экспертами нет. Объекта на живом пути нет |
-| MDLObjective (mdlObjective_nonincreasing / tradeoff / neg_lambda_forbidden) | Носителя нет (neg_lambda_forbidden: 0 вхождений). MDLObjective (три валюты): цель MDL — и живого ядра |
-| CertifiedLoopKernel (kernel_core / certified_loop_kernel / kernel_anchor_quad) | Носителя нет (kernel_core, certified_loop_kernel, kernel_anchor_quad: 0 вхождений). CertifiedLoopKernel в коде нет; ближайшее — cert_log и AuditLedger старого GrowingHagiProcessor |
-| Autonomy/SupervisorViability ternary_beats_binary | Носителя нет (ternary_beats_binary: 0 вхождений). ternary_beats_binary — третья ветка HOLD у certified_argmax (старый код; живые гейты двоичные (принять/откатить), объекта нет) |
-| gate_pipeline_budget ↔ серия reject'ов | Носителя нет (gate_pipeline_budget: 0 вхождений). MAX_GATE_RUNS=6 в — бюджет серии reject'ов саморедактирования; selfmodel не импортируется unified/pipeline/cycle |
-| AuditLedger streamsDisjoint | Носителя нет (streamsDisjoint: 0 вхождений). (импортируется лишь через hagi/__init__: AuditLedger streamsDisjoint: (l.109, [lo,hi)) и verify_disjoint_and_clean |
-| AuditLedger floors | AuditLedger floors: и record_reject |
-| AuditLedger finalTest | Носителя нет (finalTest: 0 вхождений). AuditLedger finalTest |
-| BatchCEGrowth no-regression margin | 5%-запас no-regression на живом пути отсутствует намеренно: допуск задаёт WORST_TOL_ROLLBACK=0.25 nat плюс радиус EB (730) |
-| Cert/StepGen riskRem | Носителя нет (riskRem: 0 вхождений). Cert/StepGen riskRem: остаток риска — (risk_rem, risk_spend) и; для ствола — psi5.risk |
-| EF21Quantizer ternary/TopK | Экспорт трёхзначной полезной нагрузки (только Unified.save); в гейтах приёма не участвует, контракт сжатия к обучению не относится |
-| GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | Носителя нет (merge_is_mean, deviations_cancel, decompose_reconstruct: 0 вхождений). GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct: слияния экспертов усреднением в коде нет (в его нет), живой _merge_small_domains конкатенирует байты; объект теоремы отсутствует |
-| GainDecomposition pairwise_variance_identity | Носителя нет (pairwise_variance_identity: 0 вхождений). GainDecomposition pairwise_variance_identity: парного разложения дисперсии для слияния экспертов в коде нет — слияния усреднением нет, живой merge — конкатенация байтов |
-| Theory/MasterTheorem master_union_bound | Носителя имени нет (master_union_bound: 0 вхождений); anytime-бюджет — alpha_rem (unified.py:733–737), AuditLedger.spend_anytime (hagi/core/memory/audit.py); бюджета master-теоремы как отдельного объекта нет. |
-| Model/Routing ratchet_advantage_step | Носителя нет (ratchet_advantage_step: 0 вхождений). Model/Routing ratchet_advantage_step: экспоненциальные веса с ограниченным regret — ( самого имени ratchet_advantage_step в коде нет |
-| Model/HypothesisCompetition DHC step | Носителя нет (HypothesisCompetition, DHC: 0 вхождений). маршрутизатора гипотез нет |
-| Semantics/MemorySemantics RamWriteCert, GDN bridge | Semantics/MemorySemantics RamWriteCert, GDN bridge: (l.49-73: mem[addr] ← (1−decay)·mem·(1−β) + β·val, прочие слоты не тронуты) |
+| CertifiedLoop gate_never_increases | Носителя нет (gate_never_increases: 0 вхождений); гейт поколения экспертов; MIN_RELIEF = 0 попаданий |
+| Model/Logic/VennHead vennHead_exact | VennHead_exact и venn_atoms — vAtom = relu(±A±B−1) на {±1} |
+| Data/BoolVenn | Data/BoolVenn — семейство задач в живом ядре (venn_atoms, pack_venn_16_flat) |
+| AnfDispatch | AnfDispatch в коде нет; гейты живого пути двоичные |
+| Growth/SelfDevelopment self_development_find | Носителя нет (self_development_find: 0 вхождений); поиск кандидатов-экспертов живого ядра |
+| Cert/CertifiedArgmax certified_argmax_strict | Носителя нет (certified_argmax_strict: 0 вхождений); живые гейты решают по парному радиусу EB |
+| Cert/CertifiedArgmax certified_argmax_ambiguity | Носителя нет (certified_argmax_ambiguity: 0 вхождений); near-tie → HOLD, на живом пути вызовов нет |
+| Growth/GainDecomposition | Слияния экспертов усреднением в коде нет; живой _merge_small_domains конкатенирует байты |
+| Cert/Core CertStepDelta.deltaBound + delta_telescope | Носителя нет (deltaBound, delta_telescope: 0 вхождений) |
+| StateBinding candidate_completeness_find | Носителя нет (candidate_completeness_find: 0 вхождений); для ствола ADAPTER_MIN_GAIN = 0.005 и FIBER_MIN_GAIN |
+| Learning/SleepingRouter | HedgeRouter ядра жив, но режима сна эксперта нет; объекта на живом пути нет |
+| MDLObjective (mdlObjective_nonincreasing / tradeoff / neg_lambda_forbidden) | Носителя нет (neg_lambda_forbidden: 0 вхождений); MDLObjective — цель MDL живого ядра |
+| CertifiedLoopKernel (kernel_core / certified_loop_kernel / kernel_anchor_quad) | Носителя нет (kernel_core, certified_loop_kernel: 0 вхождений); ближайшее — cert_log и AuditLedger |
+| Autonomy/SupervisorViability ternary_beats_binary | Носителя нет (ternary_beats_binary: 0 вхождений); живые гейты двоичные (принять/откатить) |
+| gate_pipeline_budget ↔ серия reject'ов | Носителя нет (gate_pipeline_budget: 0 вхождений); MAX_GATE_RUNS = 6 — саморедактирование; selfmodel не импортируется |
+| AuditLedger streamsDisjoint | Носителя нет (streamsDisjoint: 0 вхождений); импортируется только через hagi/__init__ |
+| AuditLedger floors | AuditLedger floors: record_reject |
+| AuditLedger finalTest | Носителя нет (finalTest: 0 вхождений) |
+| BatchCEGrowth no-regression margin | 5%-запас no-regression отсутствует намеренно: допуск — WORST_TOL_ROLLBACK = 0.25 nat плюс радиус EB |
+| Cert/StepGen riskRem | Носителя нет (riskRem: 0 вхождений); для ствола — psi5.risk |
+| EF21Quantizer ternary/TopK | Экспорт трёхзначной полезной нагрузки (Unified.save); в гейтах приёма не участвует |
+| GainDecomposition merge_is_mean, deviations_cancel, decompose_reconstruct | Носителя нет (merge_is_mean, deviations_cancel: 0 вхождений) |
+| GainDecomposition pairwise_variance_identity | Носителя нет (pairwise_variance_identity: 0 вхождений); слияния усреднением нет |
+| Theory/MasterTheorem master_union_bound | Носителя имени нет (master_union_bound: 0); anytime-бюджет — alpha_rem и AuditLedger.spend_anytime |
+| Model/Routing ratchet_advantage_step | Носителя нет (ratchet_advantage_step: 0 вхождений) |
+| Model/HypothesisCompetition DHC step | Носителя нет (HypothesisCompetition, DHC: 0 вхождений); маршрутизатора гипотез нет |
+| Semantics/MemorySemantics RamWriteCert, GDN bridge | RamWriteCert, GDN bridge: mem[addr] ← (1−decay)·mem·(1−β) + β·val |
 | Benchmarks/TernaryWitness | TernaryWitness — Unified.to_symbolic (единственный вызов в мёртвом evolve_step, читает несуществующий W1) |
-| Cert/Telescope additive_ledger_telescope | Носителя имени нет (additive_ledger_telescope: 0 вхождений), механизм аддитивного телескопа δ-бюджета есть: unified.py::Unified (alpha_rem = DELTA_TOTAL − Σ шагов·α/n_dom, unified.py:733–737) и hagi/core/memory/audit.py::AuditLedger.spend_anytime; двойное присваивание alpha_rem (вторая строка игнорировала steps_accepted) удалено. |
-| Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | Носителя нет (concRadius: 0 вхождений). Смесь: CortexFiber/фабрика/ANF/AuditLedger.hoeffding_radius; concRadius 0 попаданий. Регрессионный набор — tests/, это не механизм живого пути |
-| Cert/Core CertStep COMMIT | Cert/Core CertStep COMMIT: (и (spend_anytime, record_floor) |
+| Cert/Telescope additive_ledger_telescope | Носителя имени нет (additive_ledger_telescope: 0); аддитивный телескоп δ-бюджета есть: alpha_rem = DELTA_TOTAL − Σ шагов·α/n_dom |
+| Regression batch инварианты (ortho, implication, ANF, concRadius, §3.9, adder) | Носителя нет (concRadius: 0 вхождений); регрессионный набор — tests/, не механизм живого пути |
+| Cert/Core CertStep COMMIT | Cert/Core CertStep COMMIT: spend_anytime, record_floor |
 | OOS-бенчмарк | Отдельный измерительный скрипт (замер 3.45/3.87/5.05 → 2.91/3.74/3.76 нат), в цикл не входит; механизма для переноса нет |
 | EF21 in-step quantized training | Носителя нет (train_ef21, _ef21_step, ef21_qat: 0 вхождений — классов нет, а не мертвы). Реальный EF21: hagi/base/gpu.py::train_task_ef21_muon_gpu (GPM), hagi/models/lm.py (_ef21_s — масштаб EF21 в ByteLM, мёртвая модель). |
 | / budget allocation + Fisher tolerances | /fisher_tolerances — вне модуля вызовов нет; распределение бюджета по экспертам/допуски Фишера для byte-LM не нужны |
