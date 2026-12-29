@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (512)
+## в коде (518)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -521,6 +521,12 @@
 | Hagi/Theory/EvidenceDuplication.lean: unique_le_raw, duplication_understates (k копий домена дают N символов, а не k·N: цена объёма занижается ровно в k раз) | `hagi/selfdev/unified.py::Unified._compact_book`, `Unified.DEDUP_EXACT` | Один отпечаток байтов — одна запись книги: копии сводятся при загрузке, точный дубль не принимается при приёме |
 | Hagi/Theory/BlockSupportStorage.lean: apply_eq_of_block, support_le_full (ненулевые столбцы в C ⇒ действие совпадает с действием на урезанный вектор) | `hagi/selfdev/unified.py::_pack_state`, `_unpack_state`, `Unified.save` | Матрица с прямоугольной опорой пишется только рамкой (W_gq 24×164 из 304×304): unified.pt 14,4 → 10,0 МБ, восстановление поточечно точное |
 | Hagi/Theory/StorageLoss.lean: loss_mono_in_bpw, benefit_bounded, min_loss_at_lowest_bpw, negative_everywhere (при ограниченной выгоде убыток минимален на самой дешёвой упаковке; если цена выше выгоды при всех разрядностях — модель не окупается) | `hagi/selfdev/unified.py::_pack_state`, `_unpack_state`, `Unified.save` | Хранение без потерь по прямоугольной опоре матриц (выгода не меняется, цена ниже): unified.pt 14,4 → 10,0 МБ |
+| Hagi/Theory/MixtureBound.lean: sum_w_log_le_log_mix, neg_log_mix_le (потеря смеси не больше взвешенного среднего потерь экспертов — неравенство Гиббса) | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.predict_probs`, `update` | Смесь Σ wᵢ·pᵢ с весами Хеджа (пол HEDGE_FLOOR 0.001, сумма ровно 1); потеря смеси не хуже среднего по экспертам |
+| Hagi/Theory/CePhysicalBound.lean: uniform_ce_byte (log 256 = 8·ln2 — опорная граница байта) | `hagi/models/optimal_lm.py::HagiOptimalLM.logits`, `hagi/models/archiver.py::compress` | Порог «хуже равномерного» — 5.545 нат; живая книга: 0 % окон выше 3 нат, максимум 2.037 |
+| Hagi/Theory/DeltaBudget.lean: never_binding, derived_delta (при выигрыше больше допуска вероятностное ограничение Δ не действует) | `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` (0.05), `hagi/selfdev/unified.py::Unified.STEPS_PLANNED` (4000), `entry["alpha_rem"]` | Цена шага = DELTA_TOTAL/STEPS_PLANNED = 1.25e−5: бюджет оплачивает 4000 шагов, alpha_rem > 0 (при 742 принятых 0.0407) |
+| Hagi/Theory/InsampleBias.lean: insample_overstates, true_gain_bound (измеренное на обучении улучшение не меньше истинного) | `hagi/selfdev/unified.py::Unified.ingest` (`ce`, `ce_trained`, `tail_ce`) | ce — отложенная CE цикла обучения (срез 15 % с конца), ce_trained — та же величина, tail_ce — сетка последних 20 % домена: два инструмента, отношение медиан 2.15 |
+| Hagi/Theory/BudgetStop.lean: remaining_not_pos_of_exhausted, step_budget_derived (при исчерпании бюджета шаги не могут быть приняты) | `hagi/selfdev/unified.py::Unified.ingest` (`alpha_rem`, `steps_accepted`) | alpha_rem = max(0, DELTA_TOTAL − α/n_dom·принятые); бюджет делится на число доменов с измеренной ce |
+| Hagi/Theory/PlasticityStability.lean: reject_iff_agg_worse, own_good_agg_bad, agg_dominates (при ухудшении средней доли книги приём отклоняется независимо от выигрыша домена) | `hagi/selfdev/unified.py::Unified.ingest` (worst-гейт, хвосты), `Unified._worst_exceeds` | Приём решают два критерия: CE нового домена и вред старым (worst-дрейф + хвосты); ухудшение книги откатывает домен даже при выигрыше домена |
 
 ## измерено — не принято (176)
 
@@ -703,7 +709,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Замер 74 адаптеров: выигрыш медиана −0.00188 (gain > 0 — 44.6 %), радиус EB медиана 0.23671; принято 0 из 74 |
 
-## не применимо (601)
+## не применимо (604)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1308,3 +1314,6 @@
 | Hagi/Theory/CapacityPerParameter.lean: within_capacity_iff, grow_exceeds_capacity, params_from_ratio (запас байтов на параметр ρ = N/p; рост сверх N/ρ снижает запас ниже ρ) | Порога ρ в коде нет; живой запас 106.7 байт на параметр (103.8 МБ книги на 973130 параметров) — рост параметров не ограничен |
 | Hagi/Theory/RatioSufficiency.lean: ratio_sufficiency, scaling_invariance, shrink_raises_ratio (при однородности нулевой степени качество зависит только от N/p) | Правило отношения; в коде качество мерится по доменам и срезам, проверки однородности нет |
 | Hagi/Theory/ParamVerdict.lean: param_pays_iff, harmful_regardless_of_price, price_flips_verdict (судьбу параметра решает сравнение измеренного вреда с ценой хранения; при вреде > 0 цена не спасает) | Решение о параметрах принимается worst-гейтом по измеренному вреду (ADMIT_MEM_COST = 0.0032), а не по цене хранения отдельно |
+| Hagi/Theory/BreakevenCorpus.lean: pays_iff_breakeven, breakeven_shrinks_with_bpw, gain_drop_dominates (порог объёма равен bpw·P/gain; меньшая разрядность снижает порог, только если выгода не падает быстрее) | Порог объёма в коде не вычисляется; живой запас 106.7 байт на параметр |
+| Hagi/Theory/ContextCoverage.lean: uncovered_share_real, order_growth, insample_not_ceiling (число контекстов 256^k растёт экспоненциально, покрытие падает) | PPM в коде до порядка 4 (ctx[0..3]); доля непокрытых контекстов не считается |
+| Hagi/Theory/SearchEfficiency.lean: profitable_iff, needed_acceptance, wasted_share (цена успеха равна цене попытки, делённой на долю принятых) | Соотношение в коде не вычисляется: приём решают worst-гейт и хвосты, а не доля принятых |

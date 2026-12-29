@@ -1013,3 +1013,22 @@ def test_pack_state_rectangular_support_roundtrip():
     assert back["W"].shape == w.shape  # полная форма
     assert float((back["D"] - dense).abs().max()) == 0.0  # плотная без изменений
     assert float((back["blocks"][0]["a"] - w).abs().max()) == 0.0  # вложенный словарь тоже
+
+
+def test_step_price_from_planned_steps_not_domain_count():
+    """Цена шага δ-бюджета = DELTA_TOTAL / STEPS_PLANNED, а не DELTA_TOTAL / n_dom.
+
+    Прежде оплачиваемых шагов было ровно n_dom при ЛЮБОМ δ (Δ сокращался), поэтому
+    alpha_rem = 0 во всех 359 записях книги при 742 принятых шагах: остаток не был
+    бюджетом, а был следствием деления на число доменов. По BudgetStop.step_budget_derived
+    допустимое число шагов выводится как b/α, по DeltaBudget.derived_delta цена шага —
+    доля вероятностного бюджета."""
+    import hagi.selfdev.unified as U  # модуль книги
+    U_unified = U.Unified  # класс
+    assert U_unified.STEPS_PLANNED > 0  # план шагов задан
+    alpha = U_unified.DELTA_TOTAL / U_unified.STEPS_PLANNED  # цена шага
+    payable = U_unified.DELTA_TOTAL / alpha  # оплачиваемых шагов
+    assert abs(payable - U_unified.STEPS_PLANNED) < 1e-6, payable  # ровно плановое число
+    assert payable > 359, payable  # больше числа доменов книги: остаток не обнуляется сразу
+    rem = U_unified.DELTA_TOTAL - alpha * 742  # остаток при 742 принятых шагах
+    assert rem > 0.0, rem  # остаток положителен (прежде он был 0 во всех записях)

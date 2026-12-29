@@ -791,7 +791,7 @@ class Unified:
             entry["widen_rolled_back"] = True; entry["widen_paid"] = {"dE": 0.0, "threshold": entry.get("widen_paid", {}).get("threshold"), "ok": False}  # рост снят: оплачен не был
             self.domains.setdefault(source, {})["widen_tried"] = [int(_wu[0].dim), int(self.model.dim)]  # как в ROLLBACK по dV̂: этот домен расширение не оправдал
         # δ-бюджет как реальный ledger (DeltaChannel/UnifiedThreshold.unified_gate_bonf): каждый принятый шаг тратит α/n_dom; остаток — в записи
-        _n_dom = max(1, sum(1 for e_ in self.domains.values() if isinstance(e_, dict) and e_.get("ce") is not None)); _alpha_step = self.DELTA_TOTAL / _n_dom  # цена шага
+        _alpha_step = self.DELTA_TOTAL / max(1.0, self.STEPS_PLANNED)  # цена шага: доля δ-бюджета на запланированный шаг (DeltaBudget.derived_delta). Прежде делилось на число доменов — тогда оплачиваемых шагов ровно n_dom при любом δ, и остаток всегда 0
         _prev = self.domains.get(source) if isinstance(self.domains.get(source), dict) else {}  # прежняя запись этого домена (повторный приём заменяет, а не добавляет шаг)
         entry["steps_accepted"] = int(_prev.get("steps_accepted") or (0 if _prev.get("rolled_back", True) else 1)) + (0 if rolled_back else 1)  # счётчик принятых шагов домена (ledger_spend_le_total: ровно α/n_dom за шаг)
         _spent = _alpha_step * sum(int(e_.get("steps_accepted") or 0) for e_ in self.domains.values() if isinstance(e_, dict) and e_ is not _prev)  # потрачено всеми доменами (кроме текущего — его счётчик в entry)
@@ -1330,7 +1330,8 @@ class Unified:
     ADAPTER_RANKS = tuple(int(x) for x in os.environ.get("HAGI_ADAPTER_RANKS", "1,2,4").split(","))  # ранги кандидатов волокна (ortho-fiber)
     ADAPTER_WARM_START = os.environ.get("HAGI_ADAPTER_WARM", "0") == "1"  # тёплый старт свежего адаптера весами лучшего домена (FREE-эвристика; по теории WarmUp — identity-старт, поэтому выключен)
     ADAPTER_STEPS = int(os.environ.get("HAGI_ADAPTER_STEPS", "60"))  # число шагов warm-up доменного адаптера (ortho-fiber, тело заморожено); A/B
-    DELTA_TOTAL = float(os.environ.get("HAGI_DELTA_TOTAL", "0.05"))  # общий бюджет ложного приёма (DeltaChannel.deltaLevel; unified_gate_bonf: α/n_dom на домен)
+    DELTA_TOTAL = float(os.environ.get("HAGI_DELTA_TOTAL", "0.05"))  # общий бюджет ложного приёма (DeltaChannel.deltaLevel): вероятность, не доля шагов
+    STEPS_PLANNED = float(os.environ.get("HAGI_STEPS_PLANNED", "4000"))  # плановое число оплачиваемых шагов книги: цена шага = DELTA_TOTAL/STEPS_PLANNED; остаток alpha_rem > 0, пока принято меньше (BudgetStop.step_budget_derived)
     MDL_PRICE = os.environ.get("HAGI_MDL_PRICE", "0") == "1"  # MDL-цена прироста параметров в worst-гейте (UnifiedThreshold.thr); A/B
     ANCHOR_CLIPPED = os.environ.get("HAGI_ANCHOR_CLIPPED", "1") == "1"  # clipped-EB в гейте по опоре (тяжёлый хвост: Бернстайн слеп к дрейфу 2.1 nat)
     ANCHOR_ALPHA = 0.05  # доля ложных срабатываний гейта по опоре на один домен
