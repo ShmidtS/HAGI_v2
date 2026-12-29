@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (523)
+## в коде (524)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -532,6 +532,7 @@
 | Hagi/Optimization/GpmBeforePolar.lean: projection_kills, right_factor_preserves (любая финальная проекция обнуляет U; безопасность порядка вакуумна) | `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/base/trunk_ops.py` (проекция дополнения), `hagi/models/optimal_lm.py::HybridMuonAdamW._proj_out` | Проекция на дополнение подпространства выполняется перед шагом: _proj_out(x) = x − U(Uᵀx); порядок «поляр затем проекция» защищает так же, как обратный |
 | Hagi/Cert/ForgetCore.lean: forget, forgetGate, forgetGate_zero_iff, forgetGate_zero_imp, forgetGate_imp_mean_le, spent_le_budget, constant_tol_unbounded (гейт забывания: forget = CE_после − CE_до по доменам; допуск 0 означает любое ухудшение) | `hagi/selfdev/unified.py::Unified.FORGET_TOL` (0.0), `Unified._repair_forgetting`, `Unified.WORST_TOL` | Допуск забывания FORGET_TOL = 0: прирост CE старого домена блокирует приём (post <= pre + 0 и worst <= WORST_TOL); бюджет шагов spent_le_budget — alpha_rem |
 | MaxDominatesMean.mean_can_improve_while_max_worsens — гейт по наихудшему домену при слепом среднем | `hagi/selfdev/unified.py::Unified._worst_exceeds` (`clipped_gain_lcb`, `beyond`), `Unified.regression` | clipped_gain_lcb — прирост CE старых с радиусом: положительный означает вред. Проверка книги: принятые 354, медиана lcb −0.5885 (старые улучшились), ни одна принятая не имеет вред > +0.25; откатанные 4 — regression = True при worst 1.26–2.42 (правило WORST_TOL); mean_gate_blind у 144 — среднее не видит вред наихудшего; сырой worst_growth (медиана 0.66, p90 1.60) не читается как вред: гейт решает по сертифицированной границе, радиус шумных доменов до 0.93 поглощает прирост |
+| Hagi/Theory/SaturatedBasis.lean: k_new_zero_of_saturated, frozen_forever (упёршийся в потолок базис не обновляется) | `hagi/models/optimal_lm.py::GPM_MAX_RANK_FRAC` (0.65), `hagi/models/optimal_lm.py::update_gpm_bases` (max_k = max(1, int(d_in·0.65)); k_new = max(0, min(k_new, max_k − cur_r))) | Потолок — `GPM_MAX_RANK_FRAC` (0.65): ранг базиса r ≤ 0.65·d_in, при r = d рост невозможен (RankPressure.span_blocks_all); накопленный базис не сжимается — потолок ограничивает только прирост. Цепочка двух приёмов: 0.85 против 0.65 — CE нового 0.47073 против 0.47132 (−0.0006 ната) и вред старым 0.0992 против 0.1006, цена +0.48 МБ (ранг 235 против 197); 0.4 базис уже 197 не уменьшает. Оставлено 0.65 |
 
 ## измерено — не принято (176)
 
@@ -714,7 +715,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Живой гейт `_live_adapter` отвергает все 74 обученных. Независимый замер mean выигрыша без радиуса: медиана −0.0091, положительных 15/40, выше порога 0.005 только 7/40, максимум +0.022 — эффект ничтожен сам по себе, не только после радиуса EB (медиана 0.201); 0/40 прошли гейт |
 
-## не применимо (608)
+## не применимо (607)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1302,7 +1303,6 @@
 | Hagi/Theory/AdmissibleFractionCeiling.lean: card_good_mul_le, card_good_le, fraction_le_mean_over_threshold, exists_not_good_of_mean_lt (доля выше порога ≤ mean/θ — неравенство Маркова) | Теорема о доле; объекта в коде нет — отбор волокон решает _live_fiber (145 из 235); при среднем 0.00211 и пороге 0.00513 доля ≤ 41 % (≤ 96 из 235) |
 | Hagi/Theory/ProtectionCapacity.lean: capacity_lt_one, no_full_protection, must_retire (направлений d меньше областей m ⇒ полная защита невозможна) | Теорема-счёт; защита старых областей идёт через `update_gpm_bases`/`GPMFreeRatio` (WIDEN_MIN_RHO 0.025) |
 | Hagi/Theory/RankPressure.lean: span_blocks_all, retire_threshold (базис ранга r блокирует долю r/d; при r ≥ d рост невозможен) | Теорема-счёт; базисы GPM строятся по порогу энергии (energy_thresh) и загружаются: USE_GPM = 1 (по умолчанию), подпространство входов старых доменов защищено |
-| Hagi/Theory/SaturatedBasis.lean: k_new_zero_of_saturated, frozen_forever (упёршийся в потолок базис не обновляется) | Теорема-счёт; потолок max_rank_frac в коде не задан отдельным параметром |
 | Hagi/Theory/RevocationPolicy.lean: retire_pays_iff, greedy_order_optimal (снятие защиты окупается при h ≤ v·c; жадный порядок оптимален) | Теорема-счёт; отзыв защиты в живом пути — по порогу rho_free (WIDEN_MIN_RHO), жадной очереди нет |
 | Hagi/Theory/EquimarginalGrowth.lean: grow_pays_iff, transfer_improves, only_best_lever (расти выгодно ⟺ цена объёма ≤ маргинальная отдача) | Порог объёма — ADMIT_MEM_COST (0.1) в гейте роста блоков; правило переноса рычагов не реализовано |
 | Hagi/Theory/ReturnsCurve.lean: stop_at_first_below, optimum_is_first_violation (при убывающей отдаче остановка роста — первый индекс g < λ) | Рост ширины откатывается по rho_free, а не по кривой отдачи |

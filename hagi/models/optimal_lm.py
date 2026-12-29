@@ -1756,9 +1756,13 @@ def _orthonormal_check(U: np.ndarray, name: str) -> np.ndarray:  # посылк�
     return U  # базис ортонормирован — как есть
 
 
+GPM_MAX_RANK_FRAC = float(os.environ.get("HAGI_GPM_MAX_RANK_FRAC", "0.65"))  # потолок ранга базиса GPM: доля d_in; ранг r блокирует r/d направлений шага (RankPressure.span_blocks_all), при r >= d рост невозможен
+GPM_ENERGY_THRESH = float(os.environ.get("HAGI_GPM_ENERGY", "0.90"))  # доля энергии входов, попадающая в защиту
+
+
 def update_gpm_bases(model: "HagiOptimalLM", data: bytes, gpm_left: dict[str, t.Tensor],  # базисы защищённого подпространства (ИМЯ веса -> базис; по id после перезапуска не совпадали)
                      right_names: tuple[str, ...] | None = None,  # имена весов с правым базисом (softmax-голова: h_out @ emb.T); по умолчанию — из HAGI_GPM_RIGHT (замер: ранг 15 из 24 на emb душит новый домен — средний CE ствола 2.76 -> 3.34; включать осознанно)
-                     energy_thresh: float = 0.90, max_rank_frac: float = 0.65) -> None:  # порог энергии и доля ранга
+                     energy_thresh: float = GPM_ENERGY_THRESH, max_rank_frac: float = GPM_MAX_RANK_FRAC) -> None:  # порог энергии и доля ранга
     """Обновить базисы GPM по активациям домена: для каждой матрицы — входы, SVD, 90% энергии,
     не более max_rank_frac·d_in столбцов; прежний базис сохраняется (объединение через QR)."""
     arr = np.frombuffer(data, dtype=np.uint8).astype(np.int64)  # байты
