@@ -1334,6 +1334,7 @@ class Unified:
     ADAPTER_RANKS = tuple(int(x) for x in os.environ.get("HAGI_ADAPTER_RANKS", "1,2,4").split(","))  # ранги кандидатов волокна (ortho-fiber)
     ADAPTER_WARM_START = os.environ.get("HAGI_ADAPTER_WARM", "0") == "1"  # тёплый старт свежего адаптера весами лучшего домена (FREE-эвристика; по теории WarmUp — identity-старт, поэтому выключен)
     ADAPTER_STEPS = int(os.environ.get("HAGI_ADAPTER_STEPS", "60"))  # число шагов warm-up доменного адаптера (ortho-fiber, тело заморожено); A/B
+    TAIL_MIN_BYTES = int(os.environ.get("HAGI_TAIL_MIN_BYTES", "8256"))  # наименьшая длина домена, у которой меряется хвост (тот же порог, что в _tail_mean): короче — оценка нестабильна
     DELTA_TOTAL = float(os.environ.get("HAGI_DELTA_TOTAL", "0.05"))  # общий бюджет ложного приёма (DeltaChannel.deltaLevel): вероятность, не доля шагов
     STEPS_PLANNED = float(os.environ.get("HAGI_STEPS_PLANNED", "4000"))  # плановое число оплачиваемых шагов книги: цена шага = DELTA_TOTAL/STEPS_PLANNED; остаток alpha_rem > 0, пока принято меньше (BudgetStop.step_budget_derived)
     MDL_PRICE = os.environ.get("HAGI_MDL_PRICE", "0") == "1"  # MDL-цена прироста параметров в worst-гейте (UnifiedThreshold.thr); A/B
@@ -2580,7 +2581,7 @@ class Unified:
             return None  # прочие архитектуры — без неё
         k = self.k  # длина контекста
         b = data[-n:]  # хвост
-        if len(b) < k + 64:  # мало
+        if len(data) < self.TAIL_MIN_BYTES:  # короткий ДОМЕН (не срез): хвост на 112 байтах разлетается (три записи выше ln 256 = 8 бит); порог тот же, что у _tail_mean
             return None  # нет
         a = _np.frombuffer(b, dtype=_np.uint8).astype(_np.int64)  # индексы
         pos = _np.arange(0, len(a) - k, max(1, k // 2))  # начала окон с перекрытием

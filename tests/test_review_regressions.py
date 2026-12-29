@@ -1055,3 +1055,19 @@ def test_tail_ce_above_uniform_bound_is_flagged():
     assert flag(7.705) == {"ce_worse_than_uniform": 11.12}  # выше границы — пометка в битах
     assert flag(0.824) == {}  # обычное значение — без пометки
     assert flag(None) == {}  # нет значения — без пометки
+
+
+def test_tail_ce_requires_domain_longer_than_tail_guard():
+    """_tail_ce меряет хвост только у домена длиннее TAIL_MIN_BYTES (8256), как _tail_mean.
+
+    Прежде порог был k + 64 = 128, и на доменах 4.6–4.8 КБ оценка хвоста разлеталась: три
+    записи книги получили tail_ce выше физической границы байта (ns_0410 7.705 нат = 11.1 бит,
+    chat_live 11.93, ns_0613 5.696). ns_0613 (212 КБ) при пороге 8256 даёт 0.9030 вместо
+    5.6955 — старая оценка была шумом малого хвоста."""
+    import hagi.selfdev.unified as U
+    assert U.Unified.TAIL_MIN_BYTES == 8256, U.Unified.TAIL_MIN_BYTES  # порог совпадает с _tail_mean
+    u = object.__new__(U.Unified)  # без __init__
+    u.k = 64  # длина контекста
+    u.model = type("M", (), {"ARCH": "optimal"})()  # заглушка модели нужной архитектуры
+    assert u._tail_ce(b"x" * 5000) is None  # короткий домен — не меряется
+    assert u._tail_ce(b"") is None  # пустой — не меряется

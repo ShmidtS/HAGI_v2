@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (519)
+## в коде (520)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -528,6 +528,7 @@
 | Hagi/Theory/BudgetStop.lean: remaining_not_pos_of_exhausted, step_budget_derived (при исчерпании бюджета шаги не могут быть приняты) | `hagi/selfdev/unified.py::Unified.ingest` (`alpha_rem`, `steps_accepted`) | alpha_rem = max(0, DELTA_TOTAL − α·принятые); STEPS_PLANNED = 4000 приёмов оплачено (прежде цена делилась на число доменов и остаток был 0 всегда) |
 | Hagi/Theory/PlasticityStability.lean: reject_iff_agg_worse, own_good_agg_bad, agg_dominates (при ухудшении средней доли книги приём отклоняется независимо от выигрыша домена) | `hagi/selfdev/unified.py::Unified.ingest` (worst-гейт, хвосты), `Unified._worst_exceeds` | Приём решают два критерия: CE нового домена и вред старым (worst-дрейф + хвосты); ухудшение книги откатывает домен даже при выигрыше домена |
 | Hagi/Theory/MaxDominatesMean.lean: mean_le_of_max_le, mean_can_improve_while_max_worsens (граница по наихудшему влечёт границу среднего, обратное неверно) | `hagi/selfdev/unified.py::Unified._worst_exceeds`, `Unified.WORST_TOL_ROLLBACK` | Гейт приёма ограничен по НАИХУДШЕМУ старому домену (worst-дрейф), а не по среднему: среднее может улучшиться при ухудшении максимума |
+| Hagi/Theory/CePhysicalBound.lean — порог измерения хвоста: домен короче 8256 байт не меряется (метрика хвоста на 112 байтах разлетается) | `hagi/selfdev/unified.py::Unified._tail_ce`, `Unified.TAIL_MIN_BYTES` (8256), `Unified._tail_mean` | TAIL_MIN_BYTES = 8256 у _tail_ce и _tail_mean: три записи книги с tail_ce выше ln 256 устранены — ns_0410 и chat_live короче порога, ns_0613 (212 КБ) даёт 0.9030 вместо 5.6955 |
 
 ## измерено — не принято (176)
 
