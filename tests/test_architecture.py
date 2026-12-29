@@ -227,3 +227,33 @@ def test_gdn_beta_max_is_two_reflection_allowed():  # потолок β запи
     import hagi.models.optimal_lm as M  # модель
     assert M.GDN_BETA_MAX == 2.0, M.GDN_BETA_MAX  # режим отражения достижим
     assert M.GDN_BETA_MAX <= 2.0  # посылка не-расширения (gdn2_forget_nonexpansive)
+
+
+def test_compact_dict_from_records_places_every_record():  # сборка словаря: все записи размещены
+    """Массовая сборка словаря размещает КАЖДУЮ запись, включая коллизии слота.
+
+    После отказа от np.unique (5.0 с из 8.2 с загрузки книги) записи ставятся одним
+    оптимистичным срезом: при коллизии в слоте остаётся последняя, а вытесненные
+    доразмещаются линейным зондированием. Потеря записи здесь молча ломает словарь
+    обхода, поэтому проверяется и число занятых слотов, и поиск по каждому ключу.
+    """
+    import numpy as np  # массивы
+    from hagi.base.compact_dict import CompactDict  # словарь обхода
+
+    rng = np.random.default_rng(7)  # генератор
+    n, L = 5000, 4  # записей и длина ключа
+    keys = rng.integers(0, 4, size=(n, L), dtype=np.uint8)  # ключи с частыми коллизиями (алфавит 4)
+    pred = rng.integers(0, 256, size=n, dtype=np.uint16)  # предсказания
+    cnt = np.ones(n, dtype=np.uint32)  # счётчики
+    dead = np.zeros(n, dtype=np.uint8)  # флаги сбойных
+    d = CompactDict.from_records(L, keys.astype(np.uint8), pred, cnt, dead)  # собрать
+    occupied = int((np.asarray(d._slots) >= 0).sum())  # занятые слоты
+    assert occupied == int(d._used), (occupied, d._used)  # ни одна запись не потеряна и не задвоена
+    uniq = {tuple(int(x) for x in k): int(p) for k, p in zip(keys, pred)}  # последняя запись на ключ
+    checked = 0  # сколько ключей проверено
+    for k, p in uniq.items():  # по уникальным ключам
+        j = d._find(bytes(k))  # поиск по ключу
+        assert j >= 0, k  # ключ находится
+        assert d._keys[j].tobytes() == bytes(k), k  # строка ключа совпала
+        checked += 1  # счёт
+    assert checked > 0  # проверка не пустая

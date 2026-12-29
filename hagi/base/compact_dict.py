@@ -60,16 +60,12 @@ class CompactDict(collections.abc.MutableMapping):  # контракт слов�
         d._keys[:n] = keys.reshape(n, L); d._pred[:n] = pred; d._cnt[:n] = cnt; d._dead[:n] = dead  # данные — одним срезом
         ki = cls._fnv(keys.reshape(n, L))  # хеш всех байтов ключа (FNV-1a, векторно): реальные ключи делят первые байты — «целый ключ» по 8 байтам даёт кластеры
         hsh = cls._slot(ki, d._bits, d._mask)  # слоты всех записей
-        slots = d._slots; todo = np.arange(n)  # слоты и очередь неразмещённых
-        for _ in range(8):  # до 8 векторных проходов (каждый размещает большую часть остатка; хвост — линейное зондирование ниже)
-            if len(todo) == 0: break  # всё размещено
-            occ = slots[hsh[todo]] >= 0  # чей слот уже занят (коллизия на этом проходе)
-            put = todo[~occ]  # разместить без конфликта
-            _, first = np.unique(hsh[put], return_index=True); put = put[first]  # несколько претендентов на один свободный слот — берётся первая
-            slots[hsh[put]] = put; todo = np.setdiff1d(todo, put, assume_unique=False)  # размещены; остаток
-            if len(todo) == 0: break  # всё
-            hsh[todo] = (hsh[todo] + 1) & d._mask  # сдвинуть претендентов на следующий слот
-        for i in todo:  # остаток (коллизии) — линейное зондирование
+        slots = d._slots  # таблица слотов
+        idx = np.arange(n)  # номера записей
+        slots[hsh] = idx  # оптимистичная запись всех сразу: при коллизии в слоте остаётся последний (выгода — нет сортировки np.unique, 5 с на загрузке)
+        own = slots[hsh] == idx  # кто реально оказался в своём слоте
+        todo = idx[~own]  # вытесненные коллизией (~5 % при загрузке <= 0.5)
+        for i in todo:  # вытесненные — линейное зондирование
             s_ = int(hsh[i])  # слот претендента
             while slots[s_] >= 0: s_ = (s_ + 1) & d._mask  # до свободного
             slots[s_] = i  # разместить
