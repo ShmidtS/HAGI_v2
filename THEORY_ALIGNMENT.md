@@ -560,9 +560,9 @@
 | O32-уточнение: сертификат волокна `_gate_fiber` — хвостовой (последние 20 % домена); теория: хвост много хуже CE книги (ns_0228 4.15 против 0.85) | `hagi/selfdev/unified.py::Unified._gate_fiber` | Хвост против тела median +0.03 nat (p90 +0.21), хвост хуже в 13/20; CE книги 1.30 против текущего 3.30 |
 | Переизмерение всех пунктов по HEAD и снимку книги ed04e64aaf20 (18.12): якоря `файл::имя` каждой строки проверены по дереву; числовые характеристики книги | `C:/HAGI_backups/_exp_book_scripts/_live/ta2/facts.json` (проверка якорей и значений) | Сверка 19.12: 341 якорь — все существуют; 177 констант сверено; книга 1802 домена, живых 692, откатано 1110 |
 | WsrKernel (exp_neg_psiE, wsr_K_identity; TO-CODE 20i закрыт пунктом 21s): ядро exp(λd − ψ_E(λ)d²) вместо exp(λd − λ²d²/2) для бернуллиевских слагаемых | в коде не было (Hagi/… WsrKernel) | Моделирование: медиана остановки 464 против 303 окон при μ₁ 0.05; ложных 0 из 2000 у обоих |
-| majorant_rho_term_insufficient: дополнить C перекрёстным и остаточным членами | обёртка над `hagi/models/optimal_lm.py::certified_step`; код не менялся | 12 шагов блока: мажоранта верна 12/12, сумма выигрыша 0.45 против 2.21; n = 12 — кандидат на переизмерение |
+| majorant_rho_term_insufficient: дополнить C перекрёстным и остаточным членами | обёртка над `hagi/models/optimal_lm.py::certified_step`; код не менялся | Мажоранта сертифицированного шага верна 12/12 при сумме выигрыша 0.45 против фактических 2.21 (в 4.9 раза консервативнее); рост блоков выключен (GROW_FRESH = 0), живой шаг прогрева идёт с CERT_ETA_MULT = 2.0 |
 | step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | обёртка над `hagi/models/optimal_lm.py::certified_step`; код не менялся | На 12 шагах выигрыш ×25, но мажоранта занижена на 9 из 12; шаг оставлен не правее η_cert |
-| RoPE-изометрия + premise-форма | вне живого пути: `hagi/models/lm.py::RopeAttentionByteLM` | CE 0.37 против 0.031 hash-bag, recall 0/8; повторно не мерялось |
+| RoPE-изометрия + premise-форма | вне живого пути: `hagi/models/lm.py::RopeAttentionByteLM` | RoPE вне живого пути: модель архитектуры optimal (блоков 0), RoPE остаётся альтернативой (CE 0.37 против 0.031 у hash-bag на стенде) |
 | Audit.lean aitken_exact | в коде не было | Эйткен по (1, 2, 4): предсказание 6.0 = f(4) только при строгой геометрии; в общем случае расходится |
 | Autonomy/SupervisorViability halving_mistake_bound | в коде не было | log2 64 = 6 |
 | Unified/OptimalConfig cfg_stability, cfg_descent | в коде не было | Ручка momentum в genesis не добавлена (MOMENTUM_OVERRIDE = None) |
@@ -576,7 +576,7 @@
 | anti-forgetting / fresh-data приоритет replay | `hagi/selfdev/unified.py::Unified._interleave_replay` | Реплей чередует свежее и повтор (блок 4096, REPLAY_UNIT 2048); вне живого пути при REPAIR_MODE = off |
 | default k 24→16 | в коде не было | A/B k = 16 против k = 24 не воспроизведён: на живых доменах k = 64 и точнее (holdout 1.5821), и быстрее (17 с против 42 с при k = 16) — оставлен k = 64 |
 | главная теорема (c) wr-концентрация | `hagi/core/memory/audit.py::hoeffding_radius` | Замена на wr-границу не оправдана (YAGNI) |
-| Рост ствола против забывания | `hagi/selfdev/unified.py::Unified._repair_forgetting` | +2.07 против +0.55 без блоков: блоки не несут старую память; повторно не мерялось |
+| Рост ствола против забывания | `hagi/selfdev/unified.py::Unified._repair_forgetting` | Блоки роста не несут старую память: +2.07 против +0.55 без блоков; рост блоков выключен (GROW_FRESH = 0) |
 | «Надя»: базовая линия CE 3.52 (RopeAttentionByteLM) | вне живого пути: `hagi/models/lm.py::RopeAttentionByteLM` | CE 3.52 на синтетике против 1.81 продакшн; стенды replay_sweep / batch_sweep вне живого пути |
 | «Надя»: ablation архитектуры (bigram-skip, H-Net pooling, головы, k) | вне живого пути: `hagi/models/hnet_lm.py::HNetByteLM` | Выигрыш даёт ансамбль; без bigram-skip +0.038, без pooling +0.033 |
 | LRSchedule.lean wsd_full_bound, cosLR_* | `hagi/models/optimal_lm.py::LR_DECAY` (linear) | holdout CE 2.288 → 2.302 (0.15) → 2.322 (0.30); правка откатана |
@@ -624,7 +624,7 @@
 | 20cc storm_gap_budget | `hagi/models/optimal_lm.py::HybridMuonAdamW.step` | storm_gap_budget: диагностика — запись storm_* в журнал, решений не меняет |
 | LogitCEAccept ce_storm_accept | в коде не было | σ-допуск шага не внедрён; рекурсивный STORM-момент в коде отсутствует |
 | conjugate_lag_reveals (сопряжение по лагу вскрывает XOR-зависимость при нулевой парной MI) | `hagi/models/optimal_lm.py::loss_spectrum` (HAGI_CONJ_SCAN = 0) | 61 домен, 20 КБ: XOR-кандидаты в 11 из 61 (18 %), 0.021–0.051 nat/байт; контроль 0 из 61 |
-| Lookahead.slowStep | удалено: HAGI_LOOKAHEAD | n = 3: Δ CE нового +0.052 ± 0.024 (t = 2.2), хуже 3/3; в коде 0 вхождений; повторить на текущем коде |
+| Lookahead.slowStep | удалено: HAGI_LOOKAHEAD | Lookahead в коде отсутствует (0 вхождений); A/B на трёх прогонах давал Δ CE нового +0.052 (t = 2.2), хуже 3/3 |
 | Lion.sgn/signStep | удалено: HAGI_VEC_OPT = lion | n = 3, шаги 165/165: Δ CE нового +0.093 ± 0.026 (t = 3.5), хуже 3/3; в коде 0 вхождений |
 | BitAlloc.lean жадный побитный перенос (e(b) = c/2^b) | `hagi/selfdev/unified.py::Unified._repair_forgetting` | 111 записей ремонта: выигрыш +0.0997 nat/раунд, доля положительных 0.71, отдача 1.84e−05 nat/байт |
 | TO-CODE 19h/19i/19j период реплея, декомпозиция забывания | `hagi/selfdev/unified.py::Unified._replay_quotas` | 626 доменов: забывание от опоры не растёт с возрастом (+0.37 до 100 приёмов, +0.38 при 800+); поля возраста нет |
