@@ -10,7 +10,7 @@
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
 | Decay λ = ρ/(η·T) (decay_lambda_ge) | `hagi/models/optimal_lm.py::WD_RHO`, `hagi/models/optimal_lm.py::train_optimal` | WD_RHO = 2e-3; λ = ρ/(η·T) считается на каждом приёме (T — шагов приёма) |
-| Отзыв волокон после trunk-приёма (O34) | `hagi/selfdev/unified.py::Unified._prune_fiber_bank`, `hagi/models/optimal_lm.py::eval_fiber_pair` | _prune_fiber_bank после каждого trunk-приёма отзывает до 64 волокон: вред = CE(ствол+волокно) − CE(ствола), критерий mean − r > 0 |
+| Отзыв волокон после trunk-приёма (O34) | `hagi/selfdev/unified.py::Unified._prune_fiber_bank`, `hagi/models/optimal_lm.py::eval_fiber_pair` | _prune_fiber_bank после каждого trunk-приёма перемеряет 16 волокон по кругу (FIBER_PRUNE_PER_INGEST): вред = CE(ствол+волокно) − CE(ствола), критерий mean − r > 0 → отзыв |
 | Периодическая самотрассировка приёма | `hagi/selfdev/selftrace.py::maybe_selftrace` | SELFTRACE_EVERY = 24: два полных ingest за запуск |
 | Эволюция генома обучения | `hagi/selfdev/evolve.py::SPACE`, `hagi/selfdev/evolve.py::current` | HAGI_EVOLVE = 1: эволюция lr_adam / momentum / warmup_frac (популяция 4, 40 шагов на кандидата) |
 | Growth/IntegrationOrder.lean:47 positive_selection_dominates | `hagi/selfdev/unified.py::Unified._revoke_harmful_adapter` | Отзыв адаптера, ухудшающего CE: удаление отрицательного члена отбора |
