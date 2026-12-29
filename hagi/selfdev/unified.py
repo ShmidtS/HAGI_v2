@@ -799,6 +799,10 @@ class Unified:
         if accept_ad is not None: entry["accept_adapter"] = accept_ad  # диагностика приёма через волокно
         entry["weights"] = " ".join(str(r.get("weights")) for r in reps)  # веса по повторам обучения (snapshot | ema): какие в модели
         entry["ce"] = (self._tail_ce(data) if rolled_back else ce) if accept_ad is None else entry["ce"]  # (через волокно — CE уже задан)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
+        _tl = entry.get("tail_ce")  # CE на хвосте домена (после приёма либо до обучения при откате)
+        if _tl is not None and float(_tl) > math.log(256):  # выше опорной границы байта (8 бит = ln 256): предсказатель хуже равномерного
+            entry["ce_worse_than_uniform"] = round(float(_tl) / math.log(2), 2)  # пометка в битах: запись исключается из отчётных агрегатов качества (CePhysicalBound.uniform_ce_byte)
+        else: entry.pop("ce_worse_than_uniform", None)  # пометка снимается: значение в пределах границы
         entry["tail_gate"] = tail_gate  # признак отката по хвостам
         entry["tail_mean_pre"] = tail_mean_pre  # среднее по хвостам до приёма
         entry["tail_mean_post"] = tail_mean_post  # среднее по хвостам после

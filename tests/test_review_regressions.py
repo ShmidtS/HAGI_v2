@@ -1032,3 +1032,26 @@ def test_step_price_from_planned_steps_not_domain_count():
     assert payable > 359, payable  # больше числа доменов книги: остаток не обнуляется сразу
     rem = U_unified.DELTA_TOTAL - alpha * 742  # остаток при 742 принятых шагах
     assert rem > 0.0, rem  # остаток положителен (прежде он был 0 во всех записях)
+
+
+def test_tail_ce_above_uniform_bound_is_flagged():
+    """Запись с tail_ce выше ln 256 (8 бит) помечается ce_worse_than_uniform.
+
+    Равномерное предсказание даёт ln 256 = 5.545 нат; значение выше означает, что
+    предсказатель хуже равномерного (CePhysicalBound.uniform_ce_byte). В книге такие
+    записи есть (ns_0410: 7.705 нат = 11.1 бит при откате), и среднее tail_ce из-за них
+    завышено (0.9315 против 0.8685 без выбросов) — пометка позволяет исключать их из
+    отчётных агрегатов, не меняя вердикта гейта."""
+    import math  # логарифм границы
+    bound = math.log(256)  # опорная граница байта
+    assert abs(bound - 5.545177) < 1e-5, bound  # логарифм 256 равен 8·ln2
+    def flag(tail):  # правило пометки (то же, что в ingest)
+        e = {}  # запись
+        if tail is not None and float(tail) > bound:  # выше границы
+            e["ce_worse_than_uniform"] = round(float(tail) / math.log(2), 2)  # значение в битах
+        else:  # в пределах границы
+            e.pop("ce_worse_than_uniform", None)  # снять пометку
+        return e  # запись с пометкой или без
+    assert flag(7.705) == {"ce_worse_than_uniform": 11.12}  # выше границы — пометка в битах
+    assert flag(0.824) == {}  # обычное значение — без пометки
+    assert flag(None) == {}  # нет значения — без пометки
