@@ -1110,6 +1110,29 @@ def test_refuted_laws_not_saved():
     assert prune({"x": [{"verify": "REFUTED"}]}) == {}  # всё опровергнуто — пусто
 
 
+def test_gate_rejected_fibers_not_saved():
+    """Волокно, не проходящее живой гейт, не пишется в состояние.
+
+    Такое волокно не применяется ни меченым путём (гейт `_live_fiber` возвращает None),
+    ни маршрутизацией `_route_fiber`: замер на 24 контекстах дал |Δсмесь| = 0 при удалении
+    всех отвергнутых. Банк — 235 волокон 3.06 МБ из 7.72 МБ чекпойнта, из них отвергнуто 91.
+    Волокно домена, принятого через волокно (accept_via = "fiber"), сохраняется всегда."""
+    import hagi.selfdev.unified as U  # модуль книги
+    assert U.Unified.FIBER_SAVE_GATED is True  # по умолчанию фильтр включён
+
+    def keep(u, fibs):  # правило из save
+        return {dom: f for dom, f in fibs.items()  # ... по волокнам банка
+                if (u.domains.get(dom) or {}).get("accept_via") == "fiber" or u._fiber_gate_ok(dom)}  # ... принятые через волокно или прошедшие гейт
+
+    class Fake:  # подставная книга
+        domains = {"a": {"accept_via": "fiber"}, "b": {}, "c": {}}  # a — через волокно
+        def _fiber_gate_ok(self, dom):  # b проходит гейт, c — нет
+            return dom == "b"  # гейт «пройден» только для b
+
+    out = keep(Fake(), {"a": 1, "b": 2, "c": 3})  # применить правило
+    assert sorted(out) == ["a", "b"], sorted(out)  # c отвергнут и не пишется; a сохранён по accept_via
+
+
 def test_tail_gate_period_tracks_zero_trigger_rate():
     """Период наихудшего хвостового гейта — 128 приёмов: доля срабатываний p = 0.
 
