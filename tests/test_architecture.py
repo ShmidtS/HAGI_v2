@@ -257,3 +257,37 @@ def test_compact_dict_from_records_places_every_record():  # сборка сло
         assert d._keys[j].tobytes() == bytes(k), k  # строка ключа совпала
         checked += 1  # счёт
     assert checked > 0  # проверка не пустая
+
+
+def test_bypass_save_matches_record_format(tmp_path):  # запись словаря: формат и фильтр сброса
+    """bypass_save пишет записи из векторов словаря и совпадает с форматом чтения.
+
+    Профиль приёма 27.12: 62 с уходили в запись словарей (3.9 млн записей перебором
+    items(), из них 40 с — пересборка по одной записи при сбросе балласта). Векторная
+    запись обязана давать ТОТ ЖЕ файл, иначе bypass_load соберёт другой словарь.
+    """
+    import numpy as np  # массивы
+    from hagi.base.compact_dict import CompactDict  # словарь обхода
+    from hagi.models.optimal_lm import HagiOptimalLM  # носитель записи
+
+    L = 5  # длина ключа
+    keys = np.random.default_rng(3).integers(0, 256, size=(6, L), dtype=np.uint8)  # ключи
+    pred = np.arange(6, dtype=np.uint8)  # предсказания
+    cnt = np.array([0, 1, 2, 3, 65535, 65534], dtype=np.uint16)  # счётчики: включая предел поля
+    dead = np.array([False, True, False, False, False, True])  # мёртвые
+    d = CompactDict.from_records(L, keys, pred, cnt, dead)  # словарь
+    m = object.__new__(HagiOptimalLM)  # без конструктора
+    m.bypass_l = d; m.bypass_t5 = None; m.bypass_t3 = None  # словари носителя: d — дальний (для сравнения с self.bypass_l)
+    out = tmp_path / "t5.bin"  # файл
+    m.bypass_save(out, d, L)  # записать (фильтр мёртвых включён по умолчанию)
+    raw = out.read_bytes()  # байты
+    assert raw[0] == L  # длина ключа в заголовке
+    n = int(np.frombuffer(raw[3:7], dtype=np.uint32)[0])  # число записей
+    keep = (~dead) & (cnt != 0)  # живые И не пустые: дальний словарь сбрасывает и счёт 0 (записи не голосуют)
+    assert n == int(keep.sum()), (n, keep)  # записаны только проходящие фильтр
+    live = np.where(keep)[0]  # индексы записанных
+    body = np.frombuffer(raw[7:], dtype=np.uint8).reshape(n, L + 4)  # матрица записей
+    assert [body[i, :L].tobytes() for i in range(n)] == [keys[j].tobytes() for j in live]  # ключи в прежнем порядке
+    assert [int(body[i, L]) for i in range(n)] == [int(pred[j]) for j in live]  # предсказания
+    assert [int(body[i, L + 1]) | (int(body[i, L + 2]) << 8) for i in range(n)] == [int(min(cnt[j], 65535)) for j in live]  # счётчики
+    assert [int(body[i, L + 3]) for i in range(n)] == [0] * n  # все записанные — живые

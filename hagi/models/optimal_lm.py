@@ -1061,26 +1061,41 @@ class HagiOptimalLM:
         n = len(self.bypass_l) - len(keep); self.bypass_fail = {k: f for k, f in self.bypass_fail.items() if k in keep}; self.bypass_l = keep  # заменить (отказы — только живых записей)
         return n  # сколько удалено
 
-    def bypass_save(self, path, d: dict | None = None, L: int | None = None) -> None:  # словарь обхода — компактный бинарный файл (ключ L байтов + прогноз + счёт + сбой), JSON слишком велик; по умолчанию дальний
-        """Сохранить словарь обхода в бинарный файл: заголовок (длина ключа, число записей), затем записи ключ/прогноз/счёт/сбой подряд."""
-        import struct  # упаковка записей
-        d = self.bypass_l if d is None else d; L = int(L or (len(next(iter(d))) if d else BYPASS_L))  # словарь и длина его ключа (для пустого — аргумент или BYPASS_L)
-        _drop_dead = os.environ.get("HAGI_BYPASS_DROP_DEAD", "1") == "1"  # мёртвые записи (отказов >= успехов) не писать: не отвечают и не обновляются (_trie_put: elif not e[2]) — хранение строго доминируется (IdealModel.export_smaller_bytes_dominates); замер: 1.9 М записей = 17 МБ, 0 ответов на holdout
-        _drop0 = os.environ.get("HAGI_BYPASS_DROP_N0", "1") == "1" and d is self.bypass_l  # одиночные контексты (счёт 0: первый голос, порог не пройден) не писать и выгружать из памяти: не отвечают (n < BYPASS_L_MIN), при повторе второй голос даёт n = 1 — как прежде; замер 04.12: 20.5 млн из 23.1 млн записей (89 % файла, 646 МБ) — счёт 0, потолка BYPASS_L_MAX чистка не достигает
-        _drop1 = os.environ.get("HAGI_BYPASS_DROP_N1", "0") == "1" and d is not self.bypass_l  # одиночные (счёт 1) в t5/t3 не писать и выгружать: 71 %/77 % записей, не отвечают (self_trace 17.12); политика — A/B
-        if _drop1:  # выгрузить балласт из памяти (на логиты не влияет: n = 1 < MIN) — как _drop0 для дальнего словаря
-            _src = d; _L = len(next(iter(_src))) if _src else 5; d = CompactDict(_L, cap=len(_src) + 16); [d.__setitem__(k, v) for k, v in _src.items() if v[1] != 1]  # словарь без одиночных
-            if _src is self.bypass_t5: self.bypass_t5 = d  # подставить 5-байтовый
-            else: self.bypass_t3 = d  # подставить 3-байтовый
-        if _drop0:  # выгрузить балласт из памяти (на логиты не влияет: записи n = 0 не голосуют)
-            _src = d; self.bypass_l = d = CompactDict(len(next(iter(_src))) if _src else BYPASS_L, cap=len(_src) + 16); [d.__setitem__(k, v) for k, v in _src.items() if v[1] > 0]  # словарь без одиночных контекстов (bypass_fail не трогаем: отказы ключей читаются независимо — замер показал Δlogit 0.16 при их удалении)
-        _n = sum(1 for v in d.values() if not (_drop_dead and v[2]) and not (_drop0 and v[1] == 0) and not (_drop1 and v[1] == 1))  # число записываемых записей
-        out = bytearray(struct.pack("<BH", L, _n & 0xFFFF))  # заголовок: длина ключа и младшие биты числа записей
-        out += struct.pack("<I", _n)  # полное число записей
-        for k, v in d.items():  # по записям
-            if (_drop_dead and v[2]) or (_drop0 and v[1] == 0) or (_drop1 and v[1] == 1): continue  # мёртвую или одиночную (счёт 0) — пропустить
-            out += k + struct.pack("<BH", v[0], min(v[1], 65535) & 0xFFFF) + bytes([1 if v[2] else 0])  # запись: ключ, предсказание, счёт, сбой
-        pathlib.Path(path).write_bytes(bytes(out))  # записать файл
+    def bypass_save(self, path, d: dict | None = None, L: int | None = None) -> None:  # словарь обхода — компактный бинарный файл
+        """Сохранить словарь обхода в бинарный файл: заголовок (длина ключа, число записей), затем записи ключ/прогноз/счёт/сбой.
+        Записи берутся ИЗ ВЕКТОРОВ словаря (ключи, предсказание, счёт, сбой), а не перебором items():
+        в живом словаре 3.9 млн записей, и Python-цикл по ним стоил 62 с на каждый приём (профиль 27.12),
+        из них 40 с — пересборка словаря по одной записи при сбросе балласта. Фильтр сброса применяется
+        маской numpy, файл пишется одним срезом tobytes()."""
+        import struct  # упаковка заголовка
+        d = self.bypass_l if d is None else d; L = int(L or (d.L if d is not None else BYPASS_L))  # словарь и длина его ключа (для пустого — BYPASS_L)
+        _drop_dead = os.environ.get("HAGI_BYPASS_DROP_DEAD", "1") == "1"  # мёртвые записи (отказов >= успехов) не писать: не отвечают никогда
+        _drop0 = os.environ.get("HAGI_BYPASS_DROP_N0", "1") == "1" and d is self.bypass_l  # одиночные контексты (счёт 0) дальнего словаря не писать
+        _drop1 = os.environ.get("HAGI_BYPASS_DROP_N1", "0") == "1" and d is not self.bypass_l  # одиночные (счёт 1) в t5/t3 не писать
+        n = int(d._n)  # число записей
+        keys = np.asarray(d._keys)[:n]; pred = np.asarray(d._pred)[:n]  # ключи и предсказания
+        cnt = np.asarray(d._cnt)[:n]; dead = np.asarray(d._dead)[:n].astype(bool)  # счётчики и флаги сбоя
+        keep = np.ones(n, dtype=bool)  # маска записываемых записей
+        if _drop_dead: keep &= ~dead  # мёртвые не пишутся
+        if _drop0: keep &= cnt != 0  # одиночные дальнего словаря не пишутся
+        if _drop1: keep &= cnt != 1  # одиночные t5/t3 не пишутся
+        if _drop0 or _drop1:  # балласт выгружается и из ПАМЯТИ (на логиты не влияет: такие записи не голосуют)
+            from hagi.base.compact_dict import CompactDict  # словарь с векторной сборкой
+            _k = np.ascontiguousarray(keys[keep]); _p = np.ascontiguousarray(pred[keep])  # ключи и предсказания после маски
+            _c = np.ascontiguousarray(cnt[keep]); _d = np.ascontiguousarray(dead[keep].astype(np.uint8))  # счётчики и флаги
+            _nd = CompactDict.from_records(int(L), _k, _p.astype(np.uint8), _c.astype(np.uint16), _d.astype(bool)) if len(_k) else CompactDict(int(L))  # пересборка маской, без цикла по записям
+            if _drop0: self.bypass_l = _nd  # подставить дальний словарь
+            elif d is self.bypass_t5: self.bypass_t5 = _nd  # подставить 5-байтовый
+            else: self.bypass_t3 = _nd  # подставить 3-байтовый
+            d = _nd; n = int(d._n); keys = np.asarray(d._keys)[:n]; pred = np.asarray(d._pred)[:n]; cnt = np.asarray(d._cnt)[:n]; dead = np.asarray(d._dead)[:n].astype(bool)  # обновить векторы
+        _n = int(n)  # число записываемых записей (после сброса в памяти фильтр уже применён)
+        rec = np.empty((_n, int(L) + 4), dtype=np.uint8)  # матрица записей: ключ, предсказание, счёт (2 Б), сбой
+        rec[:, :int(L)] = keys; rec[:, int(L)] = pred  # ключ и предсказание
+        _c = np.minimum(cnt, 65535).astype(np.uint16)  # счёт в 16 бит
+        rec[:, int(L) + 1] = (_c & 0xFF).astype(np.uint8); rec[:, int(L) + 2] = (_c >> 8).astype(np.uint8)  # младший и старший байты счёта
+        rec[:, int(L) + 3] = dead.astype(np.uint8)  # флаг сбоя
+        head = struct.pack("<BH", int(L), _n & 0xFFFF) + struct.pack("<I", _n)  # заголовок: длина ключа и число записей
+        pathlib.Path(path).write_bytes(head + rec.tobytes())  # записать файл одним срезом
 
     def bypass_load(self, path, L: int) -> dict | None:  # прочитать словарь обхода с ключом длины L
         """Восстановить словарь обхода из бинарного файла; несовпадающая длина ключа или отсутствие файла — None."""
