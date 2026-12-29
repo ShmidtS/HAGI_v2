@@ -172,7 +172,7 @@
 | Contracts/BatchCEStepCertificate | `hagi/models/optimal_lm.py::certified_step` | Направление −grad, спад 2A²/R² по мажоранте |
 | BatchCEStepCertificate zero-range | `hagi/models/optimal_lm.py::certified_step` | Нулевой диапазон логитов даёт шаг eta = −4Σa/ΣR² |
 | BatchCEBudgetGuard batchCEObjective_nonneg | `hagi/models/optimal_lm.py::certified_step` | Шаг сертифицирован по убыванию CE на образец (η_cert = A/(2C)); откат — по наихудшему старому домену с допуском WORST_TOL_ROLLBACK |
-| BatchRangeBF16Cert certified drop 2A²/R'² | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::LOGIT_CLIP` (30.0), `hagi/models/optimal_lm.py::GROW_EPS` (0.001) | Сертифицированный спад шага 2A²/R² |
+| BatchRangeBF16Cert certified drop 2A²/R'² | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::LOGIT_CLIP` (30.0), `hagi/models/optimal_lm.py::GROW_EPS` (0.001) | autocast bf16 нет, в стволе счёт float32; объект BF16 — только гард в GPM (bf16_nearest_float). Замер bf16 в обучении (30.12, один домен, 4 эпохи): обучение 212 → 195 с (−8 %), но CE нового 0.3721 против 0.3625 (+0.0096 ната) — на модели этого размера bf16 не ускоряет и теряет точность, поэтому в коде его нет |
 | BudgetedParetoStepCert | `hagi/selfdev/unified.py`, `hagi/core/memory/audit.py::CertStepGen` | Скаляризованный гейт Ψ₅ (lam_r 0.5) и бюджет alpha_rem; CertStepGen вне живого пути |
 | BatchCEAlignmentBudget rangeCurvature | `hagi/models/optimal_lm.py::certified_step` | Кривизна диапазона входит в C = R²/8 + 2ρD² |
 | BatchCEBestResidual exists_alignment_le_fixedAlignmentCesaro | `hagi/models/optimal_lm.py::better` | Лучший остаток по holdout выбирает better; приём берёт веса последнего повтора |
