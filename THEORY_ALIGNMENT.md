@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (508)
+## в коде (511)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -517,6 +517,9 @@
 | P2-107: живой гейт адаптеров и аудит книги после усиления словарей | `hagi/selfdev/unified.py::Unified._live_adapter`, `checkpoints/unified_ledger.json` | гейт адаптеров: 0 из 74; книга 381 запись, аномалий нет |
 | Hagi/Theory/VolumeMDLAdmissibility.lean: mdlFactor_pos, price_le_iff_breakEven_le, inadmissible_of_lt_breakEven, price_mono_in_bytes, price_antitone_in_symbols, required_data_multiple (цена объёма 8·ln2·bytes/N; допустимость ⟺ данных не меньше N* = 8·ln2·bytes/gain) | `hagi/selfdev/unified.py::Unified._worst_exceeds` (`MDL_PRICE`, `_N`), `hagi/selfdev/unified.py::Unified.MDL_PRICE` | N* = 8·ln2·bytes/gain — при 3 263 680 байт и пользе 0.00211 N* ≈ 8.58·10⁹ против книги 1.5·10⁷ (561×) |
 | Data/ValWindows.indep_threshold — окна обязаны быть независимыми выборками: домен, повторённый в книге k раз, даёт k копий одних и тех же окон (выборка перестаёт быть независимой, повтор k раз дублирует вклад домена) | `hagi/selfdev/unified.py::Unified._compact_book` (вызов в `load`), `Unified.DEDUP_EXACT` (приём отпечатка), `hagi/selfdev/unified.py::Unified.write_domain` | Книга: один отпечаток байтов — одна запись; при загрузке копии сводятся к хранителю (измеренная ce, раннее обучение), при приёме точный дубль не принимается. Живая книга 462 → 383 файла, 118 → 100 МБ; на диске без файла остались только живые вложения (волокно, закон) |
+| Hagi/Architecture/DiskUnit.lean: diskStep_on_k, disk_reset_at_one, disk_exact_threshold, disk_outside_interval (на собственном векторе k оператор памяти равен умножению на 1 − c; \|1 − c\| ≤ 1 — условие необходимое, значит c ∈ [0, 2] точно) | `hagi/models/optimal_lm.py::GDN_BETA_MAX` (2.0 = min(env, 2.0)), `GDN_BETA2`, cert_check `gdn_nonexpansive` | Запись GDN: aS + β(v − aS k)kᵀ с β ≤ 2.0 (точный отрезок, а не достаточное условие), затухание α·0.96 |
+| Hagi/Theory/EvidenceDuplication.lean: unique_le_raw, duplication_understates (k копий домена дают N символов, а не k·N: цена объёма занижается ровно в k раз) | `hagi/selfdev/unified.py::Unified._compact_book`, `Unified.DEDUP_EXACT` | Один отпечаток байтов — одна запись книги: копии сводятся при загрузке, точный дубль не принимается при приёме |
+| Hagi/Theory/BlockSupportStorage.lean: apply_eq_of_block, support_le_full (ненулевые столбцы в C ⇒ действие совпадает с действием на урезанный вектор) | `hagi/selfdev/unified.py::_pack_state`, `_unpack_state`, `Unified.save` | Матрица с прямоугольной опорой пишется только рамкой (W_gq 24×164 из 304×304): unified.pt 14,4 → 10,0 МБ, восстановление поточечно точное |
 
 ## измерено — не принято (176)
 
@@ -699,7 +702,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Замер 74 адаптеров: выигрыш медиана −0.00188 (gain > 0 — 44.6 %), радиус EB медиана 0.23671; принято 0 из 74 |
 
-## не применимо (583)
+## не применимо (598)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1286,3 +1289,18 @@
 | Hagi/Model/AcceptCostQuadratic.lean: totalCost_formula, totalCost_ge_quadratic, domains_under_budget (суммарная цена приёмов растёт квадратично по числу доменов; при бюджете D ≤ √(2T/a)) | Бюджет окон фиксирован (OLD_GATE_WINDOWS = 282600) — цена в окнах не растёт |
 | Hagi/Optimization/GrowEpsEscape.lean: escapeSteps_doubles_on_quadruple_width, not_functional_below_steps (ε = ε₀/√d ⇒ время выхода ∝ √d; при недостатке шагов новая размерность не достигает масштаба) | GROW_EPS = 1e-3; рост ширины откатывается до обучения новых осей |
 | Hagi/Theory/AdmissibleFractionCeiling.lean: card_good_mul_le, card_good_le, fraction_le_mean_over_threshold, exists_not_good_of_mean_lt (доля выше порога ≤ mean/θ — неравенство Маркова) | Теорема о доле; объекта в коде нет — отбор волокон решает _live_fiber (145 из 235); при среднем 0.00211 и пороге 0.00513 доля ≤ 41 % (≤ 96 из 235) |
+| Hagi/Theory/ProtectionCapacity.lean: capacity_lt_one, no_full_protection, must_retire (направлений d меньше областей m ⇒ полная защита невозможна) | Теорема-счёт; защита старых областей идёт через `update_gpm_bases`/`GPMFreeRatio` (WIDEN_MIN_RHO 0.025) |
+| Hagi/Theory/RankPressure.lean: span_blocks_all, retire_threshold (базис ранга r блокирует долю r/d; при r ≥ d рост невозможен) | Теорема-счёт; базисы GPM строятся по порогу энергии (energy_thresh), при USE_GPM = 0 не загружаются |
+| Hagi/Theory/SaturatedBasis.lean: k_new_zero_of_saturated, frozen_forever (упёршийся в потолок базис не обновляется) | Теорема-счёт; потолок max_rank_frac в коде не задан отдельным параметром |
+| Hagi/Theory/RevocationPolicy.lean: retire_pays_iff, greedy_order_optimal (снятие защиты окупается при h ≤ v·c; жадный порядок оптимален) | Теорема-счёт; отзыв защиты в живом пути — по порогу rho_free (WIDEN_MIN_RHO), жадной очереди нет |
+| Hagi/Theory/EquimarginalGrowth.lean: grow_pays_iff, transfer_improves, only_best_lever (расти выгодно ⟺ цена объёма ≤ маргинальная отдача) | Порог объёма — ADMIT_MEM_COST (0.0032) в worst-гейте; правило переноса рычагов не реализовано |
+| Hagi/Theory/ReturnsCurve.lean: stop_at_first_below, optimum_is_first_violation (при убывающей отдаче остановка роста — первый индекс g < λ) | Рост ширины откатывается по rho_free, а не по кривой отдачи |
+| Hagi/Theory/PredictorBreakeven.lean: model_pays_of_le, bpw_threshold (модель окупается, если M + N·H/(8 ln2) ≤ C) | Модель окупается: 973130 параметров против книги 100 МБ; порог bit/byte в коде не вычисляется |
+| Hagi/Theory/SubsetMeanGap.lean: corpusMean_eq, subset_le_corpus (среднее по подмножеству не ограничивает среднее по корпусу) | Правило методологии замеров; замеры ведутся по несмещённым срезам 4–7 доменов × 5 смещений |
+| Hagi/Theory/VerifiedOnly.lean: no_promotion_of_failures, pure_cost_of_refuted, remove_saves (опровергнутый банк законов — чистый расход объёма) | Реестр — 100 законов; REFUTED держатся с усечёнными свидетелями (LAW_EVIDENCE_REFUTED = 16), удаление банка не делается |
+| Hagi/Theory/LocalityTransfer.lean: support_ge_of_mean_ge, mean_le_support (порог по среднему превращается в порог по числу символов) | Теорема-счёт; доменно-локальные компоненты в коде не выделяются отдельным рычагом |
+| Hagi/Model/LpvPoleMemory.lean: horizon, memoryTail, half_power_freq (горизонт 1/(1 − \|p\|) и ширина резонанса выводятся из полюса) | Затухание GDN задано константами (0.96 / 0.985) и сигмоидой, а не полюсом |
+| Hagi/Optimization/ZoloZeroOvershoot.lean: zolo_le_one, zolo_eval_x0, zolo_taylor2 (семейство полиномов Polar-Express без переброса) | Ортогонализатор — Ньютон–Шульц (ns_iters 5), семейство Zolo не введено |
+| Hagi/Theory/AnfConditioning.lean: anf_spread_at_least, walsh_gram_identity (мономиальный базис АНФ плохо обусловлен, базис Уолша — единица) | Базисов АНФ и Уолша в модели нет |
+| Hagi/Theory/TropicalHomotopy.lean: le_lse, tlse_le_sup_add, cooling_schedule (log-sum-exp как гладкий верхний суррогат max с выведенным охлаждением) | Тропического слоя в модели нет; max по логитам не используется |
+| Hagi/Theory/SimpsonScope.lean: reversal_possible, dominant_group_sets_sign, mixed_between (знак агрегата задаёт доминирующая группа; внутри режима тренд может быть обратным) | Правило методологии замеров: агрегат по книге не заменяет замер по доменам; замеры ведутся по несмещённым срезам отдельных доменов |

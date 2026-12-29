@@ -70,6 +70,48 @@ def _replace_with_retry(src, dst, attempts: int = 60, pause: float = 0.25) -> No
             _time.sleep(pause)  # подождать и повторить
 
 
+def _pack_state(obj):  # упаковать тензоры состояния по прямоугольной опоре (без потерь)
+    """Тензор 2-D с плотной ограничивающей рамкой < 90 % размера хранится как рамка (срез + смещения).
+
+        Опора матриц ствола точная, а не приближённая: у `W_gq/W_gk/W_gv` ненулевые элементы лежат в
+        24×164 из 304×304 (576 ненулевых), у `W_hq/W_hk/W_hv` — 304×164, у `W_go/W_ho` — 164×304.
+        Хранение только рамки ничего не теряет: вне неё значения РАВНЫ нулю по построению роста
+        ширины (новые оси входят нулями), поэтому и CE измениться не может.
+        Возвращает ту же структуру с заменами `("_bbox", r0, r1, c0, c1, срез)`."""
+    import torch as _t  # тензоры
+    if isinstance(obj, dict):  # словарь
+        return {k: _pack_state(v) for k, v in obj.items()}  # рекурсивно
+    if isinstance(obj, (list, tuple)):  # список или кортеж
+        return type(obj)(_pack_state(v) for v in obj)  # рекурсивно
+    if _t.is_tensor(obj) and obj.dim() == 2:  # матрица
+        with _t.no_grad():  # без графа
+            a = obj.detach().cpu()  # копия на процессоре
+            nz = _t.nonzero(a)  # индексы ненулевых
+            if nz.numel():  # есть ненулевые
+                r0, c0 = nz.min(dim=0).values.tolist(); r1, c1 = nz.max(dim=0).values.tolist()  # рамка
+                box = (r1 - r0 + 1) * (c1 - c0 + 1)  # площадь рамки
+                if box < 0.9 * a.numel():  # рамка заметно меньше целого
+                    return ("_bbox", tuple(a.shape), int(r0), int(c0), a[r0:r1 + 1, c0:c1 + 1].clone())  # рамка вместо целого
+    return obj  # без изменений
+
+
+def _unpack_state(obj):  # восстановить тензоры из рамок (обратное к _pack_state)
+    """Обратное преобразование: рамка разворачивается в полный тензор нулями вокруг.
+
+        Нули вне рамки — не приближение: сохранённый срез содержит все ненулевые элементы."""
+    import torch as _t  # тензоры
+    if isinstance(obj, dict):  # словарь
+        return {k: _unpack_state(v) for k, v in obj.items()}  # рекурсивно
+    if isinstance(obj, (list, tuple)):  # список или кортеж
+        if len(obj) == 5 and obj[0] == "_bbox":  # рамка
+            shape, r0, c0, sl = obj[1], obj[2], obj[3], obj[4]  # размер, смещения, срез
+            full = _t.zeros(shape, dtype=sl.dtype)  # полный тензор нулями: вне рамки значения равны нулю по построению
+            full[r0:r0 + sl.shape[0], c0:c0 + sl.shape[1]] = sl  # вернуть значения на место
+            return full  # полный тензор
+        return type(obj)(_unpack_state(v) for v in obj)  # рекурсивно
+    return obj  # без изменений
+
+
 def _ledger_js():
     """Путь к книге доменов: <CKPT_DIR>/unified_ledger.json (от текущего CKPT_DIR)."""
     return CKPT_DIR / "unified_ledger.json"  # соединить каталог и имя файла книги
@@ -3498,7 +3540,7 @@ class Unified:
         # оставить обрезанный .pt или наполовину записанную книгу.
         import os as _os  # локальный импорт os
         tmp = _unified_pt().with_suffix(".pt.tmp")  # временный файл <имя>.pt.tmp
-        _t.save(st, tmp)  # сохранить состояние во временный файл
+        _t.save(_pack_state(st), tmp)  # сохранить состояние во временный файл: матрицы с прямоугольной опорой — только рамкой (без потерь)
         _replace_with_retry(tmp, _unified_pt())  # атомарно заменить файл модели (с повторами, если файл ненадолго занят)
         tmp_l = _ledger_js().with_suffix(".json.tmp")  # временный файл книги <имя>.json.tmp
         tmp_l.write_text(_ledger_text(self.domains), encoding="utf-8")  # книга: одна запись на строку, 6 значащих цифр
@@ -3582,7 +3624,7 @@ class Unified:
 
         u = cls.__new__(cls)  # создать объект без вызова __init__
         u.lm_mod = lm_mod  # запомнить модуль моделей
-        st = _t.load(_unified_pt(), weights_only=False)  # прочитать сохранённый словарь
+        st = _unpack_state(_t.load(_unified_pt(), weights_only=False))  # прочитать словарь и развернуть рамки матриц в полные тензоры
         u.k, u.dim, u.hidden = st["k"], st["dim"], st["hidden"]  # длина контекста, dim, hidden
         _sr_old = os.environ.get("HAGI_SKIP_RANK")  # прежнее значение переменной (может не быть)
         os.environ["HAGI_SKIP_RANK"] = str(_bk_skip_rank(st))  # ранг скипа — из САМОЙ книги (форма B_u): модель строится под книгу, а не под отчёт аудита

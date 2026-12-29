@@ -989,3 +989,27 @@ def test_spike_disabled_by_default_and_in_fingerprint():
     _M.spike_k = 3.0  # включён
     b = AR.model_fingerprint(_M())  # отпечаток обязан измениться
     assert a != b  # иначе кэш копии вернёт старый режим
+
+
+def test_pack_state_rectangular_support_roundtrip():
+    """Матрица с прямоугольной опорой хранится рамкой и восстанавливается точно (без потерь).
+
+    У матриц ствола ненулевые элементы лежат в точном прямоугольнике (W_gq 24×164 из 304×304),
+    вне него значения равны нулю по построению роста ширины. Хранение рамки уменьшает
+    unified.pt с 14,4 до 10,0 МБ; восстановление обязано давать те же числа."""
+    import torch as t  # тензоры
+    from hagi.selfdev.unified import _pack_state, _unpack_state  # упаковка и распаковка состояния
+    w = t.zeros(304, 304)  # полная матрица
+    w[5:29, 100:264] = t.randn(24, 164)  # ненулевой прямоугольник 24×164
+    dense = t.randn(8, 8)  # плотная матрица: рамка не выгодна
+    one_d = t.randn(304)  # вектор: не упаковывается
+    st = {"W": w, "D": dense, "v": one_d, "blocks": [{"a": w.clone()}]}  # состояние с вложенностью
+    packed = _pack_state(st)  # упаковать
+    assert isinstance(packed["W"], tuple) and packed["W"][0] == "_bbox"  # рамка
+    assert not isinstance(packed["D"], tuple)  # плотная осталась целой
+    assert isinstance(packed["v"], t.Tensor)  # вектор остался
+    back = _unpack_state(packed)  # распаковать
+    assert float((back["W"] - w).abs().max()) == 0.0  # точное восстановление
+    assert back["W"].shape == w.shape  # полная форма
+    assert float((back["D"] - dense).abs().max()) == 0.0  # плотная без изменений
+    assert float((back["blocks"][0]["a"] - w).abs().max()) == 0.0  # вложенный словарь тоже
