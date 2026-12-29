@@ -3508,7 +3508,9 @@ class Unified:
             st["fibers"] = {dom: {n: p_.detach().cpu() for n, p_ in fib.__dict__.items() if isinstance(p_, _t.nn.Parameter)} for dom, fib in _fkeep.items()}  # домен -> параметры волокна
         gpm = getattr(self.model, "gpm_left", None)  # базисы GPM (причинная модель)
         if gpm:  # есть
-            st["gpm_left"] = {n: U.detach().cpu() for n, U in gpm.items()}  # имя параметра -> базис (столбцы)
+            _half = os.environ.get("HAGI_GPM_FP16", "0") == "1"  # хранение базиса в float16: объём 2.63 -> 1.20 МБ, но CE нового домена +0.00093 ната (замер), поэтому по умолчанию float32
+            st["gpm_left"] = {n: U.detach().cpu().to(_t.float16 if _half else _t.float32) for n, U in gpm.items()}  # имя параметра -> базис (float32 либо float16)
+            st["gpm_dtype_half"] = bool(_half)  # признак хранения: load приводит к float32 модели в любом случае
         gpm_r = getattr(self.model, "gpm_right", None)  # правые базисы GPM (softmax-голова emb)
         if gpm_r:  # есть
             st["gpm_right"] = {n: U.detach().cpu() for n, U in gpm_r.items()}  # имя параметра -> базис
@@ -3710,7 +3712,7 @@ class Unified:
         if "gpm_left" in st:  # восстановить базисы GPM
             # Сохранённые базисы действуют при обучении (train_optimal читает model.gpm_left),
             # поэтому при выключенной защите (HAGI_GPM != 1) они не загружаются
-            u.model.gpm_left = {n: _t.as_tensor(U) for n, U in st["gpm_left"].items()} if USE_GPM else {}  # имя -> базис; пусто, если защита выключена
+            u.model.gpm_left = {n: _t.as_tensor(U, dtype=_t.float32, device=getattr(u.model, "device", "cpu")) for n, U in st["gpm_left"].items()} if USE_GPM else {}  # имя -> базис в float32 модели (после float16-хранения); пусто, если защита выключена
         if not USE_GPM:  # защита выключена — атрибуты заданы явно пустыми (код читает model.gpm_left напрямую)
             u.model.gpm_left = {}; u.model.gpm_right = {}  # пустые базисы: обучение не ограничено подпространством
         if "gpm_right" in st:  # правые базисы
