@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (511)
+## в коде (512)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -520,6 +520,7 @@
 | Hagi/Architecture/DiskUnit.lean: diskStep_on_k, disk_reset_at_one, disk_exact_threshold, disk_outside_interval (на собственном векторе k оператор памяти равен умножению на 1 − c; \|1 − c\| ≤ 1 — условие необходимое, значит c ∈ [0, 2] точно) | `hagi/models/optimal_lm.py::GDN_BETA_MAX` (2.0 = min(env, 2.0)), `GDN_BETA2`, cert_check `gdn_nonexpansive` | Запись GDN: aS + β(v − aS k)kᵀ с β ≤ 2.0 (точный отрезок, а не достаточное условие), затухание α·0.96 |
 | Hagi/Theory/EvidenceDuplication.lean: unique_le_raw, duplication_understates (k копий домена дают N символов, а не k·N: цена объёма занижается ровно в k раз) | `hagi/selfdev/unified.py::Unified._compact_book`, `Unified.DEDUP_EXACT` | Один отпечаток байтов — одна запись книги: копии сводятся при загрузке, точный дубль не принимается при приёме |
 | Hagi/Theory/BlockSupportStorage.lean: apply_eq_of_block, support_le_full (ненулевые столбцы в C ⇒ действие совпадает с действием на урезанный вектор) | `hagi/selfdev/unified.py::_pack_state`, `_unpack_state`, `Unified.save` | Матрица с прямоугольной опорой пишется только рамкой (W_gq 24×164 из 304×304): unified.pt 14,4 → 10,0 МБ, восстановление поточечно точное |
+| Hagi/Theory/StorageLoss.lean: loss_mono_in_bpw, benefit_bounded, min_loss_at_lowest_bpw, negative_everywhere (при ограниченной выгоде убыток минимален на самой дешёвой упаковке; если цена выше выгоды при всех разрядностях — модель не окупается) | `hagi/selfdev/unified.py::_pack_state`, `_unpack_state`, `Unified.save` | Хранение без потерь по прямоугольной опоре матриц (выгода не меняется, цена ниже): unified.pt 14,4 → 10,0 МБ |
 
 ## измерено — не принято (176)
 
