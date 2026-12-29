@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (518)
+## в коде (519)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -527,6 +527,7 @@
 | Hagi/Theory/InsampleBias.lean: insample_overstates, true_gain_bound (измеренное на обучении улучшение не меньше истинного) | `hagi/selfdev/unified.py::Unified.ingest` (`ce`, `ce_trained`, `tail_ce`) | ce — отложенная CE цикла обучения (срез 15 % с конца), ce_trained — та же величина, tail_ce — сетка последних 20 % домена: два инструмента, отношение медиан 2.15 |
 | Hagi/Theory/BudgetStop.lean: remaining_not_pos_of_exhausted, step_budget_derived (при исчерпании бюджета шаги не могут быть приняты) | `hagi/selfdev/unified.py::Unified.ingest` (`alpha_rem`, `steps_accepted`) | alpha_rem = max(0, DELTA_TOTAL − α/n_dom·принятые); бюджет делится на число доменов с измеренной ce |
 | Hagi/Theory/PlasticityStability.lean: reject_iff_agg_worse, own_good_agg_bad, agg_dominates (при ухудшении средней доли книги приём отклоняется независимо от выигрыша домена) | `hagi/selfdev/unified.py::Unified.ingest` (worst-гейт, хвосты), `Unified._worst_exceeds` | Приём решают два критерия: CE нового домена и вред старым (worst-дрейф + хвосты); ухудшение книги откатывает домен даже при выигрыше домена |
+| Hagi/Theory/MaxDominatesMean.lean: mean_le_of_max_le, mean_can_improve_while_max_worsens (граница по наихудшему влечёт границу среднего, обратное неверно) | `hagi/selfdev/unified.py::Unified._worst_exceeds`, `Unified.WORST_TOL_ROLLBACK` | Гейт приёма ограничен по НАИХУДШЕМУ старому домену (worst-дрейф), а не по среднему: среднее может улучшиться при ухудшении максимума |
 
 ## измерено — не принято (176)
 
@@ -709,7 +710,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Замер 74 адаптеров: выигрыш медиана −0.00188 (gain > 0 — 44.6 %), радиус EB медиана 0.23671; принято 0 из 74 |
 
-## не применимо (604)
+## не применимо (605)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1317,3 +1318,4 @@
 | Hagi/Theory/BreakevenCorpus.lean: pays_iff_breakeven, breakeven_shrinks_with_bpw, gain_drop_dominates (порог объёма равен bpw·P/gain; меньшая разрядность снижает порог, только если выгода не падает быстрее) | Порог объёма в коде не вычисляется; живой запас 106.7 байт на параметр |
 | Hagi/Theory/ContextCoverage.lean: uncovered_share_real, order_growth, insample_not_ceiling (число контекстов 256^k растёт экспоненциально, покрытие падает) | PPM в коде до порядка 4 (ctx[0..3]); доля непокрытых контекстов не считается |
 | Hagi/Theory/SearchEfficiency.lean: profitable_iff, needed_acceptance, wasted_share (цена успеха равна цене попытки, делённой на долю принятых) | Соотношение в коде не вычисляется: приём решают worst-гейт и хвосты, а не доля принятых |
+| Hagi/Theory/ProportionalTolerance.lean: proportional_scale_free, absolute_not_scale_free, accept_rate_mono (допуск на вред безмасштабен: вред ≤ α·выигрыш; абсолютный допуск мерит трудность домена) | Допуск в коде абсолютный (WORST_TOL_ROLLBACK = 0.25 ната на наихудший домен); безмасштабный критерий не внедрён — смена политики гейта требует замера доли приёмов и качества книги |
