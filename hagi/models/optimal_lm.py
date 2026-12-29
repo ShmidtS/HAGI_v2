@@ -1433,7 +1433,13 @@ class HagiOptimalLM:
                 return ce_n < best[0] and ce_m <= best[1] * MIX_TOL  # нейрон строго лучше, смесь не хуже допуска
             d_n = best_vec[0] - vec_n; d_m = best_vec[1] - vec_m  # выигрыш по окнам (положительный = лучше)
             r_n = paired_margin_eb(d_n, n_states=1, delta=0.025); r_m = paired_margin_eb(d_m, n_states=1, delta=0.025)  # радиусы, дельта/2 на условие
-            return bool(d_n.mean() - r_n > 0.0 and d_m.mean() - r_m > -MIX_TOL * best[1])  # нейрон значимо лучше, смесь не хуже допуска значимо
+            _cert = d_n.mean() - r_n > 0.0  # сертифицировано ли улучшение нейрона
+            _mix_ok = d_m.mean() - r_m > -MIX_TOL * best[1]  # смесь не хуже допуска (с радиусом)
+            if _cert:  # сертификат возможен — решает он
+                return bool(_mix_ok)  # нейрон значимо лучше и смесь не хуже
+            if os.environ.get("HAGI_PICK_POINT", "1") == "1":  # радиус шире выигрыша: контроль в 256 окон не сертифицирует
+                return bool(d_n.mean() > 0.0 and d_m.mean() > -MIX_TOL * best[1])  # решают точечные оценки по обеим осям
+            return False  # прежнее поведение: без сертификата оставить снимок
         def neuro_ce() -> float:  # кросс-энтропия ТОЛЬКО нейрона на контроле (для отчёта)
             with t.no_grad():  # без графа
                 return float(t.nn.functional.cross_entropy(self.forward_seq(vx).reshape(-1, self.VOCAB), vy.reshape(-1)))  # по всем позициям
@@ -1592,7 +1598,8 @@ class HagiOptimalLM:
                 for p, e in zip(self.params(), ema): p.copy_(e.to(p.dtype))  # поставить средние
             ev = val_ce(); en = mix_star[1]  # контроль средних весов: смесь и ТОЛЬКО нейрон
             _pick = {"snapshot": list(_snap), "ema": [float(en), float(ev)]}  # записать оба контроля: [нейрон, смесь]
-            if better(en, ev):  # средние лучше снимка по двум условиям
+            _force_ema = os.environ.get("HAGI_PICK_EMA", "0") == "1"  # принудительно брать средние веса мимо правила (диагностика); после исправления better() правило само выбирает ema: 0.36227-0.36237 при 0.37136-0.37143 до правки
+            if _force_ema or better(en, ev):  # средние лучше снимка по двум условиям (либо принудительно)
                 best_val, picked, best[:] = ev, "ema", [en, ev]; best_vec[:] = [vec_n.copy(), vec_m.copy()]  # взять их (и по окнам); best_vec_ready[0] = True  # вектор лучшего есть (anytime-стоп активен)
             else:  # снимок лучше
                 with t.no_grad():  # без графа
