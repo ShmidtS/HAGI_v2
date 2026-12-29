@@ -1108,3 +1108,19 @@ def test_refuted_laws_not_saved():
     assert list(out) == ["a", "c"], list(out)  # домен b убран целиком
     assert len(out["a"]) == 1 and out["a"][0]["verify"] == "PROVEN_EXACT"  # доказанная осталась
     assert prune({"x": [{"verify": "REFUTED"}]}) == {}  # всё опровергнуто — пусто
+
+
+def test_tail_gate_period_tracks_zero_trigger_rate():
+    """Период наихудшего хвостового гейта — 128 приёмов: доля срабатываний p = 0.
+
+    По GateFrequency.gate_frequency_min при p → 0 оптимальный период растёт. Замер по
+    книге (356 замеров): срабатывание одно (ns_0415) и оно погашено правилом lone_harm —
+    решение не изменилось ни разу, а замер стоит ≈ 120 с (панель 160 доменов × 0.38 с ×
+    2 прохода). Период 128 вместо 8 снижает цену в 16 раз, периодическая проверка остаётся."""
+    import hagi.selfdev.unified as U  # модуль книги
+    assert U.Unified.TAIL_EVERY == 128, U.Unified.TAIL_EVERY  # период по p = 0
+    assert U.Unified.TAIL_EVERY > 8  # прежний период был 8
+    u = object.__new__(U.Unified)  # без __init__
+    u.domains = {}  # пустая книга: счётчик заводится сам
+    due = [i + 1 for i in range(128) if u._tail_due()]  # какие приёмы мерятся
+    assert due and due[0] == 128, due[:3]  # первый замер на 128-м приёме
