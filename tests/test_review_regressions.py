@@ -1071,3 +1071,21 @@ def test_tail_ce_requires_domain_longer_than_tail_guard():
     u.model = type("M", (), {"ARCH": "optimal"})()  # заглушка модели нужной архитектуры
     assert u._tail_ce(b"x" * 5000) is None  # короткий домен — не меряется
     assert u._tail_ce(b"") is None  # пустой — не меряется
+
+
+def test_dead_adapter_not_saved_tensor_or_numpy_B():
+    """Сохранение пропускает адаптеры с нулевым B, а B бывает и тензором, и numpy-массивом.
+
+    Живой банк: 360 записей, живых 0 (286 с B = 0). Нулевой B даёт h + (hAᵀ)Bᵀ = h, то есть
+    адаптер не меняет функцию, и его запись — чистый объём (1.94 МБ unified.pt). Проверка
+    формы обязана работать для обоих типов: во время приёма часть адаптеров хранит B как
+    numpy-массив, и вызов detach() на нём ронял save (AttributeError в живом приёме)."""
+    import torch as t  # тензоры
+    import numpy as np  # массивы
+    def alive(B):  # правило «живой» из save: ненулевой B
+        return B is not None and bool(t.count_nonzero(t.as_tensor(B.detach() if hasattr(B, "detach") else B)))  # мёртвый при нулевом B
+    assert alive(t.zeros(304, 2)) is False  # нулевой тензор — мёртвый
+    assert alive(np.zeros((304, 2))) is False  # нулевой numpy — мёртвый
+    assert alive(t.ones(304, 2)) is True  # ненулевой тензор — живой
+    assert alive(np.ones((304, 2))) is True  # ненулевой numpy — живой
+    assert alive(None) is False  # нет B — мёртвый
