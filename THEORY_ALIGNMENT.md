@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (521)
+## в коде (522)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -530,6 +530,7 @@
 | Hagi/Theory/MaxDominatesMean.lean: mean_le_of_max_le, mean_can_improve_while_max_worsens (граница по наихудшему влечёт границу среднего, обратное неверно) | `hagi/selfdev/unified.py::Unified._worst_exceeds`, `Unified.WORST_TOL_ROLLBACK` | Гейт приёма ограничен по НАИХУДШЕМУ старому домену (worst-дрейф), а не по среднему: среднее может улучшиться при ухудшении максимума |
 | Hagi/Theory/CePhysicalBound.lean — порог измерения хвоста: домен короче 8256 байт не меряется (метрика хвоста на 112 байтах разлетается) | `hagi/selfdev/unified.py::Unified._tail_ce`, `Unified.TAIL_MIN_BYTES` (8256), `Unified._tail_mean` | TAIL_MIN_BYTES = 8256 у _tail_ce и _tail_mean: три записи книги с tail_ce выше ln 256 устранены — ns_0410 и chat_live короче порога, ns_0613 (212 КБ) даёт 0.9030 вместо 5.6955 |
 | Hagi/Optimization/GpmBeforePolar.lean: projection_kills, right_factor_preserves (любая финальная проекция обнуляет U; безопасность порядка вакуумна) | `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/base/trunk_ops.py` (проекция дополнения), `hagi/models/optimal_lm.py::HybridMuonAdamW._proj_out` | Проекция на дополнение подпространства выполняется перед шагом: _proj_out(x) = x − U(Uᵀx); порядок «поляр затем проекция» защищает так же, как обратный |
+| Hagi/Cert/ForgetCore.lean: forget, forgetGate, forgetGate_zero_iff, forgetGate_zero_imp, forgetGate_imp_mean_le, spent_le_budget, constant_tol_unbounded (гейт забывания: forget = CE_после − CE_до по доменам; допуск 0 означает любое ухудшение) | `hagi/selfdev/unified.py::Unified.FORGET_TOL` (0.0), `Unified._repair_forgetting`, `Unified.WORST_TOL` | Допуск забывания FORGET_TOL = 0: прирост CE старого домена блокирует приём (post <= pre + 0 и worst <= WORST_TOL); бюджет шагов spent_le_budget — alpha_rem |
 
 ## измерено — не принято (176)
 
@@ -712,7 +713,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Замер 74 адаптеров: выигрыш медиана −0.00188 (gain > 0 — 44.6 %), радиус EB медиана 0.23671; принято 0 из 74 |
 
-## не применимо (607)
+## не применимо (608)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1323,3 +1324,4 @@
 | Hagi/Theory/ProportionalTolerance.lean: proportional_scale_free, absolute_not_scale_free, accept_rate_mono (допуск на вред безмасштабен: вред ≤ α·выигрыш; абсолютный допуск мерит трудность домена) | Допуск абсолютный (WORST_TOL_ROLLBACK = 0.25 ната на наихудший домен). По журналу (352 записи с ownGain > 0) отношение вред/выигрыш: медиана 0.306, квартили 0.169 / 0.689, максимум 15.64. Проходят: абсолютный 197/352 = 56 %, вред ≤ 0.5·выигрыш — 239/352 = 68 % (ослабление гейта), вред ≤ 0.25·выигрыш — 157/352 = 45 %. Безмасштабный критерий не внедрён: при α = 0.5 он пропускает больше доменов, включая вред с отношением до 15.6 |
 | Hagi/Optimization/MomentumHB.lean: nag_bound_lt_hb, gap_exists, bounds_agree_at_zero (граница устойчивости NAG строже heavy-ball: ηλ < 2(1+m)/(1+2m) против 2(1+m)) | Момент в коде — heavy-ball (buf ← μ·buf + g) при μ = 0.9, шаг матриц ортогонализуется (Muon), поэтому граница по кривизне λ не проверяется |
 | Hagi/Core/BlockDiag.lean: forward_block, polar_block, polar_ratio, rank_half_no_saving (блочная диагональ экономит B вперёд и B² в полярном шаге; ранг d/2 экономит ноль) | Базис защиты не блочный: U_p ортонормален, но не блочная диагональ (живой базис по проходам), поэтому экономия B² недостижима |
+| Hagi/Cert/AuditCore.lean: AuditStream, AuditLedger и инварианты полей (streamsDisjoint, spentNonneg, spentTotal, finalIsolated) — структуры протокола без теорем | Тип реестра аудита в коде не выделен: бюджет и приёмы живут в записях книги (alpha_rem, steps_accepted); теоремы протокола остаются в Contracts/AuditLedger |
