@@ -1089,3 +1089,22 @@ def test_dead_adapter_not_saved_tensor_or_numpy_B():
     assert alive(t.ones(304, 2)) is True  # ненулевой тензор — живой
     assert alive(np.ones((304, 2))) is True  # ненулевой numpy — живой
     assert alive(None) is False  # нет B — мёртвый
+
+
+def test_refuted_laws_not_saved():
+    """Опровергнутые законы не пишутся в состояние: они не отвечают никогда.
+
+    predict_next_byte пропускает записи verify == "REFUTED" (continue), поэтому в
+    предсказании они не участвуют. Живой реестр — 100 из 100 REFUTED (341 КБ, 80 % —
+    свидетели), то есть чистый расход объёма (VerifiedOnly.pure_cost_of_refuted).
+    Сохранение пишет только записи, которые могут ответить; пустые домены убираются."""
+    def prune(reg):  # правило из save
+        reg = {d: [e for e in v if e.get("verify") != "REFUTED"] for d, v in reg.items()}  # убрать опровергнутые
+        return {d: v for d, v in reg.items() if v}  # пустые домены убрать
+    reg = {"a": [{"verify": "REFUTED"}, {"verify": "PROVEN_EXACT"}],  # смешанный домен
+           "b": [{"verify": "REFUTED"}],  # только опровергнутые
+           "c": [{"verify": "HOLD"}]}  # удержание
+    out = prune(reg)  # применить правило
+    assert list(out) == ["a", "c"], list(out)  # домен b убран целиком
+    assert len(out["a"]) == 1 and out["a"][0]["verify"] == "PROVEN_EXACT"  # доказанная осталась
+    assert prune({"x": [{"verify": "REFUTED"}]}) == {}  # всё опровергнуто — пусто

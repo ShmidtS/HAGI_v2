@@ -3520,7 +3520,9 @@ class Unified:
             if getattr(self, "adapter_revoked", None): st["adapter_revoked"] = {dom: {"A": ab["A"], "B": ab["B"]} for dom, ab in self.adapter_revoked.items()}  # отозванные волокна (для отката меры)
         # Сохранить реестр законов — законы переживают перезапуск.
         reg = getattr(self, "law_registry", None)  # реестр законов
-        if reg:  # он не пуст
+        if reg:  # он не пуст: пишутся только записи, которые МОГУТ ответить (REFUTED не отвечает никогда)
+            reg = {d: [e for e in v if e.get("verify") != "REFUTED"] for d, v in reg.items()}  # опровергнутые не хранятся: predict_next_byte пропускает их (continue), т.е. они не дают знания — 341 КБ чистого расхода (VerifiedOnly.pure_cost_of_refuted)
+            reg = {d: v for d, v in reg.items() if v}  # пустые домены убрать
             st["law_registry"] = {  # домен -> список записей ...
                 dom: [{"feature": e["feature"],  # имя признака ...
                        "verify": e["verify"],  # ... статус проверки ...
