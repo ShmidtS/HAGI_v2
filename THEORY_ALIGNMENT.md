@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (522)
+## в коде (524)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -531,6 +531,8 @@
 | Hagi/Theory/CePhysicalBound.lean — порог измерения хвоста: домен короче 8256 байт не меряется (метрика хвоста на 112 байтах разлетается) | `hagi/selfdev/unified.py::Unified._tail_ce`, `Unified.TAIL_MIN_BYTES` (8256), `Unified._tail_mean` | TAIL_MIN_BYTES = 8256 у _tail_ce и _tail_mean: три записи книги с tail_ce выше ln 256 устранены — ns_0410 и chat_live короче порога, ns_0613 (212 КБ) даёт 0.9030 вместо 5.6955 |
 | Hagi/Theory/DeployableFrontier.lean: dominates_iff, not_dominated_by_self, trans (сравнение по развёртываемым величинам: качество на ХРАНИМОМ артефакте и объём) | `hagi/selfdev/unified.py::_pack_state`, `Unified.save`, `hagi/models/archiver.py::compress` | Качество меряется на том, что хранится: упаковка по опоре без потерь (логиты совпадают побитово), архив считает биты на unpacked-весах |
 | Hagi/Theory/GpmPolarOrder.lean: projection_kills, right_factor_preserves (любая финальная проекция обнуляет U; безопасность порядка вакуумна) | `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/base/trunk_ops.py` (проекция дополнения), `hagi/models/optimal_lm.py::HybridMuonAdamW._proj_out` | Проекция на дополнение подпространства выполняется перед шагом: _proj_out(x) = x − U(Uᵀx); порядок «поляр затем проекция» защищает так же, как обратный |
+| Hagi/Theory/TrimEconomics.lean: breakeven_scales, pays_mono_of_le, trim_can_enable (порог окупаемости N* = bpw·P/gain линеен по объёму модели: безпотерьное урезание в r раз урезает порог ровно в r) | `hagi/selfdev/unified.py::_pack_state`, `_unpack_state`, `Unified.save` (мёртвые адаптеры, REFUTED-законы) | Безпотерьные вычеты: мёртвые адаптеры (B = 0), опровергнутые законы, матрицы по прямоугольной опоре. unified.pt 14 392 203 → 7 720 403 Б (−46 %), логиты torch.equal |
+| Hagi/Model/MulticlassSelfConcord.lean: deviation_sums_zero, abs_third_le_max (R-самосогласованность на V классов: \|D³f\| ≤ R·D²f, R = max d − min d) | `hagi/models/optimal_lm.py::HagiOptimalLM.logits` (LSE по 256 классам), `safe_head_step` | Логиты — LSE по 256 классам с R-самосогласованным шагом головы (safe_head_step), клип LOGIT_CLIP = 30 |
 
 ## измерено — не принято (176)
 
@@ -713,7 +715,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Замер 74 адаптеров: выигрыш медиана −0.00188 (gain > 0 — 44.6 %), радиус EB медиана 0.23671; принято 0 из 74 |
 
-## не применимо (608)
+## не применимо (609)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1325,3 +1327,4 @@
 | Hagi/Theory/BetaSwishCurvature.lean: not_bounded, range_scale_invariant (значение β-Swish не ограничено, константа Липшица от s не зависит) | Активация в коде — swiglu (SiLU-гейт); β-Swish не применяется, константа Липшица не используется |
 | Hagi/Theory/TransferFunctionBounds.lean: horizon_pos, deadbeat_erases, orthogonal_pole_survives (горизонт полюса −1/log α; полюс β = 1 стирает параллельный) | Затухание GDN задано константами 0.96/0.985 и сигмоидой; горизонт и параллельные полюса не вычисляются |
 | Hagi/Theory/InertialStability.lean: nag_bound_lt_hb, gap_exists, bounds_agree_at_zero (граница устойчивости NAG строже heavy-ball: ηλ < 2(1+m)/(1+2m) против 2(1+m)) | Момент в коде — heavy-ball (buf ← μ·buf + g) при μ = 0.9, шаг матриц ортогонализуется (Muon), поэтому граница по кривизне λ не проверяется |
+| Hagi/Theory/BlockDiagFlops.lean: forward_block, polar_block, polar_ratio, rank_half_no_saving (блочная диагональ экономит B вперёд и B² в полярном шаге; ранг d/2 экономит ноль) | Базис защиты не блочный: U_p ортонормален, но не блочная диагональ (живой базис по проходам), поэтому экономия B² недостижима |
