@@ -1,0 +1,54 @@
+"""Аудит синхронизации таблицы сверки с формализацией (оба направления).
+
+Проверяется покрытие (у каждого файла формализации есть строка) И висячие
+ссылки (у каждой упомянутой теоремы есть файл в источнике). Односторонняя
+проверка покрытия пропускает второй класс ошибок: генератор перегенерирует и
+удаляет файлы, и строка таблицы начинает ссылаться на несуществующую
+теорему — за один цикл наблюдалось восемь таких ссылок.
+
+Запуск: python -X utf8 scripts/formalization_sync.py [--quiet]
+Код возврата 0 — синхронизировано, 1 — расхождения.
+"""
+from __future__ import annotations  # аннотации не вычисляются
+
+import argparse  # разбор аргументов
+import os  # обход каталогов
+import re  # поиск имён файлов в таблице
+import sys  # код возврата
+from pathlib import Path  # пути
+
+PRIMES = Path(os.environ.get("PRIMES_DIR", r"C:\primes"))  # корень формализации
+TABLE = Path(__file__).resolve().parent.parent / "THEORY_ALIGNMENT.md"  # таблица сверки
+SKIP = (".tmp", ".lake", "build")  # служебные каталоги источника
+
+
+def lean_stems(root: Path) -> set[str]:
+    """Имена файлов формализации без расширения."""
+    out = set()  # накопитель
+    for dp, dn, fn in os.walk(root):  # обход
+        if any(x in dp for x in SKIP):  # служебный каталог
+            continue  # пропустить
+        for f in fn:  # по файлам
+            if f.endswith(".lean"):  # только формализация
+                out.add(os.path.splitext(f)[0])  # имя без расширения
+    return out  # итог
+
+
+def main() -> int:  # точка входа
+    ap = argparse.ArgumentParser()  # разбор аргументов
+    ap.add_argument("--quiet", action="store_true")  # только код возврата
+    a = ap.parse_args()  # разобрать
+    have = lean_stems(PRIMES)  # что есть в источнике
+    text = TABLE.read_text(encoding="utf-8")  # таблица целиком
+    refs = set(re.findall(r"Hagi/[A-Za-z0-9_/]+\.lean", text))  # упомянутые пути
+    missing = sorted(r for r in refs if os.path.splitext(os.path.basename(r))[0] not in have)  # висячие ссылки
+    uncovered = sorted(s for s in have if s not in text)  # файлы без строки
+    if not a.quiet:  # обычный режим
+        print("формализация: %d файлов | упомянуто путей: %d" % (len(have), len(refs)))  # объём
+        print("покрытие: %d/%d | без строки: %d %s" % (len(have) - len(uncovered), len(have), len(uncovered), uncovered[:5]))  # покрытие
+        print("висячих ссылок: %d %s" % (len(missing), missing[:5]))  # второй класс ошибок
+    return 0 if not missing and not uncovered else 1  # итог
+
+
+if __name__ == "__main__":  # запуск сценарием
+    sys.exit(main())  # код возврата
