@@ -28,6 +28,7 @@ def lean_stems(root: Path) -> set[str]:
     for dp, dn, fn in os.walk(root):  # обход
         if any(x in dp for x in SKIP):  # служебный каталог
             continue  # пропустить
+        dn[:] = [d for d in dn if not d.startswith(".")]  # скрытые каталоги (.lake, .omc и сгенерированный мусор) не обходить
         for f in fn:  # по файлам
             if f.endswith(".lean"):  # только формализация
                 out.add(os.path.splitext(f)[0])  # имя без расширения

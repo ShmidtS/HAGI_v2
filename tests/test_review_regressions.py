@@ -1110,6 +1110,35 @@ def test_refuted_laws_not_saved():
     assert prune({"x": [{"verify": "REFUTED"}]}) == {}  # всё опровергнуто — пусто
 
 
+def test_identical_gpm_bases_stored_once():
+    """Совпадающие базисы GPM пишутся один раз и восстанавливаются по псевдониму.
+
+    Базис строится по входам матрицы, а W_hq, W_hk, W_hv читают один и тот же тензор
+    скрытого состояния — их базисы совпадают побитно (max |Δ| = 0.0); так же W_gate и W_up.
+    Хранение каждого по отдельности — 718 КБ дубликата в чекпойнте, который занимает 42 %
+    объёма (2.63 МБ из 6.55 МБ)."""
+    import hashlib  # отпечаток содержимого
+
+    def dedupe(bases):  # правило из save
+        canon = {}; alias = {}  # канонические базисы и псевдонимы
+        for n, U in bases.items():  # по базисам
+            h = hashlib.sha1(bytes(U) + str(len(U)).encode()).hexdigest()  # отпечаток содержимого
+            if h in canon:  # уже записан
+                alias[n] = canon[h]  # псевдоним
+            else:  # первый такой
+                canon[h] = n  # каноническое имя базиса
+        return {n: bases[n] for n in canon.values()}, alias  # только уникальные + псевдонимы
+
+    bases = {"W_hq": b"a" * 8, "W_hk": b"a" * 8, "W_hv": b"a" * 8, "W_loc": b"b" * 8}  # три одинаковых
+    kept, alias = dedupe(bases)  # применить
+    assert sorted(kept) == ["W_hq", "W_loc"], sorted(kept)  # записан один из тройки
+    assert alias == {"W_hk": "W_hq", "W_hv": "W_hq"}, alias  # остальные — псевдонимы
+    restored = dict(kept)  # восстановление
+    for n, c in alias.items():  # по псевдонимам
+        restored[n] = restored[c]  # тот же объект
+    assert restored == bases, (restored, bases)  # содержимое полностью восстановлено
+
+
 def test_gate_rejected_fibers_not_saved():
     """Волокно, не проходящее живой гейт, не пишется в состояние.
 

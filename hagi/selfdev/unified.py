@@ -3509,7 +3509,17 @@ class Unified:
         gpm = getattr(self.model, "gpm_left", None)  # базисы GPM (причинная модель)
         if gpm:  # есть
             _half = os.environ.get("HAGI_GPM_FP16", "0") == "1"  # хранение базиса в float16: объём 2.63 -> 1.20 МБ, но CE нового домена +0.00093 ната (замер), поэтому по умолчанию float32
-            st["gpm_left"] = {n: U.detach().cpu().to(_t.float16 if _half else _t.float32) for n, U in gpm.items()}  # имя параметра -> базис (float32 либо float16)
+            _g = {n: U.detach().cpu().to(_t.float16 if _half else _t.float32) for n, U in gpm.items()}  # имя параметра -> базис (float32 либо float16)
+            import hashlib as _hl2  # отпечаток содержимого базиса
+            _canon = {}; _alias = {}  # канонический базис по отпечатку и соответствие имя -> каноническое имя
+            for _n, _U in _g.items():  # по базисам
+                _h = _hl2.sha1(_U.contiguous().numpy().tobytes() + str(tuple(_U.shape)).encode()).hexdigest()  # отпечаток содержимого
+                if _h in _canon:  # такой базис уже записан: матрицы с общим входом дают один и тот же базис (Δ = 0.0 у W_hq/W_hk/W_hv, W_gate/W_up)
+                    _alias[_n] = _canon[_h]  # восстановится по каноническому имени
+                else:  # первый такой базис
+                    _canon[_h] = _n  # запомнить каноническое имя
+            st["gpm_left"] = {_n: _g[_n] for _n in _canon.values()}  # только уникальные базисы (718 КБ без потерь)
+            if _alias: st["gpm_alias"] = _alias  # псевдонимы: имя параметра -> каноническое имя базиса
             st["gpm_dtype_half"] = bool(_half)  # признак хранения: load приводит к float32 модели в любом случае
         gpm_r = getattr(self.model, "gpm_right", None)  # правые базисы GPM (softmax-голова emb)
         if gpm_r:  # есть
@@ -3712,7 +3722,10 @@ class Unified:
         if "gpm_left" in st:  # восстановить базисы GPM
             # Сохранённые базисы действуют при обучении (train_optimal читает model.gpm_left),
             # поэтому при выключенной защите (HAGI_GPM != 1) они не загружаются
-            u.model.gpm_left = {n: _t.as_tensor(U, dtype=_t.float32, device=getattr(u.model, "device", "cpu")) for n, U in st["gpm_left"].items()} if USE_GPM else {}  # имя -> базис в float32 модели (после float16-хранения); пусто, если защита выключена
+            _gl = {n: _t.as_tensor(U, dtype=_t.float32, device=getattr(u.model, "device", "cpu")) for n, U in st["gpm_left"].items()}  # уникальные базисы в float32 модели (после float16-хранения)
+            for _n, _c in (st.get("gpm_alias") or {}).items():  # восстановить псевдонимы
+                if _c in _gl: _gl[_n] = _gl[_c]  # один и тот же тензор под другим именем: базисы совпадали побитно
+            u.model.gpm_left = _gl if USE_GPM else {}  # имя -> базис; пусто, если защита выключена
         if not USE_GPM:  # защита выключена — атрибуты заданы явно пустыми (код читает model.gpm_left напрямую)
             u.model.gpm_left = {}; u.model.gpm_right = {}  # пустые базисы: обучение не ограничено подпространством
         if "gpm_right" in st:  # правые базисы
