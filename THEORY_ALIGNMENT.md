@@ -1184,19 +1184,19 @@
 | Hagi/Unified/RecursiveClean.lean: рекурсивное обобщение против суперпозиции (Cammarata), конечномерная реализация | RecursiveClean, superposition — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/SignComp.lean: SignStepCert, SignNoKappa — знаковый (сжатый) сертифицированный шаг и отсутствие равномерной drop-грани | SignStepCert, SignNoKappa — 0 вхождений; шаг — HybridMuonAdamW в fp32 |
 | Hagi/Unified/SamDescent.lean: спуск по worst-neighbor цели samW → спуск по истинному лоссу с потерей на остроту | SamW, sharpness, SAM — 0 вхождений в hagi/, scripts/ |
-| Hagi/Unified/PsiStorm.lean: Ψ_S — потенциал с осью разрыва момента gap = Σ(m − g)², storm_step_event | PsiS, storm_step — 0 вхождений; storm_* — 10 диагностических счётчиков EMA-момента |
+| Hagi/Unified/PsiStorm.lean: Ψ_S — потенциал с осью разрыва момента gap = Σ(m − g)², storm_step_event | Ψ_S не реализован; имя storm_step встречается только внутри storm_step_dir — посылки ⟨g, d⟩ ≥ 0 при MUON_GUARD = 1; storm_* — 10 счётчиков EMA-момента |
 | Hagi/Unified/NCStepCert.lean: мост нейрокомпьютер (H-Net-чанкер + точный CPU) → CertifiedLoop | NCStepCert — 0 вхождений; H-Net — hagi/models/hnet_lm.py, не живой путь |
 | Hagi/Unified/EnergySemantics.lean: TrainState.energy = сумма квадратов весов и адаптеров, не CE; dualTrustRel_forces_zero_drop | TrainState, fullObjective — 0 вхождений; сертификат шага — certified_step по измеренному CE |
 | Hagi/Unified/LogitCert.lean: logitCE, logit_step_cert, logitStepCertExact — первый не-квадратичный инстанс certified-исчисления (логистическая голова) | LogitCE, logitStepCert — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LiveDeltaCycle.lean: контракт аудита живых весов по динамическим характеристикам (сингулярный показатель якобиана, доля расширяющих направлений) | LiveDelta, спектр Ляпунова, якобиан — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/LoopInstances.lean: quadCert, quadCert_hits_optimum, quad_loop_strict — мост DescentCore → CertifiedLoop на квадратичной модели | QuadCert, quadE, DescentCoreQuad — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/Planar2D.lean: планарный 2D-предиктор (Paeth), нижняя и верхняя границы карты отказов | Paeth, planar — 0 вхождений; модель — байтовая, 1D |
-| Hagi/Unified/Distillation.lean: температурная дистилляция teacher → student (soft-метки, двухклассовое ядро) | Temperature — 3 вхождения вне дистилляции; soft_label — 0; температурной дистилляции нет |
+| Hagi/Unified/Distillation.lean: температурная дистилляция teacher → student (soft-метки, двухклассовое ядро) | Temperature — 4 вхождения вне дистилляции (включая комментарий Temperatures в scripts/live_chat.py); soft_label — 0; температурной дистилляции нет |
 | Hagi/Unified/MicroStepCert.lean: microstep_cert — сертификат микро-шага в GPM-подпространстве | GpmOrth, MicroStepCert — 0 вхождений в hagi/, scripts/; GPM-ортогональность — HybridMuonAdamW._proj_out |
 | Hagi/Unified/LinkedQVec.lean: floor_preserved — качество как функция состояния | LinkedQVec, qvec — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/FiniteMeasureBridge.lean: мост между конечными PMF и MeasureTheory | FiniteMeasure, toMeasure — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/BellmanPlan.lean: bellmanV_le_rollout, exists_plan_eq, greedy_not_optimal — планирование по горизонту | Bellman, memoiz — 0 вхождений; выбор шага — жадный, 1 шаг |
-| Hagi/Unified/UnifiedCapstone.lean (именованная структура капстоуна, линии и LaneStatus), UnifiedCapstoneLedger.lean (ledger_chain_monotone, ledger_spend_le_total) | UnifiedCapstone, alphaRem, LedgerRel — 0 вхождений; δ-бюджет — spend_anytime, DELTA_TOTAL = 0.05 |
+| Hagi/Unified/UnifiedCapstone.lean (именованная структура капстоуна, линии и LaneStatus), UnifiedCapstoneLedger.lean (ledger_chain_monotone, ledger_spend_le_total) | UnifiedCapstone и alphaRem не реализованы; LedgerRel встречается только внутри CeLedgerRel (DUAL_TRUST, default 0) — плечо δ-бюджета ведёт spend_anytime |
 | Hagi/Unified/HonestTransition.lean: спуск как доказанная связь, а не вычисляемый показатель | HonestTransition — 0 вхождений; сертификат шага — certified_step по измеренному CE |
 | Hagi/Unified/CountableStitching.lean: счётная сшивка e-процессов | CountableStitching, e-process — 0 вхождений в hagi/, scripts/ |
 | Hagi/Unified/CertifiedTrajectory.lean: единая траекторная теорема (Execution + Measurement + Contract) | StepMeasurement, CertifiedTrajectory, StepContract — 0 вхождений |
