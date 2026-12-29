@@ -3513,9 +3513,10 @@ class Unified:
         # возвращал их к тождеству B=0. Хранить A/B по каждому домену.
         bank = getattr(self, "adapter_bank", None)  # банк адаптеров
         if bank is not None:  # банк есть
-            st["adapter_bank"] = {  # домен -> веса адаптера ...
+            st["adapter_bank"] = {  # домен -> веса адаптера (только ЖИВЫЕ: B = 0 даёт тождество h + (hAᵀ)Bᵀ = h)
                 dom: {"A": ad.A, "B": ad.B}  # ... A и B адаптера
-                for dom, ad in bank._adapters.items()}  # ... по всем адаптерам банка
+                for dom, ad in bank._adapters.items()  # ... по всем адаптерам банка
+                if ad.B is not None and bool(_t.count_nonzero(ad.B.detach()))}  # мёртвый (нулевой B) не пишется: 286 из 360 записей были такими, 1.94 МБ без изменения функции
             if getattr(self, "adapter_revoked", None): st["adapter_revoked"] = {dom: {"A": ab["A"], "B": ab["B"]} for dom, ab in self.adapter_revoked.items()}  # отозванные волокна (для отката меры)
         # Сохранить реестр законов — законы переживают перезапуск.
         reg = getattr(self, "law_registry", None)  # реестр законов
