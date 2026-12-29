@@ -1064,7 +1064,7 @@ def test_tail_ce_requires_domain_longer_than_tail_guard():
     записи книги получили tail_ce выше физической границы байта (ns_0410 7.705 нат = 11.1 бит,
     chat_live 11.93, ns_0613 5.696). ns_0613 (212 КБ) при пороге 8256 даёт 0.9030 вместо
     5.6955 — старая оценка была шумом малого хвоста."""
-    import hagi.selfdev.unified as U
+    import hagi.selfdev.unified as U  # модуль книги
     assert U.Unified.TAIL_MIN_BYTES == 8256, U.Unified.TAIL_MIN_BYTES  # порог совпадает с _tail_mean
     u = object.__new__(U.Unified)  # без __init__
     u.k = 64  # длина контекста
