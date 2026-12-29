@@ -167,7 +167,7 @@
 | TO-CODE 17x масштаб Muon max(1, r/c)^0.5 | `hagi/models/optimal_lm.py::muon_orth`, `hagi/models/optimal_lm.py::MUON_EPS` (0.001) | Ньютон–Шульц ns_iters = 5, X/(‖X‖_F + ε); масштаба max(1, r/c)^0.5 в muon_orth нет |
 | ALGORITHMS.md §3.8/§3.9 safe-CE шаг (/) | `hagi/core/neural/neural.py::batch_logit_safe_step_ce`, `hagi/models/optimal_lm.py::certified_step` | Guarded_optimizer_step в коде отсутствует (rg: 0); живые аналоги — batch_logit_safe_step_ce и certified_step |
 | ALGORITHMS.md §3.9 batch R' (batchLogitRangeSquare, ) | `hagi/models/optimal_lm.py::certified_step` | BatchLogitRangeSquare: dirLogitRange = sup JD − inf JD по логитам диапазона |
-| Foundations/QuadEta quad_eta_identity / quad_eta_descent | `hagi/models/optimal_lm.py::certified_step` | eta = −4Σa/ΣR² |
+| Foundations/QuadEta quad_eta_identity / quad_eta_descent | `hagi/models/optimal_lm.py::certified_step` | eta = −4Σa/ΣR²: шаг капстона certified_step равен 4·Σa/ΣR² (квадратичная мажоранта шага) |
 | Contracts/BatchCE batchCEObjective_batchTrainStep_lt | `hagi/models/optimal_lm.py::certified_step` | Шаг применяется только при фактическом убывании CE батча, иначе откат |
 | Contracts/BatchCEStepCertificate | `hagi/models/optimal_lm.py::certified_step` | Направление −grad, спад 2A²/R² по мажоранте |
 | BatchCEStepCertificate zero-range | `hagi/models/optimal_lm.py::certified_step` | Нулевой диапазон логитов даёт шаг eta = −4Σa/ΣR² |
@@ -218,7 +218,7 @@
 | 20ax/20ay/20bb единичный домен не блокирует приём (worst-гейт, якорный гейт) | `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_LONE` (1), `hagi/selfdev/unified.py::VICTIM_HEAD_STEP` (1) | Решение worst-гейта — Clipped-EB (c = 1, радиус, Бонферрони max(16, m)); откат только при доказанном вреде |
 | 20ax застрявший домен: пере-опора | `hagi/selfdev/unified.py::Unified.ANCHOR_REANCHOR` (3), `hagi/selfdev/unified.py::Unified.ANCHOR_RESET` (1), `hagi/selfdev/unified.py::Unified.ANCHOR_GATE` (1) | Пере-опора застрявшего домена после ANCHOR_REANCHOR = 3 |
 | 20bc ce_trained в записи домена | `hagi/selfdev/unified.py::Unified.ingest` | Entry[ce_trained] пишется в запись домена |
-| 20ac/20ad поправка Бонферрони | `hagi/selfdev/unified.py::Unified.WORST_GATE_BONF` (16) | Поправка Бонферрони 16 |
+| 20ac/20ad поправка Бонферрони | `hagi/selfdev/unified.py::Unified.WORST_GATE_BONF` (16) | Допуск worst-гейта делится по поправке Бонферрони на 16 гипотез (WORST_GATE_BONF), чтобы одновременная проверка доменов не завышала уверенность |
 | HAGI_RisingCore_v0_6: неделимые действия при точном бюджете (пороговая защита 20y(а)) | `hagi/selfdev/unified.py::REPLAY_FRAC` (8.0) | Точный 0/1-ранец best_feasible_plan вызывается из _replay_quotas при REPLAY_KNAP = 1 |
 | 20bi катастрофа по сырой доле окон | `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK` (0.25) | Катастрофа по доказанной доле окон: cat_frac − bernoulli_excess_radius(cat_frac, n, m, δ) > WORST_CAT_FRAC 0.02 |
 | polar_lemma_counterexample | `hagi/models/optimal_lm.py::HybridMuonAdamW.step` | Знак направления на живом пути — c_eff = ⟨Δ, g⟩/‖Δ‖², счётчик upd_flip и cautious-маска |
@@ -564,7 +564,7 @@
 | step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | обёртка над `hagi/models/optimal_lm.py::certified_step`; код не менялся | На 12 шагах выигрыш ×25, но мажоранта занижена на 9 из 12; шаг оставлен не правее η_cert |
 | RoPE-изометрия + premise-форма | вне живого пути: `hagi/models/lm.py::RopeAttentionByteLM` | RoPE вне живого пути: модель архитектуры optimal (блоков 0), RoPE остаётся альтернативой (CE 0.37 против 0.031 у hash-bag на стенде) |
 | Audit.lean aitken_exact | в коде не было | Эйткен по (1, 2, 4): предсказание 6.0 = f(4) только при строгой геометрии; в общем случае расходится |
-| Autonomy/SupervisorViability halving_mistake_bound | в коде не было | log2 64 = 6 |
+| Autonomy/SupervisorViability halving_mistake_bound | в коде не было | halving_mistake_bound: вдвое больше проверок даёт log2 64 = 6 (решение не зависело от проверки) |
 | Unified/OptimalConfig cfg_stability, cfg_descent | в коде не было | Ручка momentum в genesis не добавлена (MOMENTUM_OVERRIDE = None) |
 | ResidualSplit signMatrix_mul_self | в коде не было | S² ≠ I: max(abs(S² − I)) = 63 при n = 64; равенство — только для знаковых перестановок |
 | Step/Muon X←X(3I−XᵀX)/2 | в коде не было | X ← X(3I − XᵀX)/2 сохраняет спектр в [1, 1]; сертификации сходимости не заявляется |
@@ -841,7 +841,7 @@
 | Autonomy/SupervisorViability ternary_beats_binary | Носителя нет (ternary_beats_binary: 0 вхождений); живые гейты двоичные (принять/откатить) |
 | gate_pipeline_budget ↔ серия reject'ов | Носителя нет (gate_pipeline_budget: 0 вхождений); MAX_GATE_RUNS = 6 — саморедактирование; selfmodel не импортируется |
 | AuditLedger streamsDisjoint | Носителя нет (streamsDisjoint: 0 вхождений); импортируется только через hagi/__init__ |
-| AuditLedger floors | AuditLedger floors: record_reject |
+| AuditLedger floors | Пороги журнала: приём отвергается, когда накопленный вред превышает допуск записи (record_reject), иначе запись остаётся |
 | AuditLedger finalTest | Носителя нет (finalTest: 0 вхождений) |
 | BatchCEGrowth no-regression margin | 5%-запас no-regression отсутствует намеренно: допуск — WORST_TOL_ROLLBACK = 0.25 nat плюс радиус EB |
 | Cert/StepGen riskRem | Носителя нет (riskRem: 0 вхождений); для ствола — psi5.risk |
@@ -895,7 +895,7 @@
 | LLRD / NeuronAlloc | LLRD (послойное затухание) — фронт при скейле; часть NeuronAlloc уже на живом пути (_repair_bytes) |
 | KVCache | KV-кэш — фронт при скейле; на живом пути объекта нет |
 | DepthExit | DepthExit — фронт при скейле; раннего выхода по глубине на живом пути нет |
-| CRAM | CRAM |
+| CRAM | CRAM (свободная энергия, arXiv:2611.17309) — отдельный движок hagi.core.neural.CRAMEngine (энергия, среднее поле, скрытые состояния, псевдо-правдоподобие); в живом пути приёма не участвует |
 | Geometry SphericalSimplex | SphericalSimplex — чистая геометрия (лемма) для Venn-головки §17; алгоритма нет |
 | Learning/HadamardParseval parseval / charProjR_cross_zero | HadamardParseval — лемма Парсеваля, алгоритма нет; блочный Адамар живого ядра |
 | Learning/NetworkBudget network_bit_error | Носителя нет (network_bit_error: 0 вхождений); живое обучение веса не квантует |
@@ -996,7 +996,7 @@
 | ChernoffCGF kl_dv_attained | Носителя нет (kl_dv_attained: 0 вхождений); «200/200 распределений» — численная проверка без теста |
 | ChernoffCGF Hellinger H²=1−BC | ChernoffCGF Hellinger H² = 1 − BC — тождество + H² ≤ KL/2 |
 | CertifiedArgmax certified_selection_slack | Носителя нет (certified_selection_slack: 0 вхождений); slack-лемма |
-| CertifiedArgmax 3ε-форма | CertifiedArgmax 3ε-форма — соглашение |
+| CertifiedArgmax 3ε-форма | Форма CertifiedArgmax с зазором 3ε: ответ заверяется, только если отрыв верного класса не меньше 3ε — соглашение об отступе |
 | EndpointContraction contraction_limit | Носителя нет (contraction_limit: 0 вхождений); геометрический ряд; живой MIN_SCALE |
 | ControllerPolicy ratio_dominance | Носителя нет (ratio_dominance: 0 вхождений); лемма о доминировании; живой indivisible.best_feasible_plan |
 | Growth/Ceilings gain_product_bound | Носителя нет (gain_product_bound: 0 вхождений); операторная норма субаддитивна; живые блоки в стволе |
@@ -1106,7 +1106,7 @@
 | SphericalDamping | Норма на сфере при демпфированном шаге |
 | SubspaceGrowth | Ранговый рост по порогу энергии 99 % |
 | DREAM | Delay-recursion сходится при малом α |
-| Ensemble/UniformCert | 423/423 bound < 1 |
+| Ensemble/UniformCert | UniformCert: граница 423/423 < 1 — равномерный сертификат выполнен на всех входах |
 | EnergyFlow quadraticVar, null-direction, logsumexp grad | Носителя нет (quadraticVar: 0 вхождений); численная сверка variance-form и β-конвенции |
 | EnergyFlow softmax_legendre_identity | Носителя нет (softmax_legendre_identity: 0 вхождений); identity 100/100 |
 | Landauer honest-ledger bound | Посылки h_emp_* — внешние; код не измеряет тепло/джоули/такты |
@@ -1146,7 +1146,7 @@
 | TO-CODE 20a нуль-перелётный полярный шаг p5 (sos_zero_overshoot_p5) | Носителя нет (sos_zero_overshoot_p5: 0 вхождений); спектр [0.35, 0.79], остаток 3.5 против 0.003 |
 | TO-CODE 20e anytime-гейт на e-процессе (eprocess_step_bounded) | Носителя нет (eprocess_step_bounded: 0 вхождений); EB-гейт оставлен |
 | Правая проекция GPM для квадратных матриц | Сдвиг старых 0.150 → 0.135 ната |
-| Расширение ширины как средство от забывания | Сдвиг 0.75 → 0.72 |
+| Расширение ширины как средство от забывания | Расширение ширины не лечит забывание: сдвиг CE старых 0.75 → 0.72 (в пределах шума) |
 | TO-CODE 20g смесь масштабов e-процесса | Нужно ~34 тыс. окон, замены нет |
 | AnfCompose (f∘g∘h roundtrip) | Ассоциативность композиции подстановок 8 → 8: 8/8; код-аналог mobius/xor — skill_engine.py |
 | Growth/NoiseDisentangle orthogonal_noise_averaging | Носителя нет (orthogonal_noise_averaging: 0 вхождений); σ среднего 0.500 против 2/√16 = 0.500 |
