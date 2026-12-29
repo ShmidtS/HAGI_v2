@@ -1162,27 +1162,28 @@ def test_identical_gpm_bases_stored_once():
     assert restored == bases, (restored, bases)  # содержимое полностью восстановлено
 
 
-def test_gate_rejected_fibers_not_saved():
-    """Волокно, не проходящее живой гейт, не пишется в состояние.
+def test_gate_rejected_fibers_filter_is_opt_in():
+    """Фильтр волокон по живому гейту выключен по умолчанию: цена больше выгоды.
 
-    Такое волокно не применяется ни меченым путём (гейт `_live_fiber` возвращает None),
-    ни маршрутизацией `_route_fiber`: замер на 24 контекстах дал |Δсмесь| = 0 при удалении
-    всех отвергнутых. Банк — 235 волокон 3.06 МБ из 7.72 МБ чекпойнта, из них отвергнуто 91.
-    Волокно домена, принятого через волокно (accept_via = "fiber"), сохраняется всегда."""
+    Вердикт гейта требует полного прохода модели по домену (0.93 с), то есть 106 с на
+    сохранение 235 волокон — 42 % приёма, а экономит он 1.2 МБ из 6.5 МБ файла (235 → 147
+    волокон). Отвергнутые гейтом волокна в выводе не участвуют (замер: 0 из 24 контекстов
+    меняют смесь маршрутизации), поэтому фильтр оставлен как возможность, а не как режим."""
     import hagi.selfdev.unified as U  # модуль книги
-    assert U.Unified.FIBER_SAVE_GATED is True  # по умолчанию фильтр включён
+    assert U.Unified.FIBER_SAVE_GATED is False  # по умолчанию выключено
 
-    def keep(u, fibs):  # правило из save
+    def keep(u, fibs):  # правило из save при включённом фильтре
         return {dom: f for dom, f in fibs.items()  # ... по волокнам банка
-                if (u.domains.get(dom) or {}).get("accept_via") == "fiber" or u._fiber_gate_ok(dom)}  # ... принятые через волокно или прошедшие гейт
+                if (u.domains.get(dom) or {}).get("accept_via") == "fiber" or u._fiber_ok_cached(dom)}  # ... либо проходит живой гейт
 
     class Fake:  # подставная книга
         domains = {"a": {"accept_via": "fiber"}, "b": {}, "c": {}}  # a — через волокно
-        def _fiber_gate_ok(self, dom):  # b проходит гейт, c — нет
+        def _fiber_ok_cached(self, dom):  # b проходит гейт, c — нет
             return dom == "b"  # гейт «пройден» только для b
 
     out = keep(Fake(), {"a": 1, "b": 2, "c": 3})  # применить правило
     assert sorted(out) == ["a", "b"], sorted(out)  # c отвергнут и не пишется; a сохранён по accept_via
+
 
 
 def test_tail_gate_period_tracks_zero_trigger_rate():

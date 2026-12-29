@@ -1320,7 +1320,7 @@ class Unified:
     MERGE_TARGET_BYTES = int(os.environ.get("HAGI_MERGE_TARGET", "65536"))  # целевой размер составного домена
     MERGE_EVERY = int(os.environ.get("HAGI_MERGE_EVERY", "1"))  # период (приёмов); 0 — выключено
     DEDUP_EXACT = os.environ.get("HAGI_DEDUP_EXACT", "1") == "1"  # точный дубль живого домена (тот же отпечаток байтов) не принимается: без обучения, без записи, без роста параметров
-    FIBER_SAVE_GATED = os.environ.get("HAGI_FIBER_SAVE_GATED", "1") == "1"  # сохранять только волокна, проходящие живой гейт (или принятые через волокно): отвергнутое волокно не применяется ни меченым путём, ни маршрутизацией — 235 волокон 3.06 МБ из 7.72 МБ, из них 91 отвергнуто
+    FIBER_SAVE_GATED = os.environ.get("HAGI_FIBER_SAVE_GATED", "0") == "1"  # сохранять только волокна, проходящие живой гейт: экономит 1.2 МБ файла (235 -> 147 волокон), но вердикт требует полного прохода модели по домену (0.93 с), то есть 106 с на сохранение — 42 % приёма за 15 % объёма файла, поэтому по умолчанию выключено
     FIBER_PRUNE_PER_INGEST = int(os.environ.get("HAGI_FIBER_PRUNE_PER_INGEST", "16"))  # сколько волокон банка перемеряется за приём (по кругу): каждое — раз в ceil(N/K) приёмов; 0 — все (прежде: все до 64 каждый приём — единственный источник линейного роста времени приёма, +8 с на волокно)
     FIBER_TOP = int(os.environ.get("HAGI_FIBER_TOP", "0"))  # O28/O31: сколько топ-жертв (по суммарному вреду) получить волокно без шага ствола — улучшение CE доменов (19/20, Σ 27 nat); 0 — выключен
     FIBER_RANK = int(os.environ.get("HAGI_FIBER_RANK", "1"))  # ранг волокна (O32: rank 1 — 97 % выигрыша rank 8; параметров волокна N(r) = r·(3d + 256) + 2304, при d = 64 rank 1 занимает 2752/5888 ≈ 0.47 от rank 8 — константа 2304 при малых d доминирует, рангозависимая часть — 1/8)
@@ -2199,12 +2199,33 @@ class Unified:
         # Один кандидат (n_states = 1); нижняя граница = mean(base − after) − радиус EB (вместо нормальной эвристики mean − 2.4·SE)
         return ad if float(np.asarray(base).mean() - np.asarray(after).mean()) - paired_margin_eb(np.asarray(base) - np.asarray(after), n_states=1, delta=0.01) > ADAPTER_MIN_GAIN else None  # априорный клип c=1 здесь НЕПРИМЕНИМ: член 2·c·L/n = 0.23 нат при 64 окнах / 0.058 при 256 — больше порога, гейт либо слеп, либо ложен (замер, tests/test_anchor_gate.py); выборочный b — как на 375d41f (живой прогон подтверждён)  # адаптер, если сертифицированная нижняя граница > 0.005, иначе None
 
-    def _fiber_gate_ok(self, domain: str) -> bool:  # проход живого гейта (дешёвая проверка для сохранения)
-        """Волокно домена выигрывает у текущего ствола: та же проверка, что у вывода (24 окна, зерно сетки)."""
-        try:  # гейт может не сработать на коротком домене
-            return self._live_fiber(domain) is not None  # прошло — сохранять
-        except Exception:  # ошибка замера
-            return True  # при сомнении сохранить: потеря волокна дороже лишних байтов
+    def _fiber_ok_cached(self, domain: str) -> bool:  # вердикт живого гейта с кэшем по отпечатку модели
+        """Волокно домена выигрывает у ствола: та же проверка, что у вывода (24 окна стабильной сетки).
+
+        Замер стоит 0.93 с (два прохода модели), 235 волокон — 106 с на сохранение, поэтому
+        вердикты кэшируются и пересчитываются только при смене весов ствола."""
+        fp = self._model_state_fp()  # отпечаток весов: пока не менялись, вердикты те же
+        cache = getattr(self, "_fiber_ok_cache", None)  # кэш прошлого сохранения
+        if cache is None or cache[0] != fp:  # состояния нет либо веса сменились
+            cache = (fp, {})  # новый кэш
+            self._fiber_ok_cache = cache  # запомнить
+        got = cache[1].get(domain)  # готовый вердикт
+        if got is None:  # ещё не считали
+            try:  # гейт может не сработать на коротком домене
+                got = self._live_fiber(domain) is not None  # прошло — сохранять
+            except Exception:  # ошибка замера
+                got = True  # при сомнении сохранить: потеря волокна дороже лишних байтов
+            cache[1][domain] = got  # запомнить вердикт
+        return bool(got)  # итог
+
+    def _model_state_fp(self) -> str:  # отпечаток весов ствола (дешёвый: сумма и число параметров)
+        """Свёртка весов: при смене любого параметра отпечаток меняется, иначе совпадает."""
+        acc = 0.0; n = 0  # накопитель и счётчик
+        for p_ in self.model.params():  # по параметрам модели
+            d = p_.detach()  # без графа
+            acc += float(d.sum()) + float((d * d).sum())  # линейный и квадратичный моменты
+            n += int(d.numel())  # размер
+        return "%.6f|%d" % (acc, n)  # отпечаток
 
     def _live_fiber(self, domain: str | None):
         """Волокно домена, если оно реально снижает CE на проверочных окнах (живой гейт); иначе None.
@@ -3536,13 +3557,16 @@ class Unified:
                 for _nm, _d in (("bypass_t5.bin", self.model.bypass_t5), ("bypass_t3.bin", self.model.bypass_t3)): self._write_dict(CKPT_DIR / _nm, lambda _p, _d=_d, _nm=_nm: self.model.bypass_save(_p, _d, 5 if "t5" in _nm else 3))  # записать (длина ключа — и для пустого словаря); атомарно
         st["spike_k"] = getattr(self.model, "spike_k", None)  # порог спайкинга (None — выключен): режим переживает перезапуск
         if hasattr(self.model, "bypass_l") and self.model.bypass_l:  # дальний словарь — рядом с состоянием (JSON слишком велик); атомарно и не пустым поверх непустого
-            _p = CKPT_DIR / "bypass_l.bin"; _live = sum(1 for _v in self.model.bypass_l.values() if _v[1] > 0 and not _v[2])  # записи, которые будут записаны (счёт > 0, живые)
+            _p = CKPT_DIR / "bypass_l.bin"  # файл дальнего словаря
+            _dl = self.model.bypass_l  # дальний словарь
+            _n_l = int(_dl._n)  # число записей
+            _live = int(((np.asarray(_dl._cnt)[:_n_l] > 0) & (~np.asarray(_dl._dead)[:_n_l].astype(bool))).sum()) if _n_l else 0  # живые записи векторно (было: перебор 3.2 млн записей Python-циклом, 6 с на приём) записаны (счёт > 0, живые)
             if _live > 0 or not (_p.exists() and _p.stat().st_size > 7): self._write_dict(_p, lambda _q: self.model.bypass_save(_q))  # писать: есть что, либо прежнего файла нет; пустым непустой не заменяется
             else: print("  [bypass_l] дальний словарь в памяти пуст, а файл непустой (%d Б): файл сохранён, словарь будет прочитан при следующем load" % _p.stat().st_size, flush=True)  # иначе теряются записи файла (19.12)
         if hasattr(self.model, "bypass_l") and self.model.bypass_l and hasattr(self.model, "bypass_fail_save"): self.model.bypass_fail_save(CKPT_DIR / "bypass_fail.bin")  # отказы (надёжность записей) — только с дальним словарём (в песочнице l пуст — не писать)
         st["frozen_blocks"] = sorted(getattr(self.model, "frozen_blocks", ()))  # номера замороженных блоков по возрастанию
         if getattr(self, "fibers", None):  # волокна доменов
-            _fkeep = self.fibers if not self.FIBER_SAVE_GATED else {dom: fib for dom, fib in self.fibers.items() if (self.domains.get(dom) or {}).get("accept_via") == "fiber" or self._fiber_gate_ok(dom)}  # волокно, не прошедшее живой гейт, не пишется: оно не применяется ни при метке домена (гейт), ни в маршрутизации (замер 24 контекстов: |Δсмесь| = 0)
+            _fkeep = self.fibers if not self.FIBER_SAVE_GATED else {dom: fib for dom, fib in self.fibers.items() if (self.domains.get(dom) or {}).get("accept_via") == "fiber" or self._fiber_ok_cached(dom)}  # волокно, не прошедшее живой гейт, не пишется: оно не применяется ни при метке домена (гейт), ни в маршрутизации (замер 24 контекстов: \|Δсмесь\| = 0); вердикт кэшируется по отпечатку модели
             st["fibers"] = {dom: {n: p_.detach().cpu() for n, p_ in fib.__dict__.items() if isinstance(p_, _t.nn.Parameter)} for dom, fib in _fkeep.items()}  # домен -> параметры волокна
         gpm = getattr(self.model, "gpm_left", None)  # базисы GPM (причинная модель)
         if gpm:  # есть
