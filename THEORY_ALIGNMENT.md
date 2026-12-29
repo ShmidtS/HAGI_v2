@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (522)
+## в коде (523)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -531,6 +531,7 @@
 | Hagi/Theory/CePhysicalBound.lean — порог измерения хвоста: домен короче 8256 байт не меряется (метрика хвоста на 112 байтах разлетается) | `hagi/selfdev/unified.py::Unified._tail_ce`, `Unified.TAIL_MIN_BYTES` (8256), `Unified._tail_mean` | TAIL_MIN_BYTES = 8256 у _tail_ce и _tail_mean: три записи книги с tail_ce выше ln 256 устранены — ns_0410 и chat_live короче порога, ns_0613 (212 КБ) даёт 0.9030 вместо 5.6955 |
 | Hagi/Optimization/GpmBeforePolar.lean: projection_kills, right_factor_preserves (любая финальная проекция обнуляет U; безопасность порядка вакуумна) | `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/base/trunk_ops.py` (проекция дополнения), `hagi/models/optimal_lm.py::HybridMuonAdamW._proj_out` | Проекция на дополнение подпространства выполняется перед шагом: _proj_out(x) = x − U(Uᵀx); порядок «поляр затем проекция» защищает так же, как обратный |
 | Hagi/Cert/ForgetCore.lean: forget, forgetGate, forgetGate_zero_iff, forgetGate_zero_imp, forgetGate_imp_mean_le, spent_le_budget, constant_tol_unbounded (гейт забывания: forget = CE_после − CE_до по доменам; допуск 0 означает любое ухудшение) | `hagi/selfdev/unified.py::Unified.FORGET_TOL` (0.0), `Unified._repair_forgetting`, `Unified.WORST_TOL` | Допуск забывания FORGET_TOL = 0: прирост CE старого домена блокирует приём (post <= pre + 0 и worst <= WORST_TOL); бюджет шагов spent_le_budget — alpha_rem |
+| MaxDominatesMean.mean_can_improve_while_max_worsens — гейт по наихудшему домену при слепом среднем | `hagi/selfdev/unified.py::Unified._worst_exceeds` (`clipped_gain_lcb`, `beyond`), `Unified.regression` | clipped_gain_lcb — прирост CE старых с радиусом: положительный означает вред. Проверка книги: принятые 354, медиана lcb −0.5885 (старые улучшились), ни одна принятая не имеет вред > +0.25; откатанные 4 — regression = True при worst 1.26–2.42 (правило WORST_TOL); mean_gate_blind у 144 — среднее не видит вред наихудшего |
 
 ## измерено — не принято (176)
 
