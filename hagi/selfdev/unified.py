@@ -1117,6 +1117,10 @@ class Unified:
             entry не используется; если файла нет — пустые байты. Прежде каждый вызов читал файл целиком:
             за один приём домен читается многократно (_tail_mean по всей книге, якорь, worst-гейт, load) — 446 МБ доменов с диска."""
         p = CKPT_DIR / "domains" / f"{name}.bin"  # путь к файлу домена
+        if not p.exists():  # файла нет: возможно, байты те же под именем хранителя группы
+            _k = type(self)._content_alias().get(name)  # имя хранителя по индексу содержимого
+            if _k:  # копия сведена, байты те же
+                p = CKPT_DIR / "domains" / f"{_k}.bin"  # файл хранителя
         if not self.BOOK_RAM:  # книга на диске — как прежде
             return p.read_bytes() if p.exists() else b""  # прочитать файл, если он есть
         cache = type(self)._book_ram  # кэш класса
@@ -3303,6 +3307,36 @@ class Unified:
     BOOK_DEDUP = os.environ.get("HAGI_BOOK_DEDUP", "1") == "1"  # компактификация книги при загрузке: точные копии (один sha) сводятся к одной записи
 
     @classmethod  # метод класса
+    def _content_alias(cls) -> dict:  # индекс содержимого: имя домена -> имя хранителя
+        """Имена доменов, чьи файлы сведены к байт-идентичной копии хранителя.
+
+        Вложение (волокно, адаптер, закон) привязано к ИМЕНИ, а не к файлу, поэтому имя
+        терять нельзя — но сам файл можно не хранить: содержимое то же. Индекс пишется при
+        сведении копий в domains/_content_index.json."""
+        if getattr(cls, "_content_cache", None) is not None:  # уже прочитан
+            return cls._content_cache  # из памяти
+        p = CKPT_DIR / "domains" / "_content_index.json"  # файл индекса
+        try:  # чтение может не удаться
+            import json as _j  # разбор json
+            cls._content_cache = dict(_j.loads(p.read_text(encoding="utf-8"))) if p.exists() else {}  # прочитать
+        except Exception:  # повреждён или нет прав
+            cls._content_cache = {}  # пустой индекс
+        return cls._content_cache  # итог
+
+    @classmethod  # метод класса
+    def _write_content_alias(cls, idx: dict) -> None:  # записать индекс содержимого
+        """Сохранить индекс имя -> хранитель; пустой индекс удаляет файл."""
+        import json as _j  # запись json
+        p = CKPT_DIR / "domains" / "_content_index.json"  # файл индекса
+        cls._content_cache = dict(idx)  # обновить кэш
+        if idx:  # есть что писать
+            p.write_text(_j.dumps(idx, ensure_ascii=False), encoding="utf-8")  # записать
+        elif p.exists():  # индекс пуст
+            try: p.unlink()  # удалить файл
+            except OSError: pass  # занят — оставить
+
+
+    @classmethod  # метод класса
     def _compact_book(cls, u) -> int:  # метод класса: не зависит от экземпляра
         """Свести точные копии доменов к одной записи (один отпечаток — одна единица книги).
 
@@ -3344,24 +3378,28 @@ class Unified:
             if int(e.get("bytes") or pth.stat().st_size) < 4096:  # короткий домен
                 continue  # пропустить строку
             groups.setdefault(sha, []).append(nm)  # в группу
+        alias = dict(cls._content_alias())  # уже сведённые имена (имя -> хранитель)
         removed = 0  # счётчик удалённых файлов
         for sha, names in groups.items():  # по группам
             if len(names) < 2:  # копий нет
                 continue  # пропустить строку
-            cands = [n for n in names if n not in keep_names]  # копии без уникального вложения
-            if not cands:  # у всех копий есть вложения — каждая нужна
-                continue  # пропустить строку
-            def _rank(n):  # порядок выбора хранителя: измеренная ce, затем самое раннее обучение
-                e = dom.get(n) or {}  # запись
-                return (0 if e.get("ce") is not None else 1, str(e.get("trained_at") or "9999"), n)  # порядок хранителя
-            keeper = sorted(cands, key=_rank)[0]  # хранитель среди копий без вложений
-            for n in cands:  # по копиям без вложений
+            def _rank(n):  # порядок выбора хранителя: с вложением, измеренная ce, затем раннее обучение
+                e = dom.get(n) or {}  # запись книги
+                return (0 if n in keep_names else 1, 0 if e.get("ce") is not None else 1, str(e.get("trained_at") or "9999"), n)  # порядок
+            keeper = sorted(names, key=_rank)[0]  # хранитель: сначала с вложением — его имя уже привязано
+            for n in names:  # по всем копиям группы
                 if n == keeper:  # хранитель остаётся
                     continue  # пропустить строку
                 pth = ddir / (n + ".bin")  # файл копии
-                try: pth.unlink()  # удалить: те же байты остаются под именем хранителя
+                try: pth.unlink()  # удалить файл: те же байты остаются под именем хранителя
                 except OSError: continue  # файл занят — запись оставить
-                dom.pop(n, None); cls.drop_domain(n); removed += 1  # убрать запись и кэш памяти
+                if n in keep_names:  # у имени есть вложение (волокно, адаптер, закон)
+                    alias[n] = keeper  # имя сохраняется, читается через хранителя
+                    cls.drop_domain(n); removed += 1  # сбросить кэш памяти, файл не нужен
+                else:  # вложения нет
+                    dom.pop(n, None); cls.drop_domain(n); removed += 1  # убрать запись и файл
+
+        cls._write_content_alias(alias)  # сохранить индекс: имена с вложениями читаются через хранителя
         by_sha = {}  # отпечаток -> имена записей журнала (в том числе без файла)
         for nm, e in dom.items():  # по записям журнала
             if isinstance(e, dict) and not nm.startswith("_") and e.get("sha"):  # только записи доменов

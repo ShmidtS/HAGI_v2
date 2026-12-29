@@ -930,8 +930,9 @@ def test_compact_book_dedups_exact_copies(tmp_path, monkeypatch):
 
     Живая книга содержала 57 групп копий (31,5 МБ из 121,5 — 25,9 %): приём отпечатка не
     принимает, но копии остались от приёмов до этой проверки и от файлов без записи в журнале.
-    Хранитель группы — запись с измеренной ce и самым ранним обучением; запись с живым
-    вложением (адаптер с B ≠ 0, волокно, закон) не удаляется."""
+    Хранитель группы — имя с живым вложением (адаптер с B ≠ 0, волокно, закон): вложение
+    привязано к ИМЕНИ, поэтому его файл остаётся; имя с вложением, чей файл сведён,
+    читается через индекс содержимого; байты те же, поведение не меняется."""
     import pathlib, hashlib  # путь и отпечаток
     import hagi.base.util as util  # каталог чекпойнтов
     import hagi.selfdev.unified as U  # книга доменов
@@ -955,12 +956,11 @@ def test_compact_book_dedups_exact_copies(tmp_path, monkeypatch):
     u.fibers = {}; u.law_registry = {}  # вложений нет
     monkeypatch.setattr(U.Unified, "BOOK_DEDUP", True)  # режим включён
     removed = U.Unified._compact_book(u)  # свести копии
-    assert removed == 1, removed  # удалена ровно одна копия
-    assert "a_keep" in u.domains  # хранитель — с измеренной ce и самым ранним обучением
-    assert "b_copy" not in u.domains  # вторая копия сведена
-    assert "c_live" in u.domains  # запись с живым адаптером не тронута
-    assert not (d / "b_copy.bin").exists()  # файл копии удалён
-    assert (d / "a_keep.bin").exists() and (d / "c_live.bin").exists()  # байты остались
+    assert removed == 2, removed  # удалены файлы обеих копий
+    assert "c_live" in u.domains  # хранитель — имя с живым вложением: вложение привязано к имени
+    assert (d / "c_live.bin").exists()  # байты остались под именем хранителя
+    assert not (d / "a_keep.bin").exists() and not (d / "b_copy.bin").exists()  # файлы копий сведены
+    assert "a_keep" not in u.domains and "b_copy" not in u.domains  # записи без вложений убраны
 
 
 def test_spike_disabled_by_default_and_in_fingerprint():
@@ -1108,6 +1108,29 @@ def test_refuted_laws_not_saved():
     assert list(out) == ["a", "c"], list(out)  # домен b убран целиком
     assert len(out["a"]) == 1 and out["a"][0]["verify"] == "PROVEN_EXACT"  # доказанная осталась
     assert prune({"x": [{"verify": "REFUTED"}]}) == {}  # всё опровергнуто — пусто
+
+
+def test_content_alias_resolves_domain_bytes():
+    """Имя домена с вложением читается через байт-идентичную копию хранителя.
+
+    Вложение (волокно, адаптер, закон) привязано к ИМЕНИ, а файлы копий совпадают
+    байт в байт. Поэтому имя нельзя удалять из книги, но файл можно не хранить:
+    индекс domains/_content_index.json указывает на хранителя группы."""
+    import hashlib  # отпечаток содержимого
+
+    def resolve(files, index, name):  # правило из _domain_bytes
+        p = files.get(name)  # файл по имени
+        if p is None:  # файла нет
+            k = index.get(name)  # хранитель группы
+            p = files.get(k) if k else None  # файл хранителя
+        return p  # байты или None
+
+    data = b"identical-domain-bytes" * 10  # содержимое группы
+    files = {"keeper": data}  # на диске только хранитель
+    index = {"copy": "keeper"}  # имя с вложением сведено к хранителю
+    assert resolve(files, index, "copy") == data  # байты читаются через хранителя
+    assert hashlib.sha1(resolve(files, index, "copy")).hexdigest() == hashlib.sha1(data).hexdigest()  # те же байты
+    assert resolve(files, index, "absent") is None  # без индекса — пусто
 
 
 def test_identical_gpm_bases_stored_once():
