@@ -714,7 +714,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Живой гейт `_live_adapter` отвергает все 74 обученных. Независимый замер mean выигрыша без радиуса: медиана −0.0091, положительных 15/40, выше порога 0.005 только 7/40, максимум +0.022 — эффект ничтожен сам по себе, не только после радиуса EB (медиана 0.201); 0/40 прошли гейт |
 
-## не применимо (609)
+## не применимо (608)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -835,8 +835,7 @@
 | ALGORITHMS.md §14b audit ledger | AuditLedger символьного ядра — в ingest исполняется только spend_anytime гейтовой диагностикой |
 | ALGORITHMS.md §9 router_regret_bound | Носителя нет (router_regret_bound: 0 вхождений) |
 | ALGORITHMS.md §17 Venn-голова (`boolvenn-exact`) | Venn-голова §17 (boolvenn-exact): 4 ReLU-атома на ±1, w = биты маски, 16 масок |
-| CurriculumCert — curriculumTotal | Носителя нет (curriculumTotal: 0 вхождений); учебный план фаз для byte-LM не существует |
-| CurriculumCert — curriculumTotal_comm | Тот же lane; коммутативность учебного плана к Unified.ingest не относится |
+| CurriculumCert — curriculumTotal, curriculumTotal_comm | Носителя нет: curriculumTotal — 0 вхождений, учебного плана фаз для byte-LM не существует; коммутативность плана к Unified.ingest не относится |
 | CertifiedLoop gate_never_increases | Носителя нет (gate_never_increases: 0 вхождений); гейт поколения экспертов; MIN_RELIEF = 0 попаданий |
 | Model/Logic/VennHead vennHead_exact | VennHead_exact и venn_atoms — vAtom = relu(±A±B−1) на {±1} |
 | Data/BoolVenn | Data/BoolVenn — семейство задач в живом ядре (venn_atoms, pack_venn_16_flat) |
@@ -1087,7 +1086,7 @@
 | Внешний аудит 2026-12-15 B3: наивный GPM → FOOF возвращает шаг в оболочку U (`foof_naive_breaks_kernel`); нужен сэндвич P_U∘FOOF∘P_U либо X ← P_U X (`regCov_commute`) | Носителя нет (foof_naive_breaks_kernel: 0 вхождений); FOOF-прекондиционера в HAGI_v2 нет |
 | B4 отчёта hagi.c (GDN2Spectral/Net2Widen: widen обязан добавлять целые блоки по B при сдвиге состояния) | Сдвига состояния GDN нет; widen идёт целыми головами; widen-событий GROW/ROLLBACK 0 |
 | TrustRegion (hadamardRows_sup_bound / orthonormal_mulVec_isometry) | Изометрия ортонормального умножения сверена, код не заявлен |
-| Benchmarks/QuadLoopWitness quadE_qhalf | Энергия × (1/4)^t точна на t = 1, 3, 5; код-аналог не заявлен |
+| Benchmarks/QuadLoopWitness quadE_qhalf, qhalf | Энергия × (1/4)^t и полушаги сходятся к цели точно; код-аналога нет |
 | LLRD | Монотонность lr по слоям |
 | NeuronAlloc | Та же КШ форма убывающей отдачи |
 | AnfCompose stencil_guard_sound | Носителя нет (stencil_guard_sound: 0 вхождений); guard композиции = guard компонент |
