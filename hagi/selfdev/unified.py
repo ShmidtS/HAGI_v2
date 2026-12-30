@@ -423,6 +423,7 @@ class Unified:
             короче 4096 байт обучение не идёт, возвращается skipped="too_small"."""
         self._anchor_lone = None  # событие одиночного вреда живёт один приём: без сброса повторно увеличивает lone_harm_hits на следующем приёме без вреда
         self._INGEST_T0 = time.time()  # начало приёма (для timing.ingest_sec)
+        self._gate_pick_seed = int(getattr(self, "_gate_pick_seed", 0)) + 1  # зерно выборки доменов гейта: за приём растёт, «до» и «после» внутри приёма видят одну выборку
         _th0 = {n: q.detach().clone() for n, q in zip(self.model.param_names(), self.model.params())}  # веса до приёма по именам: step_norm = ‖Δθ‖ и step_norm_cover — доля параметров, вошедших в норму (21zz add.50, 21zz-G)
         import numpy as np  # численные массивы
 
@@ -2505,7 +2506,7 @@ class Unified:
         names = [n for n in self.domains if n != exclude and not n.startswith("_")]  # все домены, кроме exclude и мета-записей книги (_anchor_rev, _run_meta)
         if not names:  # старых доменов нет
             return None, None  # пустой результат
-        rng = np.random.default_rng(11)  # генератор, зерно 11
+        rng = np.random.default_rng(11 + int(getattr(self, "_gate_pick_seed", 0)))  # генератор: зерно растёт за приём, иначе при лимите доменов выборка была бы постоянной (одни и те же домены, остальные не проверяются никогда)
         # Мерить там, где знания реально есть. В книге больше 1000 доменов,
         # но что-то забыть могли только недавно обученные; равномерная выборка
         # из 8 почти никогда их не задевает (замер: 18 запусков починки, а
@@ -2527,7 +2528,7 @@ class Unified:
         dev = getattr(self.model, "device", "cpu")  # устройство модели
         vec_tr: list = []  # вектор CE ствола без словаря (те же окна, тот же проход)
         Xs: list = []; ys: list = []  # окна и ответы всех доменов (ОДИН батч — модель+агент: 8 вызовов logits -> 1; замер 631 окно: 0.15 с -> 0.01 с, побитно равные CE)
-        _ck = (len(self.domains), exclude, max_domains, tuple(extra or ()))  # ключ кэша окон: состав книги и аргументы (выборка детерминирована: rng(11), бюджет, стабильная сетка)
+        _ck = (len(self.domains), exclude, max_domains, tuple(extra or ()), int(getattr(self, "_gate_pick_seed", 0)))  # ключ кэша окон: состав книги, аргументы и зерно выборки (иначе «до» и «после» разных приёмов делили бы окна разных выборок)
         _cc = getattr(self, "_cevec_cache", None)  # кэш окон прошлого вызова
         if _cc is not None and _cc[0] == _ck:  # те же домены и аргументы — окна те же (12 вызовов на приём = 67 % времени, профиль 16.12; сборка ~30 с из 186)
             Xs, ys, bounds, names_in = _cc[1], _cc[2], list(_cc[3]), list(_cc[4])  # переиспользовать собранные окна

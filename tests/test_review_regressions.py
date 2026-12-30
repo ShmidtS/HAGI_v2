@@ -1287,3 +1287,30 @@ def test_tail_panel_rotates_across_measurements():
     assert set(live[-40:]) <= set(a) and set(live[-40:]) <= set(b)  # недавние всегда внутри
     assert len(set(b) - set(a)) > 30  # за один шаг зерна появляется заметная часть новых доменов
     assert panel(live, seed=1) == b  # одно и то же зерно — одна и та же панель («до» и «после»)
+
+
+def test_gate_sample_rotates_with_limit():
+    """Выборка доменов гейта при лимите вращается за приём, а не берётся одна и та же.
+
+    При OLD_GATE_DOMAINS > 0 из книги берётся подмножество. Прежде зерно было постоянным
+    (11), поэтому проверялись одни и те же домены, а остальные не проверялись никогда —
+    та же слепая зона, что была у панели хвостов. Теперь зерно растёт на каждый приём:
+    «до» и «после» одного приёма видят одну выборку, следующие приёмы — другую.
+    """
+    import numpy as np  # выборка
+
+    def pick(names, limit, seed):
+        """Правило из _old_domains_ce_vec: выборка до лимита с зерном приёма."""
+        rng = np.random.default_rng(11 + seed)  # генератор приёма
+        if len(names) <= limit:  # книга меньше лимита
+            return list(names)  # вся книга
+        return list(rng.choice(names, limit, replace=False))  # подмножество
+
+    names = [f"ns_{i:04d}" for i in range(340)]  # книга из 340 доменов
+    a = pick(names, 64, 0)  # первый приём
+    b = pick(names, 64, 1)  # следующий
+    assert len(a) == 64 and len(b) == 64  # размер постоянен
+    assert a != b, "выборка должна меняться между приёмами"  # вращение
+    assert len(set(b) - set(a)) > 40  # заметная часть доменов новая
+    assert pick(names, 64, 1) == b  # одно зерно — одна выборка («до» и «после»)
+    assert pick(names[:32], 64, 7) == names[:32]  # книга меньше лимита — вся
