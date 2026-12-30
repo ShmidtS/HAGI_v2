@@ -95,11 +95,17 @@ def _pack_state(obj):  # упаковать тензоры состояния п
                 box = (r1 - r0 + 1) * (c1 - c0 + 1)  # площадь рамки
                 if box < 0.9 * a.numel():  # рамка заметно меньше целого
                     _box = ("_bbox", tuple(a.shape), int(r0), int(c0), a[r0:r1 + 1, c0:c1 + 1].clone())  # рамка
+            _sp = _sparse_pack(a)  # вариант «разреженный COO»: у W_gk и W_gv точных нулей 99.4 %
             _lr = _low_rank_pack(a)  # вариант «точные ранговые факторы»: у весов внимания ранг 24 из 304
-            if _lr is not None and (_box is None or (_lr[3].nbytes + _lr[4].nbytes) < _box[4].nbytes):  # факторы меньше рамки по БАЙТАМ (типы разные: float64 против float32)
-                return _lr  # факторы вместо матрицы
-            if _box is not None:  # рамка выгоднее факторов
-                return _box  # рамка вместо матрицы
+            _cands = []  # варианты упаковки: (байты, объект)
+            if _box is not None:  # рамка
+                _cands.append((_box[4].nbytes, _box))  # байт рамки
+            if _lr is not None:  # ранговые факторы
+                _cands.append((_lr[3].nbytes + _lr[4].nbytes, _lr))  # байт факторов
+            if _sp is not None:  # разреженный COO
+                _cands.append((_sp[3].nbytes + _sp[4].nbytes + _sp[5].nbytes, _sp))  # байт индексов и значений
+            if _cands:  # есть из чего выбрать
+                return min(_cands, key=lambda c: c[0])[1]  # самый дешёвый по байтам
     return obj  # без изменений
 
 
@@ -122,6 +128,26 @@ def _low_rank_pack(a):  # упаковать матрицу в точные ра
         return None  # без упаковки
     return ("_lr", tuple(a.shape), _r, (_u[:, :_r] * _s[:_r]).to(_t.float32), _v[:_r].to(_t.float32))  # факторы в float32: вдвое легче float64 при точности float32
 
+def _sparse_pack(a):  # упаковать очень разреженную матрицу в COO, иначе None
+    """Матрица с 95 % точных нулей и более хранится как тройка (индексы строк, индексы столбцов, значения).
+
+    У W_gk и W_gv точных нулей 99.4 % (576 ненулевых из 92 416), поэтому разреженная запись дешевле
+    прямоугольной рамки (та хранит 24×164 = 3 936 числа): 576 значений и 576 индексов.
+    Индексы берутся uint16, когда размерность матрицы не больше 65 536.
+    """
+    import torch as _t  # тензоры
+    if a.numel() < 4096:  # мелкие матрицы не трогаем
+        return None  # без упаковки
+    _nz = _t.nonzero(a)  # позиции ненулевых
+    _nnz = int(_nz.shape[0])  # их число
+    _idx_bytes = 16 if (a.shape[0] <= 65536 and a.shape[1] <= 65536) else 32  # байт на пару индексов
+    if _nnz * (_idx_bytes + 4) >= 0.95 * a.numel() * 4:  # выигрыша нет
+        return None  # без упаковки
+    _it = _t.uint16 if _idx_bytes == 16 else _t.int32  # тип индексов
+    _r = _nz[:, 0].to(_it); _c = _nz[:, 1].to(_it)  # строки и столбцы
+    _v = a[_nz[:, 0], _nz[:, 1]].to(_t.float32)  # значения в порядке позиций
+    return ("_coo", tuple(a.shape), _nnz, _r, _c, _v)  # разреженная запись
+
 def _unpack_state(obj):  # восстановить тензоры из рамок (обратное к _pack_state)
     """Обратное преобразование: рамка разворачивается в полный тензор нулями вокруг.
 
@@ -132,6 +158,11 @@ def _unpack_state(obj):  # восстановить тензоры из рамо
     if isinstance(obj, (list, tuple)):  # список или кортеж
         if len(obj) == 2 and obj[0] == "_zero":  # нулевая матрица
             return _t.zeros(obj[1], dtype=_t.float32)  # нули нужной формы
+        if len(obj) == 6 and obj[0] == "_coo":  # разреженная запись
+            shape, r, c, v = obj[1], obj[3], obj[4], obj[5]  # форма, индексы, значения
+            full = _t.zeros(shape, dtype=_t.float32)  # полный тензор нулями
+            full[r.to(_t.long), c.to(_t.long)] = v  # разложить ненулевые по местам
+            return full  # полный тензор
         if len(obj) == 5 and obj[0] == "_lr":  # низкоранговые факторы
             return (obj[3] @ obj[4]).to(_t.float32).reshape(obj[1])  # произведение обратно в float32
         if len(obj) == 5 and obj[0] == "_bbox":  # рамка

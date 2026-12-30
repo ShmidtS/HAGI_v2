@@ -1471,3 +1471,25 @@ def test_archive_priming_needs_same_prefix():
 
     body = struct.pack(">IBHBB", 5, 64, 983, 0, 1)  # заголовок с флагом прогрева
     assert len(body) == 9 and struct.unpack(">IBHBB", body)[-1] == 1  # поля заголовка: 9 байт без сигнатуры
+
+
+def test_sparse_pack_for_very_sparse_matrix():
+    """Матрица с 95 % и более точных нулей хранится разреженно, точность точная.
+
+    У W_gq/W_gk/W_gv точных нулей 99.4 % (576 ненулевых из 92 416): разреженная запись дешевле и
+    прямоугольной рамки (3 936 чисел), и ранговых факторов. Хранение точное — нули не приближение.
+    """
+    import torch  # тензоры
+    import hagi.selfdev.unified as _U  # слой упаковки
+
+    W = torch.zeros(304, 304)  # как живая W_gk
+    torch.manual_seed(0)  # воспроизводимость
+    idx = torch.randperm(304 * 304)[:576]  # 576 позиций
+    W.view(-1)[idx] = torch.randn(576)  # ненулевые значения
+    packed = _U._pack_state(W)  # упаковать
+    assert packed[0] == "_coo", "очень разреженная матрица хранится в COO"  # метка
+    assert tuple(packed[1]) == (304, 304)  # форма
+    assert packed[2] == 576  # число ненулевых
+    back = _U._unpack_state(packed)  # распаковать
+    assert torch.equal(back, W), "разреженная упаковка точна"  # точность
+    assert packed[3].nbytes + packed[4].nbytes + packed[5].nbytes < W.numel() * 4 // 4  # дешевле вчетверо
