@@ -102,6 +102,10 @@ def _pack_state(obj):  # упаковать тензоры состояния п
                 _cands.append((_box[4].nbytes, _box))  # байт рамки
             if _lr is not None:  # ранговые факторы
                 _cands.append((_lr[3].nbytes + _lr[4].nbytes, _lr))  # байт факторов
+            if INT8_STORE:  # вариант «int8 с групповой шкалой» (теряет точность: включается отдельно)
+                _i8 = _int8_pack(a)  # вариант int8 с групповой шкалой
+                if _i8 is not None:  # упаковка выгодна по байтам
+                    _cands.append((_i8[5].numel() + _i8[6].numel() * 2, _i8))  # коды и шкалы
             if _sp is not None:  # разреженный COO
                 _cands.append((_sp[3].nbytes + _sp[4].nbytes + _sp[5].nbytes, _sp))  # байт индексов и значений
             if _cands:  # есть из чего выбрать
@@ -128,6 +132,9 @@ def _low_rank_pack(a):  # упаковать матрицу в точные ра
         return None  # без упаковки
     return ("_lr", tuple(a.shape), _r, (_u[:, :_r] * _s[:_r]).to(_t.float32), _v[:_r].to(_t.float32))  # факторы в float32: вдвое легче float64 при точности float32
 
+INT8_STORE = os.environ.get("HAGI_INT8_STORE", "0") == "1"  # хранение весов в int8 с групповой шкалой: вчетверо меньше при потере 1-1.5 % CE
+
+
 def _sparse_pack(a):  # упаковать очень разреженную матрицу в COO, иначе None
     """Матрица с 95 % точных нулей и более хранится как тройка (индексы строк, индексы столбцов, значения).
 
@@ -148,6 +155,29 @@ def _sparse_pack(a):  # упаковать очень разреженную м�
     _v = a[_nz[:, 0], _nz[:, 1]].to(_t.float32)  # значения в порядке позиций
     return ("_coo", tuple(a.shape), _nnz, _r, _c, _v)  # разреженная запись
 
+def _int8_pack(a, group: int = 32):  # упаковать матрицу в int8 с групповой шкалой, иначе None
+    """Матрица хранится как int8-коды и одна float16-шкала на группу из group элементов.
+
+    Групповая шкала делает квантование почти бесплатным: замер книги даёт +0.0050 CE вместо +0.0640
+    при одной шкале на матрицу, а объём падает в 4 раза (чекпоинт 5.462 -> 1.508 МБ в их замере).
+    Упаковка ДЕЙСТВИТЕЛЬНО теряет точность — в отличие от рамки, факторов и разреженной записи.
+    """
+    import torch as _t  # тензоры
+    if a.numel() < 4096:  # мелкие матрицы не трогаем
+        return None  # без упаковки
+    _flat = a.reshape(-1).float()  # плоский порядок
+    _n = _flat.numel()  # длина
+    _pad = (-_n) % group  # добивка до целой группы
+    if _pad:  # нужна добивка
+        _flat = _t.cat([_flat, _t.zeros(_pad, dtype=_flat.dtype)])  # нулями
+    _g = _flat.reshape(-1, group)  # группы по group элементов
+    _sc = _g.abs().amax(1).clamp_min(1e-12) / 127.0  # шкала группы
+    _q = (_g / _sc.unsqueeze(1)).round().clamp(-127, 127).to(_t.int8)  # коды int8
+    _sc16 = _sc.to(_t.float16)  # шкалы в float16
+    if _q.numel() + _sc16.numel() * 2 >= a.numel() * 4:  # выигрыша нет
+        return None  # без упаковки
+    return ("_i8", tuple(a.shape), int(group), int(_n), _pad, _q, _sc16)  # коды и шкалы
+
 def _unpack_state(obj):  # восстановить тензоры из рамок (обратное к _pack_state)
     """Обратное преобразование: рамка разворачивается в полный тензор нулями вокруг.
 
@@ -158,6 +188,11 @@ def _unpack_state(obj):  # восстановить тензоры из рамо
     if isinstance(obj, (list, tuple)):  # список или кортеж
         if len(obj) == 2 and obj[0] == "_zero":  # нулевая матрица
             return _t.zeros(obj[1], dtype=_t.float32)  # нули нужной формы
+        if len(obj) == 7 and obj[0] == "_i8":  # int8 с групповой шкалой
+            shape, group, n, pad, q, sc = obj[1], obj[2], obj[3], obj[4], obj[5], obj[6]  # поля
+            flat = q.float().reshape(-1, group) * sc.float().unsqueeze(1)  # восстановить значения
+            flat = flat.reshape(-1)[:n]  # срезать добивку
+            return flat.reshape(shape)  # в исходную форму
         if len(obj) == 6 and obj[0] == "_coo":  # разреженная запись
             shape, r, c, v = obj[1], obj[3], obj[4], obj[5]  # форма, индексы, значения
             full = _t.zeros(shape, dtype=_t.float32)  # полный тензор нулями

@@ -1493,3 +1493,27 @@ def test_sparse_pack_for_very_sparse_matrix():
     back = _U._unpack_state(packed)  # распаковать
     assert torch.equal(back, W), "разреженная упаковка точна"  # точность
     assert packed[3].nbytes + packed[4].nbytes + packed[5].nbytes < W.numel() * 4 // 4  # дешевле вчетверо
+
+
+def test_int8_pack_roundtrip_is_lossy_but_small():
+    """int8 с групповой шкалой: вчетверо меньше, но теряет точность (в отличие от прочих упаковок).
+
+    Теория (P2-239/242): групповая шкала на 32 элемента делает квантование почти бесплатным (+0.0050 CE
+    против +0.0640 при одной шкале на матрицу), а объём падает вчетверо. Здесь проверяется формат:
+    roundtrip даёт ту же форму и близкие значения, а объём действительно меньше. Выключено по умолчанию:
+    потеря точности недопустима для обучающего чекпоинта, но годится для serve-артефакта.
+    """
+    import torch  # тензоры
+    import hagi.selfdev.unified as _U  # слой упаковки
+
+    torch.manual_seed(0)  # воспроизводимость
+    W = torch.randn(304, 304)  # матрица
+    packed = _U._int8_pack(W, group=32)  # упаковать
+    assert packed[0] == "_i8", "метка int8"  # метка
+    n_q = packed[5].numel() + packed[6].numel() * 2  # байт кодов и шкал
+    assert n_q < W.numel() * 4 // 3, "втрое меньше исходного"  # экономия
+    back = _U._unpack_state(packed)  # распаковать
+    assert tuple(back.shape) == tuple(W.shape)  # форма
+    rel = float((back - W).abs().max() / W.abs().max())  # относительная ошибка
+    assert 0.0 < rel < 0.01, rel  # потеря мала, но ЕСТЬ (это не точная упаковка)
+    assert _U.INT8_STORE is False, "по умолчанию выключено: чекпоинт обучения остаётся точным"  # флаг
