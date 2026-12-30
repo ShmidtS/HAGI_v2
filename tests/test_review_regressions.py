@@ -767,7 +767,7 @@ def test_sem_cap_p2_90():
     assert "HAGI_SEM_CAP" not in _os.environ or _os.environ["HAGI_SEM_CAP"] == "2048"  # окружение не переопределяет пол по умолчанию
     pr = OL.MirrorHedgeStreamPredictor(None)  # предиктор без модели
     assert pr.sem_cap == 2048, pr.sem_cap  # окно поиска
-    assert pr.sem_k == 8, pr.sem_k  # голосов по-прежнему 8
+    assert pr.sem_k == 16, pr.sem_k  # пакет констант: соседей 16 (CE 0.01998 -> 0.00445 на ns_0641)
 
 
 def test_sem_lam_p2_91():
@@ -807,7 +807,7 @@ def test_expert_constants_p2_92():
     6059 → 6055 Б. Температура соседей sem_temp 0.02 подтверждена: 0.01/0.05 хуже по медиане."""
     import hagi.models.optimal_lm as OL  # модуль модели
     pr = OL.MirrorHedgeStreamPredictor(None)  # предиктор без модели
-    assert pr.ppm_alpha_k == 0.2, pr.ppm_alpha_k  # сглаживание PPM переизмерено
+    assert pr.ppm_alpha_k == 0.10, pr.ppm_alpha_k  # пакет констант: сглаживание PPM 0.10
     assert pr.lzp_cmax == 0.99, pr.lzp_cmax  # потолок уверенности LZP: лучше на 42/45 несмещённых срезов
     assert pr.lzp_c0 == 0.30 and pr.lzp_c1 == 0.08  # наклон и база не менялись
     assert pr.sem_temp == 0.02, pr.sem_temp  # температура соседей подтверждена
@@ -848,8 +848,8 @@ def test_bypass_delta_p2_98():
     при любом δ ∈ (0, 1), но граница слабее."""
     import hagi.models.optimal_lm as OL  # модуль модели
     import os as _os  # окружение
-    assert "HAGI_BYPASS_DELTA" not in _os.environ or _os.environ["HAGI_BYPASS_DELTA"] == "0.7"  # окружение не переопределяет умолчание
-    assert OL.BYPASS_DELTA == 0.7, OL.BYPASS_DELTA  # уверенность переизмерена
+    assert "HAGI_BYPASS_DELTA" not in _os.environ or _os.environ["HAGI_BYPASS_DELTA"] == "0.95"  # окружение не переопределяет умолчание
+    assert OL.BYPASS_DELTA == 0.95, OL.BYPASS_DELTA  # пакет констант: уверенность 0.95
     assert OL.BYPASS_T5_W == 0.98, OL.BYPASS_T5_W  # при новом δ вес остаётся оптимумом
 
 
