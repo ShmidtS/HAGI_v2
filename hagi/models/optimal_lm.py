@@ -2027,7 +2027,8 @@ class MirrorHedgeStreamPredictor:
         # веса: [модель, PPM, LZP] (без модели — [PPM, LZP])
         self.weights = np.array([0.60, 0.30, 0.10], dtype=np.float64) if model is not None else np.array([0.8, 0.2])  # веса
         self.uni = np.ones(256, dtype=np.float64)  # счётчик порядка 0
-        self.ctx: list[dict[int, dict[int, int]]] = [{}, {}, {}, {}]  # таблицы порядков 1..4
+        self.ppm_order = int(os.environ.get("HAGI_PPM_ORDER", "4"))  # число порядков PPM (1..ppm_order): больше порядков — длиннее контекст и лучше сжатие, но таблиц и времени больше; по теории вес порядка строго меньше 1, поэтому смесь остаётся полной
+        self.ctx: list[dict[int, dict[int, int]]] = [{} for _ in range(self.ppm_order)]  # таблицы порядков 1..ppm_order
         self.hist: list[int] = []  # история ≤ 16 байтов
         self.long_hist: bytearray = bytearray()  # полная история (для LZP: байты и позиции совпадений)
         self.lz_anchors: dict[bytes, list[int]] = {}  # контекст 3..6 байтов -> позиции его концов (≤ 12 последних)
@@ -2073,7 +2074,7 @@ class MirrorHedgeStreamPredictor:
         p = self.uni / self.uni.sum()  # порядок 0
         n = len(self.hist)  # длина истории
         hist = self.hist; h = 0  # история и хэш: ИНКРЕМЕНТАЛЬНО по суффиксу — h_k = hist[n−k]·257^(k−1) + h_(k−1) (та же свёртка Σ hist[n−k+i]·257^(k−1−i), но 1 умножение на порядок вместо k; профиль: _ctx_probs 469 тыс. вызовов)
-        for order in range(1, 5):  # порядки
+        for order in range(1, self.ppm_order + 1):  # порядки
             if n < order:  # не хватает истории
                 break  # конец
             h = (hist[n - order] * _HASH_POW[order - 1] + h) & 0xFFFFFFFFFFFFFFFF  # хэш суффикса длины order
@@ -2166,7 +2167,7 @@ class MirrorHedgeStreamPredictor:
             self.weights = (1.0 - HEDGE_FLOOR * K) * (w / z) + HEDGE_FLOOR  # веса: не меньше 0.01 у каждого, сумма ровно 1
         self.uni[s] += 1.0  # порядок 0
         n = len(self.hist)  # история
-        for order in range(1, 5):  # порядки
+        for order in range(1, self.ppm_order + 1):  # порядки
             if n < order: break  # конец
             h = 0  # накапливаемый хэш контекста
             for b in self.hist[-order:]: h = (h * 257 + b) & 0xFFFFFFFFFFFFFFFF  # хэш

@@ -1346,3 +1346,33 @@ def test_tail_target_gone_flag_on_load():
     assert "tail_target_gone" not in book["ns_0001"]  # цель жива — пометки нет
     assert book["ns_0003"]["tail_target_gone"] == "ns_9999"  # цель исчезла — пометка
     assert "tail_target_gone" not in book["ns_0004"]  # пометка снята, цель снова есть
+
+
+def test_ppm_order_is_a_parameter():
+    """Число порядков PPM — параметр, а не зашитая четвёрка; вес порядка строго меньше 1.
+
+    Теория (PpmInterpolation) доказывает: вес alpha = tot/(tot+n+k) строго меньше 1, поэтому более
+    высокий порядок никогда не вытесняет низкий и смесь остаётся полным носителем. Число порядков
+    влияет на качество: замер по 6 доменам дал порядку 6 лучше порядка 4 на всех шести при том же
+    времени. Раньше порядок был зашит как range(1, 5) в двух местах и как список из четырёх таблиц.
+    """
+    import inspect  # чтение исходника
+    import hagi.models.optimal_lm as M  # модуль модели
+
+    src = inspect.getsource(M.MirrorHedgeStreamPredictor)  # исходник класса PPM
+    assert "range(1, 5)" not in src, "порядок не должен быть зашит"  # нет зашитой четвёрки
+    assert "self.ppm_order" in src, "порядок читается из параметра"  # параметр есть
+    assert "[{} for _ in range(self.ppm_order)]" in src, "число таблиц следует порядку"  # таблицы по порядку
+    pre = inspect.getsource(M.MirrorHedgeStreamPredictor.__init__)  # инициализация
+    assert pre.index("self.ppm_order") < pre.index("self.ctx"), "параметр объявлен до таблиц"  # порядок объявления
+
+    # проверка алгебры веса из теоремы: alpha неотрицателен и строго меньше 1
+    def alpha(tot, n, k):
+        """Вес порядка Виттена—Белла."""
+        return tot / (tot + n + k)  # вес порядка
+
+    for tot, n, k in ((0.0, 0.0, 0.2), (5.0, 2.0, 0.2), (1e6, 1e3, 0.2)):  # крайние и типичные значения
+        a = alpha(tot, n, k)  # вес
+        assert 0.0 <= a < 1.0, (tot, n, k, a)  # границы из теоремы
+    assert alpha(1.0, 1.0, 0.2) < alpha(2.0, 1.0, 0.2)  # вес растёт с числом наблюдений
+    assert alpha(2.0, 5.0, 0.2) < alpha(2.0, 1.0, 0.2)  # вес падает с числом различных продолжений

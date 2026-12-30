@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (523)
+## в коде (524)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -532,8 +532,9 @@
 | Hagi/Cert/ForgetCore.lean: forget, forgetGate, forgetGate_zero_iff, forgetGate_zero_imp, forgetGate_imp_mean_le, spent_le_budget, constant_tol_unbounded (гейт забывания: forget = CE_после − CE_до по доменам; допуск 0 означает любое ухудшение) | `hagi/selfdev/unified.py::Unified.FORGET_TOL` (0.0), `Unified._repair_forgetting`, `Unified.WORST_TOL` | Допуск забывания FORGET_TOL = 0: прирост CE старого домена блокирует приём (post <= pre + 0 и worst <= WORST_TOL); бюджет шагов spent_le_budget — alpha_rem |
 | MaxDominatesMean.mean_can_improve_while_max_worsens — гейт по наихудшему домену при слепом среднем | `hagi/selfdev/unified.py::Unified._worst_exceeds` (`clipped_gain_lcb`, `beyond`), `Unified.regression` | clipped_gain_lcb — прирост CE старых с радиусом: положительный означает вред. Проверка книги: принятые 354, медиана lcb −0.5885 (старые улучшились), ни одна принятая не имеет вред > +0.25; откатанные 4 — regression = True при worst 1.26–2.42 (правило WORST_TOL); mean_gate_blind у 144 — среднее не видит вред наихудшего; сырой worst_growth (медиана 0.66, p90 1.60) не читается как вред: гейт решает по сертифицированной границе, радиус шумных доменов до 0.93 поглощает прирост |
 | Hagi/Theory/SaturatedBasis.lean: k_new_zero_of_saturated, frozen_forever (упёршийся в потолок базис не обновляется) | `hagi/models/optimal_lm.py::GPM_MAX_RANK_FRAC` (0.65), `hagi/models/optimal_lm.py::update_gpm_bases` (max_k = max(1, int(d_in·0.65)); k_new = max(0, min(k_new, max_k − cur_r))) | Потолок — `GPM_MAX_RANK_FRAC` (0.65): ранг базиса r ≤ 0.65·d_in, при r = d рост невозможен (RankPressure.span_blocks_all); накопленный базис не сжимается — потолок ограничивает только прирост. Цепочка двух приёмов: 0.85 против 0.65 — CE нового 0.47073 против 0.47132 (−0.0006 ната) и вред старым 0.0992 против 0.1006, цена +0.48 МБ (ранг 235 против 197); 0.4 базис уже 197 не уменьшает. Оставлено 0.65 |
+| Hagi/Information/ArithCdf.lean: cdf_scale_budget, freq_pos, cdf_mass_exact, cdf_strict_mono — потолок 65200 плюс 256·½ < 65536, частоты строго положительны, cdf строго возрастает | `hagi/models/archiver.py::probs_to_cdf`, `hagi/models/archiver.py::ArithEncoder.encode_step` | freq = max(1, round(65200·P)); остаток 65536 − Σfreq добавляется самому частому байту; запас 336 покрывает ошибки округления (128 < 336), поэтому остаток строго положителен и каждый байт кодируем |
 
-## измерено — не принято (175)
+## измерено — не принято (176)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -711,8 +712,9 @@
 | P2-70: выбор ранга адаптера (1, 2, 4) недостижим — ветка «свежий» мертва при ε-старте; цена восстановления измерена | не в коде (кандидат A/B; диагностика — `hagi/selfdev/unified.py::_fit_domain_adapter`, docstring уже описывает) | Перепроверено: B = ε·шум → B.any() всегда истинна, берётся один кандидат ранга 2 |
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Живой гейт `_live_adapter` отвергает все 74 обученных. Независимый замер mean выигрыша без радиуса: медиана −0.0091, положительных 15/40, выше порога 0.005 только 7/40, максимум +0.022 — эффект ничтожен сам по себе, не только после радиуса EB (медиана 0.201); 0/40 прошли гейт |
-
 | Hagi/Unified/UnifiedThreshold.lean: mdl_lambda, thr, gate, unified_gate_sound, unified_gate_bonf — допуск = EB-радиус (клип c·B) + λ_MDL·ΔB, λ_MDL = 8·ln 2/N | `hagi/selfdev/unified.py::Unified.MDL_PRICE` (0), `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_GATE_BONF` (16), `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` (0.05) | Слагаемое структурно нулевое: прирост параметров за приём измерен — 973 130 → 973 130, тензоров 36 → 36, ΔB = 0, потому что рост блоков выключен (GROW_FRESH 0); A/B MDL_PRICE (0) против (1) на одном домене по 2 повтора: CE 0.46184 против 0.46191 (разница 0.00007 — шум), откатов нет |
+| Hagi/Information/PpmInterpolation.lean: alpha_mono_in_total, alpha_antitone_in_distinct, alpha_lt_one, alpha_nonneg — вес порядка Виттена–Белла tot/(tot+n+k) растёт с числом наблюдений, падает с числом различных продолжений и строго меньше 1 | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.ppm_order` (4) | Число порядков — параметр со значением 4; порядок 6 измерен лучше на 6 из 6 доменов (0.494 → 0.490, 0.791 → 0.788, 0.608 → 0.601, 0.692 → 0.688, 0.809 → 0.804, 0.786 → 0.782 бит/байт, всё lossless, скорость та же) и независимо на 10 из 14 со спарённой медианой −0.00400; не принят, потому что рост таблиц по памяти на крупных доменах не измерен |
+
 ## не применимо (607)
 
 | Пункт теории | Статус |
