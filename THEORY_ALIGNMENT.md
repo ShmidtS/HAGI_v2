@@ -631,7 +631,7 @@
 | Polar-Express (3 шага лучше NS(5) на спектре) | `hagi/base/trunk_ops.py::polar_express`, `hagi/models/optimal_lm.py::muon_orth` | Polar-Muon 2.354 против Adam 2.285; HybridMuon с Polar-Express 1.6605 против Adam 1.6551 — в шуме |
 | AdaptiveAnytime.lean adaptive_anytime_budget_split | `hagi/base/trunk_ops.py::paired_margin_eb` | При медианном выигрыше 0.002 нужен шаг ~2e−7 на окно; EB-гейт оставлен |
 | TO-CODE 19e/19f разрыв routed → mix, пер-позиционный вес | `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` (HAGI_MIX_W = 1.0) | Пер-позиционное правило лучше на 2 доменах из 3; HAGI_MIX_W 1.0 — смесь выключена |
-| 20ca DualTrust: диагностика момента | `hagi/models/optimal_lm.py::DUAL_TRUST` (0), `hagi/models/optimal_lm.py::HybridMuonAdamW.step` | σ-допуск шага storm_step не внедрён; storm_* — только счётчики |
+| 20ca DualTrust: диагностика момента | `hagi/models/optimal_lm.py::DUAL_TRUST` (0), `hagi/models/optimal_lm.py::HybridMuonAdamW.step` | σ-допуск шага storm_step не внедрён; storm_* — только счётчики. Демпфер DUAL_TRUST измерен (2 повтора на плечо, один домен): CE 0.46169 без него против 0.46205 с ним — выигрыша нет, цена +0.00036; гарантия убывания Φ = E + λ‖m‖₁ куплена замедлением шага |
 | 20cc storm_gap_budget | `hagi/models/optimal_lm.py::HybridMuonAdamW.step` | storm_gap_budget: диагностика — запись storm_* в журнал, решений не меняет |
 | LogitCEAccept ce_storm_accept | в коде не было | σ-допуск шага не внедрён; рекурсивный STORM-момент в коде отсутствует |
 | conjugate_lag_reveals (сопряжение по лагу вскрывает XOR-зависимость при нулевой парной MI) | `hagi/models/optimal_lm.py::loss_spectrum` (HAGI_CONJ_SCAN = 0) | 61 домен, 20 КБ: XOR-кандидаты в 11 из 61 (18 %), 0.021–0.051 nat/байт; контроль 0 из 61 |
