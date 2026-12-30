@@ -371,8 +371,9 @@ def _prime_for(u, domain, body: bytes | None) -> bytes | None:
     off = stored.find(body[: min(len(body), 4096)]) if body else 0  # где фрагмент начинается в домене
     if off <= 0:  # фрагмент с начала домена или не найден: контекста перед ним нет
         return None  # прогрева нет
-    start = max(0, off - PRIME_BYTES)  # начало окна прогрева
-    pre = stored[start:off]  # последние PRIME_BYTES байтов строго перед фрагментом
+    w = min(PRIME_BYTES, len(body)) if body else PRIME_BYTES  # прогрев не длиннее фрагмента: иначе накладные по времени растут как w/S
+    start = max(0, off - w)  # начало окна прогрева
+    pre = stored[start:off]  # последние w байтов строго перед фрагментом
     return pre or None  # прогревание
 
 def _is_utf8(data: bytes) -> bool:  # валидный ли UTF-8 поток (иначе автомат неприменим)
