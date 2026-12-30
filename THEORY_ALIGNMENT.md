@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (524)
+## в коде (523)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -322,7 +322,6 @@
 | Spiking-порог модели | `hagi/models/optimal_lm.py::_spike_k_default` | HAGI_SPIKE_K по умолчанию 0 (выключено): при 3 вывод хуже по CE на несмещённых срезах (медиана +0.00184, лучше на 36 из 45) |
 | Bennett-мажоранта и пробное удлинение шага в certified_step | `hagi/models/optimal_lm.py::_BENNETT_MIX`, `hagi/models/optimal_lm.py::_BENNETT_DELTA`, `hagi/models/optimal_lm.py::_STEP_EXTEND_C` | BENNETT_MIX 1, BENNETT_DELTA 0.1; удлинение шага — за HAGI_STEP_EXTEND (по умолчанию 0) |
 | Hagi/Unified/TrainBudget.lean: batchesPerEpoch, declaredSteps, buggySteps, buggySteps_le_tenth, buggySteps_lt — бюджет шагов epochs·⌈N/b⌉ (баг `epochs // 10` ) | `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` | Total_steps = max(1, epochs · steps_ep); epochs // 10 в hagi/, scripts/: 0 вхождений |
-| Hagi/Unified/UnifiedThreshold.lean: mdl_lambda, thr, gate, unified_gate_sound, unified_gate_bonf — допуск = EB-радиус (клип c·B) + λ_MDL·ΔB, λ_MDL = 8·ln 2/N | `hagi/selfdev/unified.py::Unified.MDL_PRICE` (0), `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_GATE_BONF` (16), `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` (0.05) | В worst-гейте: (harm − r) − (WORST_TOL_ROLLBACK + 8·ln 2/N·ΔB) при включённом MDL_PRICE; по умолчанию MDL_PRICE = 0 |
 | Hagi/Unified/StepProtocol.lean (PROPOSE → ADMIT → Decision → LOG; COMMIT / HOLD / ROLLBACK, commit_invariant, hold_invariant, rollback_invariant), StepProtocolTheorems.lean (decide_admit_commit, decide_hold_state, decide_rollback_log, no_zero_drop_cert) | `hagi/selfdev/unified.py::Unified._maybe_grow`, `hagi/selfdev/unified.py::Unified._maybe_widen`, `hagi/selfdev/unified.py::Unified.ingest` | Рост по книге: GROW 118, HOLD_UNCERTAIN 318, HOLD_ANCHOR 175, SKIP 720; GROW при gain − margin − λ_M·mem > 0; ingest: COMMIT / ROLLBACK / RETRY |
 | Hagi/Unified/Rollback.lean: GrowState, full, paramsOnly, paramsOnly_ne_full — откат приёма полный: параметры, число блоков, заморозка, словари обхода | `hagi/selfdev/unified.py::Unified._restore_blocks`, `hagi/selfdev/unified.py::Unified._repair_forgetting | _restore_blocks: del blocks[n:], frozen_blocks.clear + update; словари — tests/test_rollback_restores_bypass.py |
 | Hagi/Unified/RepairCost.lean: replay_mem_const, block_mem_le, block_mem_gt — replay-раунд не растит память, block-раунд добавляет P параметров | `hagi/selfdev/unified.py::Unified.REPAIR_MODE` (replay), `hagi/selfdev/unified.py::Unified.GROW_BLOCKS` (0), `hagi/selfdev/unified.py::ADMIT_MEM_COST` (0.1) | По умолчанию REPAIR_MODE = off; replay включается только HAGI_REPAIR_MODE = replay; GROW_BLOCKS 0, ADMIT_MEM_COST 0.1 |
@@ -534,7 +533,7 @@
 | MaxDominatesMean.mean_can_improve_while_max_worsens — гейт по наихудшему домену при слепом среднем | `hagi/selfdev/unified.py::Unified._worst_exceeds` (`clipped_gain_lcb`, `beyond`), `Unified.regression` | clipped_gain_lcb — прирост CE старых с радиусом: положительный означает вред. Проверка книги: принятые 354, медиана lcb −0.5885 (старые улучшились), ни одна принятая не имеет вред > +0.25; откатанные 4 — regression = True при worst 1.26–2.42 (правило WORST_TOL); mean_gate_blind у 144 — среднее не видит вред наихудшего; сырой worst_growth (медиана 0.66, p90 1.60) не читается как вред: гейт решает по сертифицированной границе, радиус шумных доменов до 0.93 поглощает прирост |
 | Hagi/Theory/SaturatedBasis.lean: k_new_zero_of_saturated, frozen_forever (упёршийся в потолок базис не обновляется) | `hagi/models/optimal_lm.py::GPM_MAX_RANK_FRAC` (0.65), `hagi/models/optimal_lm.py::update_gpm_bases` (max_k = max(1, int(d_in·0.65)); k_new = max(0, min(k_new, max_k − cur_r))) | Потолок — `GPM_MAX_RANK_FRAC` (0.65): ранг базиса r ≤ 0.65·d_in, при r = d рост невозможен (RankPressure.span_blocks_all); накопленный базис не сжимается — потолок ограничивает только прирост. Цепочка двух приёмов: 0.85 против 0.65 — CE нового 0.47073 против 0.47132 (−0.0006 ната) и вред старым 0.0992 против 0.1006, цена +0.48 МБ (ранг 235 против 197); 0.4 базис уже 197 не уменьшает. Оставлено 0.65 |
 
-## измерено — не принято (174)
+## измерено — не принято (175)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -713,6 +712,7 @@
 | P2-71: ранг волокна — замер в ЖИВОМ режиме (ствол уже знает домен); FIBER_RANK = 1 подтверждён, предельный гейт выбора ранга не внедрён | не в коде (кандидат: предельный гейт по System/MarginalStop; диагностика — `fiber_gate` в книге) | Замер 12 доменов: ранг 8 хуже ранга 1 на 6 из 12; FIBER_RANK = 1 подтверждён |
 | P2-80: доменные адаптеры не дают выигрыша в выводе — живой гейт отвергает все 74 обученных | не в коде (живой гейт `hagi/selfdev/unified.py::Unified._live_adapter`; измерение на живой книге) | Живой гейт `_live_adapter` отвергает все 74 обученных. Независимый замер mean выигрыша без радиуса: медиана −0.0091, положительных 15/40, выше порога 0.005 только 7/40, максимум +0.022 — эффект ничтожен сам по себе, не только после радиуса EB (медиана 0.201); 0/40 прошли гейт |
 
+| Hagi/Unified/UnifiedThreshold.lean: mdl_lambda, thr, gate, unified_gate_sound, unified_gate_bonf — допуск = EB-радиус (клип c·B) + λ_MDL·ΔB, λ_MDL = 8·ln 2/N | `hagi/selfdev/unified.py::Unified.MDL_PRICE` (0), `hagi/selfdev/unified.py::Unified._worst_exceeds` | Слагаемое структурно нулевое: прирост параметров за приём измерен — 973 130 → 973 130, тензоров 36 → 36, ΔB = 0, потому что рост блоков выключен (GROW_FRESH 0); A/B MDL_PRICE 0 против 1 на одном домене по 2 повтора: CE 0.46184 против 0.46191 (разница 0.00007 — шум), откатов нет |
 ## не применимо (607)
 
 | Пункт теории | Статус |
