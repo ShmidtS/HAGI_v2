@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING  # импорты только для анно�
 if TYPE_CHECKING:  # только для средств проверки типов
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор (аннотация)
 
-MAGIC = b"HAGI7"  # сигнатура архива
+MAGIC = b"HAGI8"  # сигнатура архива (HAGI8: флаг прогрева и хеш префикса)
+PRIME_BYTES = 4000  # сколько байтов своего домена прогонять через предиктор перед кодированием
 TOP, HALF, Q1, Q3 = 0xFFFFFFFF, 0x80000000, 0x40000000, 0xC0000000  # константы кодера: 2^32−1, 2^31, 2^30, 3·2^30
 
 
@@ -222,7 +223,7 @@ def _make_predictor(model, eta: float) -> "MirrorHedgeStreamPredictor":
     return pr  # готовый предиктор
 
 
-def compress(model, data: bytes, eta: float | None = None) -> bytes:
+def compress(model, data: bytes, eta: float | None = None, prime: bytes | None = None) -> bytes:
     """Сжать data под моделью. eta — шаг Хеджа; None — 1/(2·HAGI_HEDGE_CLIP) (клип 10 ⇒ η = 0,05): измеренное
     значение (доля клипа 3,2 %), а не теоретический оптимум. Причинный регрет Хеджа
     (MirrorHedge.hedge_causal_regret, TO-CODE 21zz-CN): T·KL(ρ‖w₀) + n(M−m)²/(8T), т. е. по η —
@@ -238,6 +239,10 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
     eta_q = pr._eta_q  # η квантованный — кодер и декодер используют одно значение
     # Потоковый шаг на GPU стоит 4.5 мс (сотни запусков маленьких ядер на байт), на CPU — 0.77 мс: кодирование и
     # декодирование идут на CPU-копии модели (одинаковые байты на любой машине; GPU-цикл не блокируется).
+    primed = bool(prime)  # прогрев включён (байты своего домена уже в книге у обоих концов)
+    if primed:  # прогрев включён
+        for s in prime:  # прогрев таблиц предиктора: только предсказание и обновление, веса модели не трогаем
+            pr.predict_probs(); pr.update(s)  # таблицы предиктора
     enc = ArithEncoder()  # арифметический кодер
     utf8 = UTF8_MASK and _is_utf8(data)  # маска UTF-8: только для валидного UTF-8 потока (двоичные данные она бы ломала)
     au = _Utf8Automaton()  # автомат кодера
@@ -247,24 +252,30 @@ def compress(model, data: bytes, eta: float | None = None) -> bytes:
         enc.encode_step(np.asarray([s], dtype=np.int64), q[None, :])  # закодировать
         pr.update(s); au.step(s)  # обновить предиктор и автомат фактическим байтом
     payload = enc.finish()  # битовый поток
-    return (MAGIC + struct.pack(">IBHB", len(data), model.k, eta_q, int(bool(utf8))) + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, флаг UTF-8, отпечаток модели
+    return (MAGIC + struct.pack(">IBHBB", len(data), model.k, eta_q, int(bool(utf8)), int(primed)) + (hashlib.sha256(prime).digest()[:4] if primed else b"") + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, флаг UTF-8, отпечаток модели
             + hashlib.sha256(data).digest()[:16] + struct.pack(">I", zlib.crc32(payload) & 0xFFFFFFFF) + payload)  # sha256 данных (16 Б), crc32 потока, тело
 
 
-def decompress(model, payload: bytes) -> bytes:
+def decompress(model, payload: bytes, prime: bytes | None = None) -> bytes:
     """Раскодировать архив compress; проверяет отпечаток модели, crc32 потока и sha256 данных."""
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     if payload[: len(MAGIC)] != MAGIC:  # не тот формат
-        raise ValueError("not a HAGI7 archive")  # ошибка
-    n, k, eta_q, utf8 = struct.unpack(">IBHB", payload[5:13])  # число байтов, контекст, шаг Хеджа, флаг UTF-8-маски
-    fp, th = payload[13:29], payload[29:45]  # отпечаток модели и sha256 данных
-    (crc,) = struct.unpack(">I", payload[45:49])  # контрольная сумма потока
-    body = payload[49:]  # тело
+        raise ValueError("not a HAGI8 archive")  # ошибка
+    n, k, eta_q, utf8, primed = struct.unpack(">IBHBB", payload[5:14])  # число байтов, контекст, шаг Хеджа, флаг UTF-8-маски, флаг прогрева
+    off = 14 + (4 if primed else 0)  # конец заголовка: флаг прогрева и хеш префикса добавляют 4 байта
+    fp, th = payload[off:off + 16], payload[off + 16:off + 32]  # отпечаток модели и sha256 данных
+    (crc,) = struct.unpack(">I", payload[off + 32:off + 36])  # контрольная сумма потока
+    body = payload[off + 36:]  # тело
     if k != model.k or fp != model_fingerprint(model):  # контекст или модель другие
         raise ValueError("model context length or fingerprint mismatch")  # ошибка: распакует только та же модель
     if (zlib.crc32(body) & 0xFFFFFFFF) != crc:  # поток повреждён
         raise ValueError("payload corrupt")  # ошибка
     pr = _make_predictor(model, eta_q / 65535.0); model = pr.model  # предиктор с тем же η (тот же путь, что compress)
+    if primed:  # прогрев тем же префиксом, что у кодера: иначе распределения разойдутся
+        if not prime or hashlib.sha256(prime).digest()[:4] != payload[14:18]:  # префикс не тот
+            raise ValueError("prime prefix mismatch: pass the same domain prefix as at compress time")  # префикс обязан совпасть
+        for s in prime:  # прогрев таблиц
+            pr.predict_probs(); pr.update(s)  # таблицы предиктора
     dec = ArithDecoder(body); out = bytearray(); au = _Utf8Automaton()  # декодер, результат и автомат (тот же, что у кодера)
     for _ in range(n):  # n байтов
         q = np.maximum(pr.predict_probs().astype(np.float32), 1e-9); q /= q.sum()  # то же распределение, что у кодера
@@ -276,10 +287,10 @@ def decompress(model, payload: bytes) -> bytes:
     return bytes(out)  # исходные байты
 
 
-def _with_adapter(u, domain, fn, *args):  # выполнить fn с адаптером домена на модели (снять в любом случае)
+def _with_adapter(u, domain, fn, *args, **kw):  # выполнить fn с адаптером домена на модели (снять в любом случае)
     u.model.domain_adapter = u._live_adapter(domain) if domain else None  # адаптер домена, если задан
     try:  # адаптер снимается всегда
-        return fn(*args)  # кодирование или раскодирование
+        return fn(*args, **kw)  # кодирование или раскодирование
     finally:  # всегда после
         u.model.domain_adapter = None  # отключить адаптер домена
 
@@ -321,7 +332,9 @@ def _read(x) -> bytes:  # байты из bytes, текста (utf-8) или п�
 def compress_bytes(u, data, domain: str | None = None, out_path: str | None = None, **kw) -> bytes:
     """Универсальное сжатие под объединённой моделью u: data — bytes, текст или путь к файлу; при out_path
         архив дополнительно записывается. domain — адаптер домена, включается на время вызова."""
-    payload = _with_adapter(u, domain, compress, u.model, _read(data), **kw)  # архив под моделью
+    body = _read(data)  # сжимаемые байты
+    prime = _prime_for(u, domain, body)  # префикс прогрева: сохранённые байты того же домена (P2-292)
+    payload = _with_adapter(u, domain, compress, u.model, body, prime=prime, **kw)  # архив под моделью
     if out_path:  # нужно записать
         import pathlib  # работа с путями
         pathlib.Path(out_path).write_bytes(payload)  # записать архив на диск
@@ -331,11 +344,36 @@ def compress_bytes(u, data, domain: str | None = None, out_path: str | None = No
 def decompress_bytes(u, payload, domain: str | None = None, out_path: str | None = None) -> bytes:
     """Универсальная распаковка: payload — архив (bytes или путь); возвращает исходные байты, при out_path
         дописывает их на диск. domain — тот же адаптер, что при сжатии."""
-    data = _with_adapter(u, domain, decompress, u.model, _read(payload))  # исходные байты
+    arch = _read(payload)  # архив
+    prime = _prime_for(u, domain, None)  # тот же префикс, что при сжатии: он берётся из книги, а не из архива
+    data = _with_adapter(u, domain, decompress, u.model, arch, prime=prime)  # исходные байты
     if out_path:  # нужно записать
         import pathlib  # работа с путями
         pathlib.Path(out_path).write_bytes(data)  # записать раскодированные байты
     return data  # исходные байты
+
+
+def _prime_for(u, domain, body: bytes | None) -> bytes | None:
+    """Префикс прогрева: сохранённые байты того же домена, если домен есть в книге.
+
+    Прогрев таблиц предиктора на своих байтах даёт до 12 процентов бит (замерено: 6 доменов, медиана около
+    двух процентов) и ничего не стоит по передаче: байты домен уже хранит. Префикс берётся из книги, поэтому
+    декодер получает его независимо от архива; хеш префикса лежит в заголовке, и расхождение даёт ошибку, а не мусор.
+    Сжатие идёт только когда фрагмент не меньше PRIME_BYTES: прогрев прогоняет те же байты через предиктор и при
+    мелком фрагменте удваивает время без выигрыша.
+    """
+    if not domain or body is None and not getattr(u, "domains", None):  # нет домена или книги
+        return None  # нет домена или книги
+    ent = (getattr(u, "domains", {}) or {}).get(domain)  # запись домена
+    if not isinstance(ent, dict) or (ent.get("bytes") or 0) < PRIME_BYTES:  # домена нет или он короче прогрева
+        return None  # домена нет или он короче прогрева
+    if body is not None and len(body) < PRIME_BYTES:  # сжимаемый фрагмент слишком мал: прогрев не окупится
+        return None  # фрагмент слишком мал: прогрев не окупится
+    try:  # байты домена могут отсутствовать на диске
+        pre = u._domain_bytes(domain, ent)[:PRIME_BYTES]  # первые байты домена
+    except Exception:  # байтов нет
+        return None  # байтов нет
+    return bytes(pre) or None  # префикс или None
 
 
 def _is_utf8(data: bytes) -> bool:  # валидный ли UTF-8 поток (иначе автомат неприменим)

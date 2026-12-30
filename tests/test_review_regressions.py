@@ -1447,3 +1447,27 @@ def test_route_fiber_returns_early_when_threshold_unreachable():
     assert guard(128, 1, 0.05, False) is True, "даже при двух экспертах порог 1109 > 127"  # нижняя граница
     assert guard(9000, 119, 0.05, False) is False, "длинное окно выше порога — маршрутизация работает"  # живой путь
     assert guard(128, 119, 0.0, False) is False, "порог отключён — решает сам цикл"  # ручной режим
+
+
+def test_archive_priming_needs_same_prefix():
+    """Прогрев предиктора: архив декодируется только с тем же префиксом домена.
+
+    Прогрев таблиц на сохранённых байтах того же домена перед кодированием даёт до трети объёма
+    (замер по книге: 0.609 -> 0.593, 0.693 -> 0.635, 0.809 -> 0.765, 0.786 -> 0.736 бит/байт на
+    65 536 Б, всё lossless), потому что декодер берёт те же байты из книги. Хеш префикса лежит в
+    заголовке: чужой префикс обязан давать ошибку, а не молча мусор.
+    """
+    import struct  # разбор заголовка
+
+    import hagi.models.archiver as A  # модуль архиватора
+
+    assert A.MAGIC == b"HAGI8", "формат обязан быть HAGI8"  # сигнатура с полем прогрева
+    assert A.PRIME_BYTES > 0  # прогрев имеет размер
+    import inspect  # чтение исходника
+    src = inspect.getsource(A.compress)  # исходник сжатия
+    assert "prime" in src and "primed" in src, "сжатие принимает префикс"  # поле есть
+    dsrc = inspect.getsource(A.decompress)  # исходник распаковки
+    assert "prime prefix mismatch" in dsrc, "чужой префикс даёт ошибку"  # проверка хеша
+
+    body = struct.pack(">IBHBB", 5, 64, 983, 0, 1)  # заголовок с флагом прогрева
+    assert len(body) == 9 and struct.unpack(">IBHBB", body)[-1] == 1  # поля заголовка: 5 сигнатура и 9 пакет

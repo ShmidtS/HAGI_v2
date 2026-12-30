@@ -41,8 +41,8 @@ def main():
         print(f"{'file':14} {'raw':>8} {'ours':>8} {'b/B':>6} {'lossless':>8} {'c/s':>6} {'d/s':>6}")  # заголовок таблицы
         for f in files:  # по выбранным кускам
             d = f.read_bytes()[:65536]  # первые 65536 байтов куска
-            t0 = time.perf_counter(); c = A.compress_bytes(u, d); t1 = time.perf_counter()  # сжать d
-            back = A.decompress_bytes(u, c); t2 = time.perf_counter()  # распаковать архив
+            t0 = time.perf_counter(); c = A.compress_bytes(u, d, f.stem); t1 = time.perf_counter()  # сжать d под доменом файла (включает прогрев, если домен есть в книге)
+            back = A.decompress_bytes(u, c, f.stem); t2 = time.perf_counter()  # распаковать архив с тем же доменом (тот же префикс)
             print(f"{f.name:14} {len(d):8} {len(c):8} {len(c) * 8 / len(d):6.3f} {str(back == d):>8} {len(d) / (t1 - t0):6.0f} {len(d) / (t2 - t1):6.0f}")  # имя, длины, b/B, без потерь, скорость
 
 
