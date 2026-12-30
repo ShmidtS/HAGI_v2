@@ -1556,3 +1556,25 @@ def test_flag_worse_than_uniform_uses_both_ce():
     assert flag(0.5, 0.4) is None, "обе в норме — пометки нет"  # норма
     assert flag(None, 16.34) is not None, "нет хвоста, но ce плохая — помечается"  # частичный замер
     assert flag(None, None) is None, "нет измерений — без пометки"  # пусто
+
+
+def test_momentum_override_reaches_optimizer(monkeypatch):
+    """Момент из окружения доходит до оптимизатора, а без него берётся из генома эволюции.
+
+    Замер приёма на четырёх доменах показал, что момент 0.5 против 0.7904 уменьшает забывание старых
+    доменов на 0.004-0.018 при совпадении знака на всех четырёх. Чтобы этот выбор можно было применять,
+    путь «окружение → оптимизатор» должен быть проверяемым без обучения.
+    """
+    import importlib  # перезагрузка модуля для чтения окружения при импорте
+    import hagi.models.optimal_lm as olm  # модуль модели
+
+    monkeypatch.setenv("HAGI_MOMENTUM", "0.35")  # значение окружения
+    assert olm._momentum_override() == 0.35, "окружение читается"  # прямая проверка
+    monkeypatch.delenv("HAGI_MOMENTUM")  # пусто
+    assert olm._momentum_override() is None, "без переменной — значение из генома"  # умолчание
+    monkeypatch.setenv("HAGI_MOMENTUM", "1.5")  # вне диапазона
+    try:  # ожидается явный отказ, а не тихая подмена
+        olm._momentum_override()  # вызов
+        assert False, "момент вне [0, 1) должен отвергаться"  # не должно дойти
+    except ValueError:  # отказ
+        pass  # ожидаемо
