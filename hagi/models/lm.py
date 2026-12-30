@@ -1261,7 +1261,7 @@ def make_lm(arch: str, dim: int | None = None, hidden: int | None = None, **kw):
         d, h = config.model_dims(dim, hidden)  # d, h = аргумент, иначе HAGI_DIM / HAGI_HIDDEN
         d = d if dim is not None else int(os.environ.get("HAGI_DIM", "24"))  # по умолчанию 24 (иначе model_dims даёт 64 для hnet)
         h = h if hidden is not None else int(os.environ.get("HAGI_HIDDEN", "48"))  # по умолчанию 48
-        return HagiOptimalLM(dim=d, hidden=h, n_heads=int(os.environ.get("HAGI_HEADS", "2")), k=int(os.environ.get("HAGI_K", "64")))  # модель
+        return HagiOptimalLM(dim=d, hidden=h, n_heads=int(os.environ.get("HAGI_HEADS", "2")), k=int(os.environ.get("HAGI_K", "64")), use_hier_gdn=(os.environ.get("HAGI_HIER_GDN", "1") == "1"))  # модель; уровень 2 GDN отключается HAGI_HIER_GDN=0
     if arch == "hnet":  # выбрана архитектура hnet
         from hagi.models.hnet_lm import HNetByteLM  # класс модели hnet
         from hagi.base import config  # единое место настроек
