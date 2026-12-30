@@ -1314,3 +1314,35 @@ def test_gate_sample_rotates_with_limit():
     assert len(set(b) - set(a)) > 40  # заметная часть доменов новая
     assert pick(names, 64, 1) == b  # одно зерно — одна выборка («до» и «после»)
     assert pick(names[:32], 64, 7) == names[:32]  # книга меньше лимита — вся
+
+
+def test_tail_target_gone_flag_on_load():
+    """Записи, чья цель хвостового вреда исчезла из книги, помечаются при загрузке.
+
+    Хвостовой гейт пишет в запись домен, по которому судил хвост. Домен мог позже исчезнуть
+    (откат, слияние, сжатие), и тогда записанный вред относится к данным, которых в книге нет:
+    аудит видит «доказанный вред», хотя вреда давно нет. Пометка отделяет такие записи, не
+    удаляя измерение.
+    """
+    def annotate(domains):
+        """Правило из Unified.load: пометка tail_target_gone по отсутствию цели."""
+        for nm, e in domains.items():  # по книге
+            if not isinstance(e, dict):  # только записи
+                continue  # дальше
+            gw = e.get("gate")  # вердикт
+            tn = gw.get("tail_worst_name") if isinstance(gw, dict) else None  # цель хвоста
+            if tn is not None and tn not in domains and not e.get("tail_target_gone"):  # цель исчезла
+                e["tail_target_gone"] = str(tn)  # пометить
+            elif tn is None or (tn in domains and e.get("tail_target_gone")):  # цель есть либо судить не по чему
+                e.pop("tail_target_gone", None)  # снять пометку
+
+    book = {  # книга: у одной записи цель жива, у другой исчезла
+        "ns_0001": {"gate": {"tail_worst_name": "ns_0002"}},  # цель в книге
+        "ns_0002": {},  # живая цель
+        "ns_0003": {"gate": {"tail_worst_name": "ns_9999"}},  # цель исчезла
+        "ns_0004": {"gate": {"tail_worst_name": "ns_0002"}, "tail_target_gone": "ns_8888"},  # устаревшая пометка
+    }
+    annotate(book)  # применить
+    assert "tail_target_gone" not in book["ns_0001"]  # цель жива — пометки нет
+    assert book["ns_0003"]["tail_target_gone"] == "ns_9999"  # цель исчезла — пометка
+    assert "tail_target_gone" not in book["ns_0004"]  # пометка снята, цель снова есть

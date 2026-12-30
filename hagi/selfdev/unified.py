@@ -3831,6 +3831,12 @@ class Unified:
             _tl = _de.get("tail_ce")  # CE хвоста записи
             if _tl is not None and float(_tl) > _mth.log(256) and not _de.get("ce_worse_than_uniform"):  # историческая запись выше границы байта
                 _de["ce_worse_than_uniform"] = round(float(_tl) / _mth.log(2), 2)  # пометить: исключается из агрегатов качества (правило введено позже записи)
+            _gw = _de.get("gate")  # вердикт гейта записи
+            _tn = _gw.get("tail_worst_name") if isinstance(_gw, dict) else None  # домен, по которому судили хвост
+            if _tn is not None and _tn not in u.domains and not _de.get("tail_target_gone"):  # цель хвостового вреда исчезла из книги (откат, слияние, сжатие)
+                _de["tail_target_gone"] = str(_tn)  # пометить: записанный хвостовой вред относится к домену, которого больше нет
+            elif _tn is None or (_tn in u.domains and _de.get("tail_target_gone")):  # цель снова есть либо судить не по чему
+                _de.pop("tail_target_gone", None)  # пометка снимается
         if cls._compact_book(u) and _ledger_js().exists():  # свести точные копии (25,9 % живой книги — повторные байты) и записать книгу без них
             _tmp_l = _ledger_js().with_suffix(".json.tmp")  # временный файл книги
             _tmp_l.write_text(_ledger_text(u.domains), encoding="utf-8")  # книга без сведённых копий
