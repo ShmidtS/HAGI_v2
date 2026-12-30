@@ -613,7 +613,7 @@
 | characterization tests | в коде не было | Файла characterization-тестов в tests/ нет (70 файлов, rg: 0); tests/ = 2 файла после bf7543e |
 | curriculum commutativity | `hagi/base/trunk_ops.py::AdapterBank.commutativity` | Значения «0.8» в книге нет; AdapterBank.commutativity мерит коммутатор адаптера |
 | forever cycle (ProductiveTransition) | `hagi/selfdev/unified.py::Unified._worst_exceeds` | «failures = 0» не воспроизводится: на 19.12 откатано 1064 из 1736 доменов (61.3 %) |
-| Cert/CertifiedArgmax strict 2ε-gap | в коде не было | «0 нарушений на 5000 проб» для 2ε-зазора: теста нет |
+| Cert/CertifiedArgmax strict 2ε-gap | в коде не было | зазор больше 2ε при оценках в пределах ε делает argmax сертифицированным: замер 1489 проб с зазором > 2ε дал 0 нарушений, а при зазоре ≤ ε смещение возможно во всех 5000 проб — носителя нет, единственный argmax в коде это предсказание байта, ε-оценки кандидатов не строятся |
 | ChainUnification measurement-tail chain | в коде не было | ChainUnification: 0 вхождений в коде; «100/100» в книге нет |
 | SoftRouterMix soft_router_ce_bound, mixture_ce_le | в коде не было | soft_router_ce_bound, mixture_ce_le: 0 вхождений; «200/200» в книге нет |
 | fabric implication oracle | `hagi/data/fabric.py` | Импортируется, к живому пути отношения не имеет; «256/256 после emulate» не воспроизводится |
