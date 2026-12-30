@@ -87,6 +87,8 @@ def _pack_state(obj):  # упаковать тензоры состояния п
         with _t.no_grad():  # без графа
             a = obj.detach().cpu()  # копия на процессоре
             nz = _t.nonzero(a)  # индексы ненулевых
+            if nz.numel() == 0:  # матрица целиком нулевая (например выключенная головка)
+                return ("_zero", tuple(a.shape))  # хранить только форму: значений нет
             _box = None  # вариант «прямоугольная рамка»
             if nz.numel():  # есть ненулевые
                 r0, c0 = nz.min(dim=0).values.tolist(); r1, c1 = nz.max(dim=0).values.tolist()  # рамка
@@ -128,6 +130,8 @@ def _unpack_state(obj):  # восстановить тензоры из рамо
     if isinstance(obj, dict):  # словарь
         return {k: _unpack_state(v) for k, v in obj.items()}  # рекурсивно
     if isinstance(obj, (list, tuple)):  # список или кортеж
+        if len(obj) == 2 and obj[0] == "_zero":  # нулевая матрица
+            return _t.zeros(obj[1], dtype=_t.float32)  # нули нужной формы
         if len(obj) == 5 and obj[0] == "_lr":  # низкоранговые факторы
             return (obj[3] @ obj[4]).to(_t.float32).reshape(obj[1])  # произведение обратно в float32
         if len(obj) == 5 and obj[0] == "_bbox":  # рамка

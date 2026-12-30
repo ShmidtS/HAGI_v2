@@ -1404,3 +1404,23 @@ def test_low_rank_pack_roundtrip():
 
     small = torch.eye(8)  # мелкая матрица
     assert not (isinstance(_U._pack_state(small), tuple) and _U._pack_state(small)[0] == "_lr")  # не упаковывается
+
+
+def test_zero_matrix_packs_to_shape_only():
+    """Полностью нулевая матрица хранится только формой.
+
+    Головка `nl_B` инициализирована нулями, а флаг NL_HEAD по умолчанию 0, поэтому градиента у неё
+    нет и она остаётся нулевой навсегда — но прежде сохранялась целиком (9 728 Б впустую), потому что
+    ни рамка (ненулевых нет), ни низкоранговые факторы (нулевое наибольшее сингулярное число) её не
+    трогали. Теперь такая матрица хранится одной меткой с формой.
+    """
+    import torch  # тензоры
+    import hagi.selfdev.unified as _U  # слой упаковки
+
+    W = torch.zeros(8, 304)  # ровно как живая nl_B
+    packed = _U._pack_state(W)  # упаковать
+    assert packed[0] == "_zero", "нулевая матрица хранится меткой"  # метка
+    assert packed[1] == (8, 304), "форма сохранена"  # форма
+    back = _U._unpack_state(packed)  # распаковать
+    assert tuple(back.shape) == (8, 304)  # форма та же
+    assert float(back.abs().sum()) == 0.0, "значения нулевые"  # значения
