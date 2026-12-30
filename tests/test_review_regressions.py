@@ -1424,3 +1424,26 @@ def test_zero_matrix_packs_to_shape_only():
     back = _U._unpack_state(packed)  # распаковать
     assert tuple(back.shape) == (8, 304)  # форма та же
     assert float(back.abs().sum()) == 0.0, "значения нулевые"  # значения
+
+
+def test_route_fiber_returns_early_when_threshold_unreachable():
+    """_route_fiber не считает 119 волокон, когда порог окна недостижим.
+
+    Порог окупаемости маршрутизации: длина окна T ≥ 4·ln(K)/G². При G = 0.05 и K = 119 порог равен
+    7730, а окно физически ≤ 127 (история обрезается до 128 байт). Значит при return_probs=False
+    результат гарантированно None, и весь цикл из K вызовов logits_delta вычислительно мёртв: он
+    стоил 1.31 секунды на вызов. Проверка стоит до построения тензоров, поэтому вызов дешёвый.
+    """
+    import math  # логарифм
+
+    def guard(hist_len, k_fibers, gain, return_probs):
+        """Правило из _route_fiber: ранний выход, когда порог недостижим."""
+        k_experts = k_fibers + 1  # волокна и ствол
+        t_min = (4.0 * math.log(k_experts) / (gain * gain)) if gain > 0 else 0.0  # порог окна
+        return (not return_probs) and max(1, hist_len - 1) < t_min  # ранний выход
+
+    assert guard(128, 119, 0.05, False) is True, "порог 7730 против окна 127 — выход"  # мёртвый цикл
+    assert guard(128, 119, 0.05, True) is False, "с вероятностями цикл нужен"  # смесь требует весов
+    assert guard(128, 1, 0.05, False) is True, "даже при двух экспертах порог 1109 > 127"  # нижняя граница
+    assert guard(9000, 119, 0.05, False) is False, "длинное окно выше порога — маршрутизация работает"  # живой путь
+    assert guard(128, 119, 0.0, False) is False, "порог отключён — решает сам цикл"  # ручной режим

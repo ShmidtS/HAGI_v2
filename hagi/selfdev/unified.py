@@ -2298,12 +2298,17 @@ class Unified:
         m = self.model; hist = list(context[-128:])  # последние 128 байтов
         if len(hist) < m.k + 8:  # мало истории
             return None  # нет
+        _K_ = len(self.fibers) + 1; _G_ = ROUTE_MIN_GAIN  # эксперты (волокна + ствол) и ожидаемый выигрыш
+        _T_ = (4.0 * math.log(_K_) / (_G_ * _G_)) if _G_ > 0 else 0.0  # порог длины окна окупаемости
+        if not return_probs and max(1, len(hist) - 1) < _T_:  # окно короче порога: результат гарантированно None, и весь цикл ниже вычислительно мёртв (при K = 120 порог 7660 против окна 127)
+            return None  # ствол без волокна, без 119 вызовов logits_delta и без создания тензоров
         arr = _np2.asarray(hist, dtype=_np2.int64)  # индексы
         _dev = getattr(m, "device", "cpu")  # устройство модели
         x = _t2.as_tensor(arr[:-1], dtype=_t2.long, device=_dev)[None]; y = _t2.as_tensor(arr[1:], dtype=_t2.long, device=_dev)[None]  # вход и цели (1, T) (P2-81: без device падало на cuda)
         K = len(self.fibers) + 1; eta = 0.35  # эксперты: волокна + «ствол без волокна» (индекс 0) — лучший из предъявленных должен существовать и для чужого текста (TO-CODE 220a)
         _win = max(1, y.shape[1])  # окно селектора T (число позиций обновления)
         _G = ROUTE_MIN_GAIN; _T_min = (4.0 * math.log(K) / (_G * _G)) if _G > 0 else 0.0  # порог длины окна (router_window_threshold): T >= 4·ln K / G²; G = 0 — порога нет
+
         prev = m.active_fiber  # прежнее
         with _t2.no_grad():  # без графа
             h = m._rms(m.forward_hidden(x), m.g_out)  # скрытое
