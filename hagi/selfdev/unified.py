@@ -3823,6 +3823,12 @@ class Unified:
         u.domains = (  # книга доменов ...
             json.loads(_ledger_js().read_text(encoding="utf-8")) if _ledger_js().exists() else {}  # ... из JSON-файла в utf-8, иначе пустой словарь
         )
+        import math as _mth  # граница равномерного байта
+        for _dn, _de in u.domains.items():  # по записям книги
+            if not isinstance(_de, dict): continue  # только записи доменов
+            _tl = _de.get("tail_ce")  # CE хвоста записи
+            if _tl is not None and float(_tl) > _mth.log(256) and not _de.get("ce_worse_than_uniform"):  # историческая запись выше границы байта
+                _de["ce_worse_than_uniform"] = round(float(_tl) / _mth.log(2), 2)  # пометить: исключается из агрегатов качества (правило введено позже записи)
         if cls._compact_book(u) and _ledger_js().exists():  # свести точные копии (25,9 % живой книги — повторные байты) и записать книгу без них
             _tmp_l = _ledger_js().with_suffix(".json.tmp")  # временный файл книги
             _tmp_l.write_text(_ledger_text(u.domains), encoding="utf-8")  # книга без сведённых копий

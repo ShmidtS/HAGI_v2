@@ -1231,3 +1231,31 @@ def test_weight_pick_falls_back_to_point_estimates():
     # случай 4: сертификат возможен (dn > rn) — он и решает
     assert better(0.08, 0.05, 0.02, 0.02, 0.36, 0.01) is True  # сертифицированное улучшение (смесь тоже в допуске)
     assert better(0.08, -0.10, 0.02, 0.02, 0.36, 0.01) is False  # сертификат есть, но смесь хуже
+
+
+def test_legacy_ce_above_uniform_gets_flag():
+    """Записи с CE хвоста выше границы равномерного байта помечаются при загрузке.
+
+    Правило пометки (ce_worse_than_uniform) введено позже первых записей, поэтому в книге
+    оставались значения CE = 7.7 и 11.9 ната — выше ln 256 = 5.545, то есть невозможные для
+    байтового предсказателя: они мерились на хвостах короче порога. Пометка исключает их из
+    агрегатов качества (CePhysicalBound.uniform_ce_byte)."""
+    import math  # граница байта
+
+    def backfill(domains):
+        """Правило из load: пометить исторические записи выше ln 256."""
+        for e in domains.values():  # по записям книги
+            if not isinstance(e, dict):  # только записи доменов
+                continue  # мета-записи пропускаем
+            tl = e.get("tail_ce")  # CE хвоста записи
+            if tl is not None and float(tl) > math.log(256) and not e.get("ce_worse_than_uniform"):  # выше границы и ещё не помечена
+                e["ce_worse_than_uniform"] = round(float(tl) / math.log(2), 2)  # пометка в битах
+        return domains  # изменённая книга
+
+    d = {"bad": {"tail_ce": 7.705, "ce": 7.705},  # невозможный CE: выше ln 256
+         "ok": {"tail_ce": 0.82, "ce": 0.4},  # норма: ниже границы
+         "flagged": {"tail_ce": 9.0, "ce_worse_than_uniform": 12.98}}  # уже помечен ранее
+    out = backfill(d)  # применить правило
+    assert out["bad"]["ce_worse_than_uniform"] == 11.12, out["bad"]  # 7.705 / ln2 = 11.12 бита
+    assert "ce_worse_than_uniform" not in out["ok"]  # норму не трогаем
+    assert out["flagged"]["ce_worse_than_uniform"] == 12.98  # прежнюю пометку не перезаписываем
