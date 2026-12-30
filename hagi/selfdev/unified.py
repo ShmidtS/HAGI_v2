@@ -899,8 +899,9 @@ class Unified:
         entry["weights"] = " ".join(str(r.get("weights")) for r in reps)  # веса по повторам обучения (snapshot | ema): какие в модели
         entry["ce"] = (self._tail_ce(data) if rolled_back else ce) if accept_ad is None else entry["ce"]  # (через волокно — CE уже задан)  # CE нового домена для УСТАНОВЛЕННОЙ модели: после отката — измеренная на хвосте, иначе сертификат кандидата
         _tl = entry.get("tail_ce")  # CE на хвосте домена (после приёма либо до обучения при откате)
-        if _tl is not None and float(_tl) > math.log(256):  # выше опорной границы байта (8 бит = ln 256): предсказатель хуже равномерного
-            entry["ce_worse_than_uniform"] = round(float(_tl) / math.log(2), 2)  # пометка в битах: запись исключается из отчётных агрегатов качества (CePhysicalBound.uniform_ce_byte)
+        _cw = max([float(x) for x in (_tl, entry.get("ce")) if x is not None] or [0.0])  # худшая из измеренных CE: хвост и установочная
+        if _cw > math.log(256):  # выше опорной границы байта (8 бит = ln 256): предсказатель хуже равномерного
+            entry["ce_worse_than_uniform"] = round(float(_cw) / math.log(2), 2)  # пометка в битах: запись исключается из отчётных агрегатов качества (CePhysicalBound.uniform_ce_byte)
         else: entry.pop("ce_worse_than_uniform", None)  # пометка снимается: значение в пределах границы
         entry["tail_gate"] = tail_gate  # признак отката по хвостам
         entry["tail_mean_pre"] = tail_mean_pre  # среднее по хвостам до приёма
@@ -3939,7 +3940,8 @@ class Unified:
         for _dn, _de in u.domains.items():  # по записям книги
             if not isinstance(_de, dict): continue  # только записи доменов
             _tl = _de.get("tail_ce")  # CE хвоста записи
-            if _tl is not None and float(_tl) > _mth.log(256) and not _de.get("ce_worse_than_uniform"):  # историческая запись выше границы байта
+            _cw = max([float(x) for x in (_tl, _de.get("ce")) if x is not None] or [0.0])  # худшая из измеренных CE
+            if _cw > _mth.log(256) and not _de.get("ce_worse_than_uniform"):  # историческая запись выше опорной границы по любой из CE
                 _de["ce_worse_than_uniform"] = round(float(_tl) / _mth.log(2), 2)  # пометить: исключается из агрегатов качества (правило введено позже записи)
             _gw = _de.get("gate")  # вердикт гейта записи
             _tn = _gw.get("tail_worst_name") if isinstance(_gw, dict) else None  # домен, по которому судили хвост

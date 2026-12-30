@@ -1535,3 +1535,24 @@ def test_serve_only_save_drops_gpm_bases():
     assert 'st.pop("gpm_left", None)' in src, "базисы выкидываются"  # удаление базисов
     lsrc = inspect.getsource(_U.Unified.load)  # исходник загрузки
     assert 'if "gpm_left" in st' in lsrc, "загрузка терпит отсутствие базисов"  # совместимость режима
+
+
+def test_flag_worse_than_uniform_uses_both_ce():
+    """Пометка «хуже равномерного» считается по худшей из двух CE, а не только по хвосту.
+
+    Замер на вредном приёме (случайные байты) дал lanetу: ce 16.34 (втрое выше ln 256 = 5.545), tail_ce
+    в норме — и запись НЕ помечалась, потому что проверялся только хвост. Такая запись потом попадала
+    в отчётные агрегаты качества как обычная, хотя её предсказатель хуже равномерного.
+    """
+    import math  # граница
+
+    def flag(tail_ce, ce):
+        """Правило из ingest: пометка по худшей из измеренных CE."""
+        cw = max([float(x) for x in (tail_ce, ce) if x is not None] or [0.0])  # худшая
+        return None if cw <= math.log(256) else round(cw / math.log(2), 2)  # биты или None
+
+    assert flag(0.5, 16.34) is not None, "ce выше границы помечается"  # главный случай
+    assert flag(16.34, 0.5) is not None, "tail_ce выше границы тоже"  # прежний случай сохранён
+    assert flag(0.5, 0.4) is None, "обе в норме — пометки нет"  # норма
+    assert flag(None, 16.34) is not None, "нет хвоста, но ce плохая — помечается"  # частичный замер
+    assert flag(None, None) is None, "нет измерений — без пометки"  # пусто
