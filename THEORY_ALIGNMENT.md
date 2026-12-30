@@ -534,7 +534,7 @@
 | MaxDominatesMean.mean_can_improve_while_max_worsens — гейт по наихудшему домену при слепом среднем | `hagi/selfdev/unified.py::Unified._worst_exceeds` (`clipped_gain_lcb`, `beyond`), `Unified.regression` | clipped_gain_lcb — прирост CE старых с радиусом: положительный означает вред. Проверка книги: принятые 354, медиана lcb −0.5885 (старые улучшились), ни одна принятая не имеет вред > +0.25; откатанные 4 — regression = True при worst 1.26–2.42 (правило WORST_TOL); mean_gate_blind у 144 — среднее не видит вред наихудшего; сырой worst_growth (медиана 0.66, p90 1.60) не читается как вред: гейт решает по сертифицированной границе, радиус шумных доменов до 0.93 поглощает прирост |
 | Hagi/Theory/SaturatedBasis.lean: k_new_zero_of_saturated, frozen_forever (упёршийся в потолок базис не обновляется) | `hagi/models/optimal_lm.py::GPM_MAX_RANK_FRAC` (0.65), `hagi/models/optimal_lm.py::update_gpm_bases` (max_k = max(1, int(d_in·0.65)); k_new = max(0, min(k_new, max_k − cur_r))) | Потолок — `GPM_MAX_RANK_FRAC` (0.65): ранг базиса r ≤ 0.65·d_in, при r = d рост невозможен (RankPressure.span_blocks_all); накопленный базис не сжимается — потолок ограничивает только прирост. Цепочка двух приёмов: 0.85 против 0.65 — CE нового 0.47073 против 0.47132 (−0.0006 ната) и вред старым 0.0992 против 0.1006, цена +0.48 МБ (ранг 235 против 197); 0.4 базис уже 197 не уменьшает. Оставлено 0.65 |
 
-## измерено — не принято (175)
+## измерено — не принято (174)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -610,7 +610,6 @@
 | curriculum commutativity | `hagi/base/trunk_ops.py::AdapterBank.commutativity` | Значения «0.8» в книге нет; AdapterBank.commutativity мерит коммутатор адаптера |
 | forever cycle (ProductiveTransition) | `hagi/selfdev/unified.py::Unified._worst_exceeds` | «failures = 0» не воспроизводится: на 19.12 откатано 1064 из 1736 доменов (61.3 %) |
 | Cert/CertifiedArgmax strict 2ε-gap | в коде не было | «0 нарушений на 5000 проб» для 2ε-зазора: теста нет |
-| BatchRangeBF16Cert BF16 eps-gate | `hagi/selfdev/unified.py::Unified.WORST_GATE_MARGIN` (1) | Гейта 4ε в коде нет (rg: 0); WORST_GATE_MARGIN 1, ADAPTER_MIN_GAIN 0.005 |
 | IdentityMomentConvergence | в коде не было | «GD сошёлся к эмпирической цели»: теста нет |
 | ChainUnification measurement-tail chain | в коде не было | ChainUnification: 0 вхождений в коде; «100/100» в книге нет |
 | SoftRouterMix soft_router_ce_bound, mixture_ce_le | в коде не было | soft_router_ce_bound, mixture_ce_le: 0 вхождений; «200/200» в книге нет |
@@ -936,7 +935,7 @@
 | Autonomy/ParetoController (dirTau_char / noisy_pareto_select) | Носителя нет (noisy_pareto_select: 0 вхождений); контроллера Парето на живом пути нет |
 | CertifiedLoopKernel legacy_obj_anti | Носителя нет (legacy_obj_anti: 0 вхождений); запись в книге есть (in_theorem False в 143 из 249), решений не меняет |
 | Growth/GreedyTermination seed_only_grow_stop / cycle_decay_mono | Носителя в коде нет; теоремы есть в primes: Research/SeedOnly.lean |
-| BatchRangeBF16Cert | autocast bf16 нет, в стволе счёт float32; объект BF16 — только гард в GPM (bf16_nearest_float) |
+| BatchRangeBF16Cert | autocast bf16 нет, в стволе счёт float32; объект BF16 — только гард в GPM (bf16_nearest_float); гейта 4ε в коде нет (rg: 0), WORST_GATE_MARGIN 1, ADAPTER_MIN_GAIN 0.005 |
 | EC group law (N*G=O) | «group law» 0 попаданий в primes, EC-модуля в коде нет |
 | Architecture/CascadeLeak cascade_leak_bound | Носителя нет (cascade_leak_bound: 0 вхождений); композиции радиусов по блокам нет |
 | Capacity router K ≤ 2^B | Capacity router K ≤ 2^B: AdapterBank — не маршрутизатор с B-битным адресом; B не определено |
