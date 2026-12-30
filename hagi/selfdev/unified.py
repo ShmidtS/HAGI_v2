@@ -584,7 +584,7 @@ class Unified:
         self._backfill_gate_anchors(old_vec_pre)  # опора доменам, принятым до включения защиты: их CE на тех же окнах гейта сейчас
         pre_layout = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if (self.WORST_GATE and old_vec_pre is not None) else None  # раскладка «до» для worst-гейта
         self._tail_pre = None  # сброс: «до» хвостов относится к состоянию весов до этого приёма
-        if self.TAIL_WORST and self._tail_due() and getattr(self.model, "ARCH", "") == "optimal": self._tail_names = self._tail_panel(); self._tail_pre = self._tail_vec(self._tail_names)  # панель хвостов и «до» (≈ 60 с) — раз в TAIL_EVERY приёмов (P2-63); иначе гейт не судит  # раскладка «до» для гейта по наихудшему домену
+        if self.TAIL_WORST and self._tail_due() and getattr(self.model, "ARCH", "") == "optimal": self._tail_panel_seed = int(getattr(self, "_tail_panel_seed", 0)) + 1; self._tail_names = self._tail_panel(); self._tail_pre = self._tail_vec(self._tail_names)  # новое зерно: панель другого замера; «до» и «после» этого приёма видят одну книгу (зерно не меняется до следующего замера)  # панель хвостов и «до» (≈ 60 с) — раз в TAIL_EVERY приёмов (P2-63); иначе гейт не судит  # раскладка «до» для гейта по наихудшему домену
         pre_layout_diag = (old_vec_pre, list(getattr(self, "_vec_bounds", [])), list(getattr(self, "_vec_names", []))) if old_vec_pre is not None else None  # раскладка «до» для диагностики (всегда)
         _ph["pre_ce"] = round(time.perf_counter() - _tp, 1)  # длительность замеров CE старых доменов до обучения, с
         neg_key = _neg_key(data, epochs, holdout_frac, repeat)  # ключ отрицательного сертификата: БАЙТЫ ДОМЕНА, эпохи, доля контроля, повторы (без семени: оно зависит от размера книги, а «те же исходные данные» = тот же домен); код — в code_rev
@@ -2978,7 +2978,8 @@ class Unified:
         live.sort(key=lambda nm: int(str(nm).rsplit("_", 1)[-1]) if str(nm).rsplit("_", 1)[-1].isdigit() else 0)  # по номеру приёма (позже — позже)
         if len(live) <= self.TAIL_WORST_N: return live  # всех
         recent = live[-self.TAIL_WORST_RECENT:]; rest = [nm for nm in live if nm not in set(recent)]  # недавние всегда + остальные
-        return recent + _rnd.Random(12345).sample(rest, min(len(rest), self.TAIL_WORST_N - len(recent)))  # фиксированный seed: панеля стабильна между «до» и «после»
+        _seed = int(getattr(self, "_tail_panel_seed", 0)) + 12345  # зерно на ОДИН замер: «до» и «после» видят одну панель, следующие замеры — другую
+        return recent + _rnd.Random(_seed).sample(rest, min(len(rest), self.TAIL_WORST_N - len(recent)))  # недавние всегда + вращающаяся выборка остальных: за TAIL_EVERY-циклы покрывается вся книга, а не одни и те же 120 старыхосле»
 
     def _tail_vec(self, names: list[str]) -> list:  # векторы CE окон хвоста по доменам панели (None — байт нет/коротко)
         out = []  # по панели

@@ -1259,3 +1259,31 @@ def test_legacy_ce_above_uniform_gets_flag():
     assert out["bad"]["ce_worse_than_uniform"] == 11.12, out["bad"]  # 7.705 / ln2 = 11.12 бита
     assert "ce_worse_than_uniform" not in out["ok"]  # норму не трогаем
     assert out["flagged"]["ce_worse_than_uniform"] == 12.98  # прежнюю пометку не перезаписываем
+
+
+def test_tail_panel_rotates_across_measurements():
+    """Панель хвостового гейта вращается между замерами, но внутри приёма одна.
+
+    Панель — 160 доменов из ~340: недавние (забывание бьёт по ним первыми) и выборка остальных.
+    Прежде выборка бралась с ПОСТОЯНЫМ зерном, поэтому ~180 старых доменов не проверялись
+    никогда. Теперь зерно растёт на каждый замер, и за несколько замеров покрывается вся книга;
+    «до» и «после» одного приёма видят одну панель, иначе парная разность не имела бы смысла.
+    """
+    import random  # выборка страты
+
+    def panel(live, n=160, recent_n=40, seed=0):
+        """Правило из _tail_panel: недавние всегда + вращающаяся выборка."""
+        if len(live) <= n:  # книга меньше панели
+            return list(live)  # вся книга
+        recent = live[-recent_n:]  # последние приёмы
+        rest = [x for x in live if x not in set(recent)]  # остальные домены
+        return recent + random.Random(12345 + seed).sample(rest, min(len(rest), n - len(recent)))  # недавние + выборка
+
+    live = [f"ns_{i:04d}" for i in range(340)]  # книга из 340 доменов
+    a = panel(live, seed=0)  # первый замер
+    b = panel(live, seed=1)  # следующий замер
+    assert len(a) == 160 and len(b) == 160  # размер панели постоянен
+    assert a != b, "панель должна меняться между замерами"  # вращение
+    assert set(live[-40:]) <= set(a) and set(live[-40:]) <= set(b)  # недавние всегда внутри
+    assert len(set(b) - set(a)) > 30  # за один шаг зерна появляется заметная часть новых доменов
+    assert panel(live, seed=1) == b  # одно и то же зерно — одна и та же панель («до» и «после»)
