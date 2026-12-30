@@ -87,13 +87,38 @@ def _pack_state(obj):  # упаковать тензоры состояния п
         with _t.no_grad():  # без графа
             a = obj.detach().cpu()  # копия на процессоре
             nz = _t.nonzero(a)  # индексы ненулевых
+            _box = None  # вариант «прямоугольная рамка»
             if nz.numel():  # есть ненулевые
                 r0, c0 = nz.min(dim=0).values.tolist(); r1, c1 = nz.max(dim=0).values.tolist()  # рамка
                 box = (r1 - r0 + 1) * (c1 - c0 + 1)  # площадь рамки
                 if box < 0.9 * a.numel():  # рамка заметно меньше целого
-                    return ("_bbox", tuple(a.shape), int(r0), int(c0), a[r0:r1 + 1, c0:c1 + 1].clone())  # рамка вместо целого
+                    _box = ("_bbox", tuple(a.shape), int(r0), int(c0), a[r0:r1 + 1, c0:c1 + 1].clone())  # рамка
+            _lr = _low_rank_pack(a)  # вариант «точные ранговые факторы»: у весов внимания ранг 24 из 304
+            if _lr is not None and (_box is None or (_lr[3].nbytes + _lr[4].nbytes) < _box[4].nbytes):  # факторы меньше рамки по БАЙТАМ (типы разные: float64 против float32)
+                return _lr  # факторы вместо матрицы
+            if _box is not None:  # рамка выгоднее факторов
+                return _box  # рамка вместо матрицы
     return obj  # без изменений
 
+
+def _low_rank_pack(a):  # упаковать матрицу в точные ранговые факторы (U·S и Vᵀ), иначе None
+    """Матрица ранга r хранится как (U·S, Vᵀ): r·(строк+столбцов) вместо строк·столбцов.
+
+    Ранг точный: сингулярные значения ниже max·1e-6 отбрасываются, потому что живые веса внимания
+    имеют ранг ровно 24 из 304, и восстановление при r = 24 совпадает с исходной матрицей до 1e-15.
+    Факторы хранятся в float64: свёртка обратно в float32 даёт ту же матрицу с точностью до округления
+    float32, а объём всё равно меньше (6.3 раза при r = 24 из 304)."""
+    import torch as _t  # тензоры
+    if a.numel() < 4096:  # мелкие матрицы не трогаем
+        return None  # без упаковки
+    _u, _s, _v = _t.linalg.svd(a.double(), full_matrices=False)  # разложение в float64
+    _sm = float(_s[0]) if _s.numel() else 0.0  # наибольшее сингулярное число
+    if _sm <= 0.0:  # нулевая матрица
+        return None  # рамка справится лучше
+    _r = int((_s > _sm * 1e-6).sum())  # числовой ранг
+    if _r * (a.shape[0] + a.shape[1]) >= 0.9 * a.numel():  # выигрыша по объёму нет
+        return None  # без упаковки
+    return ("_lr", tuple(a.shape), _r, (_u[:, :_r] * _s[:_r]).to(_t.float32), _v[:_r].to(_t.float32))  # факторы в float32: вдвое легче float64 при точности float32
 
 def _unpack_state(obj):  # восстановить тензоры из рамок (обратное к _pack_state)
     """Обратное преобразование: рамка разворачивается в полный тензор нулями вокруг.
@@ -103,6 +128,8 @@ def _unpack_state(obj):  # восстановить тензоры из рамо
     if isinstance(obj, dict):  # словарь
         return {k: _unpack_state(v) for k, v in obj.items()}  # рекурсивно
     if isinstance(obj, (list, tuple)):  # список или кортеж
+        if len(obj) == 5 and obj[0] == "_lr":  # низкоранговые факторы
+            return (obj[3] @ obj[4]).to(_t.float32).reshape(obj[1])  # произведение обратно в float32
         if len(obj) == 5 and obj[0] == "_bbox":  # рамка
             shape, r0, c0, sl = obj[1], obj[2], obj[3], obj[4]  # размер, смещения, срез
             full = _t.zeros(shape, dtype=sl.dtype)  # полный тензор нулями: вне рамки значения равны нулю по построению

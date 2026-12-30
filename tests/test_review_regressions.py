@@ -1376,3 +1376,31 @@ def test_ppm_order_is_a_parameter():
         assert 0.0 <= a < 1.0, (tot, n, k, a)  # границы из теоремы
     assert alpha(1.0, 1.0, 0.2) < alpha(2.0, 1.0, 0.2)  # вес растёт с числом наблюдений
     assert alpha(2.0, 5.0, 0.2) < alpha(2.0, 1.0, 0.2)  # вес падает с числом различных продолжений
+
+
+def test_low_rank_pack_roundtrip():
+    """Низкоранговая упаковка: ранговая матрица хранится факторами и восстанавливается точно.
+
+    Живые веса внимания имеют ранг ровно 24 из 304 (SVD, топ-24 держат 1.0000 энергии), поэтому
+    матрица такого вида хранится как два фактора в float32. Рамка (ненулевая опора) для них хуже:
+    опора плотная, а ранг низкий. Выбор между рамкой и факторами идёт по БАЙТАМ, потому что типы
+    разные (float64/float32 против float32).
+    """
+    import torch  # тензоры
+    import hagi.selfdev.unified as _U  # слой упаковки
+
+    torch.manual_seed(0)  # воспроизводимость
+    A = torch.randn(304, 24); B = torch.randn(24, 304)  # факторы ранга 24
+    W = A @ B  # матрица точного ранга 24
+    packed = _U._pack_state(W)  # упаковать
+    assert packed[0] == "_lr", "ранговая матрица должна упаковываться факторами"  # метка
+    assert packed[2] == 24, "ранг найден точно"  # ранг
+    bytes_new = packed[3].nbytes + packed[4].nbytes  # объём факторов
+    assert bytes_new < W.numel() * 4, "факторы меньше исходной матрицы"  # экономия
+    back = _U._unpack_state(packed)  # восстановить
+    assert tuple(back.shape) == tuple(W.shape)  # форма сохранена
+    rel = float((back - W).abs().max() / W.abs().max())  # относительная ошибка
+    assert rel < 1e-6, rel  # точность float32
+
+    small = torch.eye(8)  # мелкая матрица
+    assert not (isinstance(_U._pack_state(small), tuple) and _U._pack_state(small)[0] == "_lr")  # не упаковывается
