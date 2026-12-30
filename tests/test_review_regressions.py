@@ -1461,7 +1461,7 @@ def test_archive_priming_needs_same_prefix():
 
     import hagi.models.archiver as A  # модуль архиватора
 
-    assert A.MAGIC == b"HAGI8", "формат обязан быть HAGI8"  # сигнатура с полем прогрева
+    assert not hasattr(A, "MAGIC"), "сигнатуры в формате нет"  # сигнатуру убрали: обратная совместимость не нужна
     assert A.PRIME_BYTES > 0  # прогрев имеет размер
     import inspect  # чтение исходника
     src = inspect.getsource(A.compress)  # исходник сжатия
@@ -1470,4 +1470,4 @@ def test_archive_priming_needs_same_prefix():
     assert "prime prefix mismatch" in dsrc, "чужой префикс даёт ошибку"  # проверка хеша
 
     body = struct.pack(">IBHBB", 5, 64, 983, 0, 1)  # заголовок с флагом прогрева
-    assert len(body) == 9 and struct.unpack(">IBHBB", body)[-1] == 1  # поля заголовка: 5 сигнатура и 9 пакет
+    assert len(body) == 9 and struct.unpack(">IBHBB", body)[-1] == 1  # поля заголовка: 9 байт без сигнатуры

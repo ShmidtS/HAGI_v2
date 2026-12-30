@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING  # импорты только для анно�
 if TYPE_CHECKING:  # только для средств проверки типов
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор (аннотация)
 
-MAGIC = b"HAGI8"  # сигнатура архива (HAGI8: флаг прогрева и хеш префикса)
 PRIME_BYTES = 4000  # сколько байтов своего домена прогонять через предиктор перед кодированием
 TOP, HALF, Q1, Q3 = 0xFFFFFFFF, 0x80000000, 0x40000000, 0xC0000000  # константы кодера: 2^32−1, 2^31, 2^30, 3·2^30
 
@@ -252,17 +251,15 @@ def compress(model, data: bytes, eta: float | None = None, prime: bytes | None =
         enc.encode_step(np.asarray([s], dtype=np.int64), q[None, :])  # закодировать
         pr.update(s); au.step(s)  # обновить предиктор и автомат фактическим байтом
     payload = enc.finish()  # битовый поток
-    return (MAGIC + struct.pack(">IBHBB", len(data), model.k, eta_q, int(bool(utf8)), int(primed)) + (hashlib.sha256(prime).digest()[:4] if primed else b"") + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, флаг UTF-8, отпечаток модели
+    return (struct.pack(">IBHBB", len(data), model.k, eta_q, int(bool(utf8)), int(primed)) + (hashlib.sha256(prime).digest()[:4] if primed else b"") + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, флаг UTF-8, отпечаток модели
             + hashlib.sha256(data).digest()[:16] + struct.pack(">I", zlib.crc32(payload) & 0xFFFFFFFF) + payload)  # sha256 данных (16 Б), crc32 потока, тело
 
 
 def decompress(model, payload: bytes, prime: bytes | None = None) -> bytes:
     """Раскодировать архив compress; проверяет отпечаток модели, crc32 потока и sha256 данных."""
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
-    if payload[: len(MAGIC)] != MAGIC:  # не тот формат
-        raise ValueError("not a HAGI8 archive")  # ошибка
-    n, k, eta_q, utf8, primed = struct.unpack(">IBHBB", payload[5:14])  # число байтов, контекст, шаг Хеджа, флаг UTF-8-маски, флаг прогрева
-    off = 14 + (4 if primed else 0)  # конец заголовка: флаг прогрева и хеш префикса добавляют 4 байта
+    n, k, eta_q, utf8, primed = struct.unpack(">IBHBB", payload[:9])  # число байтов, контекст, шаг Хеджа, флаг UTF-8, флаг прогрева
+    off = 9 + (4 if primed else 0)  # конец заголовка: хеш префикса добавляет 4 байта
     fp, th = payload[off:off + 16], payload[off + 16:off + 32]  # отпечаток модели и sha256 данных
     (crc,) = struct.unpack(">I", payload[off + 32:off + 36])  # контрольная сумма потока
     body = payload[off + 36:]  # тело
@@ -272,7 +269,7 @@ def decompress(model, payload: bytes, prime: bytes | None = None) -> bytes:
         raise ValueError("payload corrupt")  # ошибка
     pr = _make_predictor(model, eta_q / 65535.0); model = pr.model  # предиктор с тем же η (тот же путь, что compress)
     if primed:  # прогрев тем же префиксом, что у кодера: иначе распределения разойдутся
-        if not prime or hashlib.sha256(prime).digest()[:4] != payload[14:18]:  # префикс не тот
+        if not prime or hashlib.sha256(prime).digest()[:4] != payload[9:13]:  # префикс не тот
             raise ValueError("prime prefix mismatch: pass the same domain prefix as at compress time")  # префикс обязан совпасть
         for s in prime:  # прогрев таблиц
             pr.predict_probs(); pr.update(s)  # таблицы предиктора
