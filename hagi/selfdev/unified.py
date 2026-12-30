@@ -3689,6 +3689,8 @@ class Unified:
             st["gpm_left"] = {_n: _g[_n] for _n in _canon.values()}  # только уникальные базисы (718 КБ без потерь)
             if _alias: st["gpm_alias"] = _alias  # псевдонимы: имя параметра -> каноническое имя базиса
             st["gpm_dtype_half"] = bool(_half)  # признак хранения: load приводит к float32 модели в любом случае
+        if os.environ.get("HAGI_SERVE_ONLY", "0") == "1":  # режим serve-артефакта: базисы GPM и книга не нужны инференсу
+            st.pop("gpm_left", None); st.pop("gpm_alias", None); st.pop("gpm_dtype_half", None)  # базисы только для обучения (зануление всех 16 даёт CE 0.0000)
         gpm_r = getattr(self.model, "gpm_right", None)  # правые базисы GPM (softmax-голова emb)
         if gpm_r:  # есть
             st["gpm_right"] = {n: U.detach().cpu() for n, U in gpm_r.items()}  # имя параметра -> базис

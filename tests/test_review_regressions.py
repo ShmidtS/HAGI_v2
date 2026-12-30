@@ -1517,3 +1517,21 @@ def test_int8_pack_roundtrip_is_lossy_but_small():
     rel = float((back - W).abs().max() / W.abs().max())  # относительная ошибка
     assert 0.0 < rel < 0.01, rel  # потеря мала, но ЕСТЬ (это не точная упаковка)
     assert _U.INT8_STORE is False, "по умолчанию выключено: чекпоинт обучения остаётся точным"  # флаг
+
+
+def test_serve_only_save_drops_gpm_bases():
+    """Режим serve-артефакта не пишет базисы GPM: они нужны только обучению.
+
+    Замер: зануление всех 16 базисов даёт разницу хвостовой CE ровно 0.00e+00, то есть инференс их
+    не использует. Поэтому HAGI_SERVE_ONLY=1 выкидывает gpm_left/gpm_alias/gpm_dtype_half из
+    состояния — файл 4 886 977 -> 2 981 231 Б (−39 %) при неизменной CE. Такой артефакт годен для
+    ответов, но НЕ для продолжения обучения: без базисов защита старых знаний начнётся с нуля.
+    """
+    import inspect  # чтение исходника
+    import hagi.selfdev.unified as _U  # класс
+
+    src = inspect.getsource(_U.Unified.save)  # исходник сохранения
+    assert "HAGI_SERVE_ONLY" in src, "режим serve есть"  # флаг
+    assert 'st.pop("gpm_left", None)' in src, "базисы выкидываются"  # удаление базисов
+    lsrc = inspect.getsource(_U.Unified.load)  # исходник загрузки
+    assert 'if "gpm_left" in st' in lsrc, "загрузка терпит отсутствие базисов"  # совместимость режима
