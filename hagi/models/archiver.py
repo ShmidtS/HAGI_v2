@@ -251,7 +251,7 @@ def compress(model, data: bytes, eta: float | None = None, prime: bytes | None =
         enc.encode_step(np.asarray([s], dtype=np.int64), q[None, :])  # закодировать
         pr.update(s); au.step(s)  # обновить предиктор и автомат фактическим байтом
     payload = enc.finish()  # битовый поток
-    return (struct.pack(">IBHBB", len(data), model.k, eta_q, int(bool(utf8)), int(primed)) + (hashlib.sha256(prime).digest()[:4] if primed else b"") + model_fingerprint(model)  # число байтов, контекст, шаг Хеджа, флаг UTF-8, отпечаток модели
+    return (struct.pack(">IBHBB", len(data), model.k, eta_q, int(bool(utf8)), int(primed)) + (hashlib.sha256(prime).digest()[:4] if primed else b"") # поля: байты, контекст, шаг, флаг UTF-8, флаг прогрева (отпечаток не нужен: чужая модель ловится по sha256 данных)
             + hashlib.sha256(data).digest()[:16] + struct.pack(">I", zlib.crc32(payload) & 0xFFFFFFFF) + payload)  # sha256 данных (16 Б), crc32 потока, тело
 
 
@@ -260,10 +260,10 @@ def decompress(model, payload: bytes, prime: bytes | None = None) -> bytes:
     from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
     n, k, eta_q, utf8, primed = struct.unpack(">IBHBB", payload[:9])  # число байтов, контекст, шаг Хеджа, флаг UTF-8, флаг прогрева
     off = 9 + (4 if primed else 0)  # конец заголовка: хеш префикса добавляет 4 байта
-    fp, th = payload[off:off + 16], payload[off + 16:off + 32]  # отпечаток модели и sha256 данных
-    (crc,) = struct.unpack(">I", payload[off + 32:off + 36])  # контрольная сумма потока
-    body = payload[off + 36:]  # тело
-    if k != model.k or fp != model_fingerprint(model):  # контекст или модель другие
+    th = payload[off:off + 16]  # sha256 данных (отпечаток модели не хранится)
+    (crc,) = struct.unpack(">I", payload[off + 16:off + 20])  # контрольная сумма потока
+    body = payload[off + 20:]  # тело
+    if k != model.k:  # другая длина контекста: распакует только та же модель (модель проверяется по sha256 данных)
         raise ValueError("model context length or fingerprint mismatch")  # ошибка: распакует только та же модель
     if (zlib.crc32(body) & 0xFFFFFFFF) != crc:  # поток повреждён
         raise ValueError("payload corrupt")  # ошибка
