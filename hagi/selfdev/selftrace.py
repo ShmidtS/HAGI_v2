@@ -455,9 +455,9 @@ def self_optimize(rules: tuple[str, ...] = ("polar_factored", "cache_pure_data",
 
 
 def maybe_selftrace(counter: list[int], every: int | None = None) -> dict[str, Any] | None:  # вызов из цикла с периодом
-    """Раз в every приёмов (HAGI_SELFTRACE_EVERY, по умолчанию 24; 0 — выключено) — самотрассировка.
+    """Раз в every приёмов (HAGI_SELFTRACE_EVERY, по умолчанию 96; 0 — выключено) — самотрассировка.
     Возвращает отчёт или None. Любой сбой гасится: цикл продолжается."""
-    every = int(os.environ.get("HAGI_SELFTRACE_EVERY", "24")) if every is None else int(every)  # период
+    every = int(os.environ.get("HAGI_SELFTRACE_EVERY", "96")) if every is None else int(every)  # период; 96 по умолчанию: профиль приёма на копии книги стоит 527 с, то есть около трёх приёмов, и при периоде 24 это 13 % накладных на приём; к моменту замера все шесть правил уже приняты с доказательством, а последнее предложение (reuse_vector) внедрено, поэтому период увеличен вчетверо при сохранении самой трассировки
     counter[0] += 1  # счётчик приёмов: сначала отсчитать, затем решать (иначе 0 % every == 0 — трассировка на ПЕРВОМ приёме после каждого рестарта цикла: два полных приёма на копии книги до того, как цикл что-либо принял)
     if every <= 0 or counter[0] % every != 0:  # выключено или не время
         return None  # не время
