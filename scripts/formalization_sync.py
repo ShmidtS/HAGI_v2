@@ -43,7 +43,7 @@ def main() -> int:  # точка входа
     text = TABLE.read_text(encoding="utf-8")  # таблица целиком
     refs = set(re.findall(r"Hagi/[A-Za-z0-9_/]+\.lean", text))  # упомянутые пути
     missing = sorted(r for r in refs if os.path.splitext(os.path.basename(r))[0] not in have)  # висячие ссылки
-    uncovered = sorted(s for s in have if s not in text)  # файлы без строки
+    uncovered = sorted(s for s in have if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(s) + r"(?![A-Za-z0-9_])", text)) # файлы без строки; граница слова, а не подстрока: имя файла не должно «покрываться» более длинным именем
     if not a.quiet:  # обычный режим
         print("формализация: %d файлов | упомянуто путей: %d" % (len(have), len(refs)))  # объём
         print("покрытие: %d/%d | без строки: %d %s" % (len(have) - len(uncovered), len(have), len(uncovered), uncovered[:5]))  # покрытие
