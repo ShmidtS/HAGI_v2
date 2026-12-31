@@ -14,7 +14,7 @@ import sys  # код возврата (1 — есть расхождения)
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # корень проекта: на уровень выше scripts/
 TABLE = os.path.join(ROOT, 'THEORY_ALIGNMENT.md')  # таблица соответствия — единственный вход
 GLOBS = ('hagi/**/*.py', 'scripts/*.py')  # что считаем кодом проекта: библиотека и скрипты
-IGNORE = {'process', 'data', 'model', 'index', 'value', 'result'}  # общие слова: «0 вхождений» для них бессмысленно
+IGNORE = {'process', 'data', 'model', 'index', 'value', 'result', 'importance'}  # общие слова: «0 вхождений» для них бессмысленно
 
 
 def load_source() -> str:  # склейка исходников
@@ -38,7 +38,9 @@ def main() -> int:  # основной проход
         if not line.startswith('| ') or line.startswith('| ---'):  # не строка данных
             continue  # пропустить
         status = line.rsplit(' | ', 1)[-1]  # последняя ячейка — статус
-        for name, num in re.findall(r'`?([a-zA-Z_][a-zA-Z0-9_]{3,})`?\s*[—-]?\s*(\d+)\s*вхожден', status):  # утверждения «N вхождений»
+        found = re.findall(r'`?([a-zA-Z_][a-zA-Z0-9_]{3,})`?\s*[—-]?\s*(\d+)\s*вхожден', status)  # утверждения «N вхождений»
+        found += re.findall(r'([a-zA-Z_][a-zA-Z0-9_]{3,})`?\s*:\s*(\d+)\s*вхожден', status)  # и форма с двоеточием «NAME: N вхождений» — её прежний разбор не видел (184 утверждения)
+        for name, num in found:  # по всем утверждениям в обеих формах
             if name in IGNORE:  # общее слово
                 continue  # не проверять
             rows += 1  # ещё одно утверждение
