@@ -2167,11 +2167,12 @@ class MirrorHedgeStreamPredictor:
             self.weights = (1.0 - HEDGE_FLOOR * K) * (w / z) + HEDGE_FLOOR  # веса: не меньше 0.01 у каждого, сумма ровно 1
         self.uni[s] += 1.0  # порядок 0
         n = len(self.hist)  # история
+        _hn = len(self.hist)  # длина истории один раз: индекс суффикса длины order — _hn − order
+        _h = 0  # накапливаемый хэш суффикса: h_order = hist[_hn−order]·257^(order−1) + h_(order−1)
         for order in range(1, self.ppm_order + 1):  # порядки
             if n < order: break  # конец
-            h = 0  # накапливаемый хэш контекста
-            for b in self.hist[-order:]: h = (h * 257 + b) & 0xFFFFFFFFFFFFFFFF  # хэш
-            row = self.ctx[order - 1].setdefault(h, {}); row[s] = row.get(s, 0) + 1  # счётчик
+            _h = (self.hist[_hn - order] * _HASH_POW[order - 1] + _h) & 0xFFFFFFFFFFFFFFFF  # ИНКРЕМЕНТАЛЬНО, тот же многочлен, что в _ctx_probs: было O(order²) bignum-умножений на байт (при порядке 6 — 21), стало O(order)
+            row = self.ctx[order - 1].setdefault(_h, {}); row[s] = row.get(s, 0) + 1  # счётчик
         self.hist.append(s); self.hist = self.hist[-max(16, BYPASS_L):]  # обрезать (не короче дальнего ключа обхода: иначе словарь L=24 — главный вклад — молчит в потоке)
         n_l = len(self.long_hist)  # позиция нового байта в длинной истории
         for kl in (6, 4, 3):  # якоря LZP: ключ = последние kl байтов ДО нового байта

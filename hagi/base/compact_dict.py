@@ -9,6 +9,7 @@ slots int32 (индекс записи или −1). Запись = L + 4 Б, с
 __bool__ / __iter__; значение — список [pred, cnt, dead] как прежде (создаётся при чтении).
 Теория: CodedSizeQAT / CEStorageBound — полезная нагрузка записи фиксированной ширины."""
 import collections.abc  # абстрактный контракт словаря
+import zlib  # crc32 ключа: C-функция вместо Python-цикла FNV (110 нс против 415 на ключ)
 import numpy as np  # массивы
 
 
@@ -58,7 +59,7 @@ class CompactDict(collections.abc.MutableMapping):  # контракт слов�
         Python-циклом линейного зондирования (коллизии ~5 % при загрузке ≤ 0.5)."""
         n = len(keys); cap = max(16, 1 << int(np.ceil(np.log2(max(16, 2 * n))))); d = cls(L, cap=cap); d._n = n; d._used = n  # ёмкость ×2
         d._keys[:n] = keys.reshape(n, L); d._pred[:n] = pred; d._cnt[:n] = cnt; d._dead[:n] = dead  # данные — одним срезом
-        ki = cls._fnv(keys.reshape(n, L))  # хеш всех байтов ключа (FNV-1a, векторно): реальные ключи делят первые байты — «целый ключ» по 8 байтам даёт кластеры
+        ki = cls._crc(keys.reshape(n, L))  # хеш всех байтов ключа (crc32 — та же схема, что в _h): реальные ключи делят первые байты — «целый ключ» по 8 байтам даёт кластеры
         hsh = cls._slot(ki, d._bits, d._mask)  # слоты всех записей
         slots = d._slots  # таблица слотов
         idx = np.arange(n)  # номера записей
@@ -78,10 +79,13 @@ class CompactDict(collections.abc.MutableMapping):  # контракт слов�
         return ki  # целые ключи
 
     @staticmethod  # вспомогательная (без состояния)
-    def _fnv(K: "np.ndarray") -> "np.ndarray":  # FNV-1a по строкам (n, L) -> (n,), uint64
-        h = np.full(len(K), 0xcbf29ce484222325, dtype=np.uint64); pr = np.uint64(0x100000001b3)  # смещение и простой множитель
-        for j in range(K.shape[1]): h = (h ^ K[:, j].astype(np.uint64)) * pr  # по байтам
-        return h  # хеши
+    def _crc(K: "np.ndarray") -> "np.ndarray":  # crc32 по строкам (n, L) -> (n,), uint64
+        """Тот же хеш, что в _h: zlib.crc32 — C-функция, поэтому на единичный ключ она в 3.8 раза быстрее
+        Python-цикла FNV-1a (110 против 415 нс), а это главная статья расхода: _h вызывается 5.7 млн раз за приём.
+        На массовой сборке цикл по строкам дороже векторной FNV (0.029 против 0.006 с на 200 тыс. ключей), но эта
+        плата одноразовая при загрузке, а выигрыш — на каждом приёме."""
+        Kc = np.ascontiguousarray(K)  # непрерывный буфер: tobytes по строке без копии
+        return np.fromiter((zlib.crc32(Kc[i].tobytes()) for i in range(len(Kc))), dtype=np.uint64, count=len(Kc))  # crc32 каждой строки
 
     @staticmethod  # вспомогательная (без состояния)
     def _slot(ki: "np.ndarray", bits: int, mask: int) -> "np.ndarray":  # слоты по целым ключам
@@ -89,8 +93,7 @@ class CompactDict(collections.abc.MutableMapping):  # контракт слов�
 
     # ---- хеш и поиск (без Python-цикла: int.from_bytes — C-функция) ----
     def _h(self, k: bytes) -> int:  # слот по ключу: мультипликативный хеш целого из байтов
-        h = 0xcbf29ce484222325  # FNV-1a (как в from_records — та же схема)
-        for b_ in k: h = ((h ^ b_) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF  # по байтам
+        h = zlib.crc32(k)  # crc32 (как в from_records — та же схема); C-функция вместо Python-цикла FNV-1a
         return (h * 0x9E3779B97F4A7C15 & 0xFFFFFFFFFFFFFFFF) >> (64 - self._bits) & self._mask  # старшие биты произведения
 
     def _find(self, k: bytes) -> int:  # индекс записи или −1
