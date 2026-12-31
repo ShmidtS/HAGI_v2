@@ -902,7 +902,7 @@
 | reifier HMAC integrity tag | HMAC-тег состояния — 0 вхождений в hagi/, scripts/; восстановление с тегом не выполняется |
 | SandwichMonotone | Рациональный сэндвич для символьного argmax, вызовов нет |
 | RationalSoftmax Bernoulli mono | Bernoulli-монотонность рационального softmax, вызовов вне модуля нет; живые гейты по радиусу EB |
-| NegativeTransfer (sufficient gate) | Тёплый старт адаптера выключен (HAGI_ADAPTER_WARM = 0); объекта переноса на живом пути нет |
+| NegativeTransfer (sufficient gate) | Тёплый старт адаптера выключен (ADAPTER_WARM_START = 0, среда HAGI_ADAPTER_WARM); объекта переноса на живом пути нет |
 | MergeQuant.lean merge_bound (L1+ в delta_mid) | Носителя нет (merge_bound, delta_mid: 0 вхождений); нелинейного слияния моделей на живом пути нет |
 | ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | Кодек сжатия (range coder), не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 не проверяется |
 | TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | B_eff ≈ B(1+μ)/(1−μ) — диагностика beff_mom; применения B_eff к шагу нет |
