@@ -618,7 +618,7 @@ class HagiOptimalLM:
     """Причинная модель байтовых последовательностей: мульти-лаги, биграммы, двухуровневый Gated DeltaNet, SwiGLU, связанные эмбеддинги."""
 
     VOCAB = 256  # число байтов
-    LAGS = (1, 2, 3, 4, 6, 8)  # лаги локальной свёртки
+    LAGS = tuple(int(x) for x in os.environ.get("HAGI_LAGS", "1,2,3,4,6,8").split(","))  # лаги локальной свёртки; w_lag = len(LAGS)·dim параметров, поэтому набор задаётся окружением ради замера объёма
 
     def __init__(self, dim: int = 24, hidden: int = 48, n_heads: int = 2, d_bi: int = 8,  # ширины
                  use_hier_gdn: bool = True, use_bigram_logit_skip: bool = True, use_gdn_norm: bool = True,  # переключатели

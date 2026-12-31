@@ -3882,6 +3882,8 @@ class Unified:
                     _v = st[n].to(p_.device)  # значение на устройстве
                     if n in ("B_u", "B_v") and _v.shape != p_.shape and 8 in _v.shape and (_v.shape[0] == p_.shape[0] or _v.shape[1] == p_.shape[1]):  # ранг скипа в чекпоинте 8, в модели больше: новые строки/столбцы — нули (тождественный скип)
                         _z = _t.zeros_like(p_); _z[tuple(slice(0, x) for x in _v.shape)] = _v; _v = _z  # паддинг нулями
+                    if n == "w_lag" and _v.shape[0] > p_.shape[0] and _v.shape[1:] == p_.shape[1:]:  # лагов в чекпойнте больше, чем в текущем LAGS: берём ведущие строки (лаг 1 — первая, порядок возрастающий)
+                        _v = _v[: p_.shape[0]].clone()  # усечь набор лагов
                     if _v.shape != p_.shape:  # иная форма — не копировать молча
                         raise ValueError(f"load: параметр {n} формы {_v.shape} не встаёт в {tuple(p_.shape)}")  # ошибка
                     p_.copy_(_v)  # скопировать значение на устройство параметра
