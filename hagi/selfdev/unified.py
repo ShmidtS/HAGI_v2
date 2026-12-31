@@ -3194,12 +3194,8 @@ class Unified:
         _r1, _t1 = paired_margin_eb_clipped(-_d_s, c=1.0, n_states=_n_st, delta=0.05)  # радиус по вреду (тот же клип) и хвост УЛУЧШЕНИЙ mean((−c − h)₊)
         _harm = float(np.clip(-_d_s, -1.0, 1.0).mean())  # средний клипнутый вред окна
         _lcb1 = _harm - _t1 - _r1  # P2-61: нижняя граница E[вреда] = mean(clip h) − mean((−c − h)₊) − radius (mean_clip_lower_one_sided); без хвоста улучшений граница завышала доказанный вред
-        _nwin = max(1, len(_d_s))  # окон в замере
-        _dd = max(2.0, float(len(getattr(self, "domains", {}) or {})))  # число доменов книги для поправки на множественность
-        _sig = float(np.std(_d_s)) if _nwin > 1 else 0.0  # разброс разностей по окнам
-        _dl = 3.0 * _sig * math.sqrt(2.0 * math.log(_dd / 0.01) / _nwin) if _sig > 0.0 else 0.0  # предел обнаружения гейта (GateDetectionBudget.gateLimit, c = 3)
-        _tol = max(self.WORST_TOL_ROLLBACK, _dl)  # допуск не может опускаться ниже предела: иначе гейт судит шум
-        beyond = bool(_lcb1 - _tol > 0.0)  # сертифицированный вред: нижняя граница прироста выше допуска и предела
+        _tol = self.WORST_TOL_ROLLBACK  # порог политики на уже сертифицированной границе: _lcb1 = вред − хвост − радиус Маурера–Понтиля, поэтому шум учтён один раз
+        beyond = bool(_lcb1 - _tol > 0.0)  # сертифицированный вред: нижняя граница прироста выше порога политики
 
         if self.MDL_PRICE:  # MDL-цена прироста модели (UnifiedThreshold: допуск = radius + λ·ΔB, λ = 8 ln 2 / N; ΔB — только параметры, словарь обхода не учтён — HONEST-GAP)
             _mdl = getattr(self, "model", None); _npar1 = sum(q.numel() for q in _mdl.params()) if hasattr(_mdl, "params") else 0; _npar0 = getattr(self, "_incumbent_numel", _npar1)  # параметры после и до приёма
@@ -3208,7 +3204,7 @@ class Unified:
         if _n_strat < len(_d):  # стратификация отбросила окна без словарного ответа — судить и по ВСЕМ окнам (строгое из двух): ns_1019 принят с ростом 2.07 nat на ns_0889 (33/282 словарных окон, harm 0.14), ns_1020 — 0.68 при harm 0.08
             _r_all, _t_all = paired_margin_eb_clipped(-_d, c=1.0, n_states=_n_st, delta=0.05); _harm_all = float(np.clip(-_d, -1.0, 1.0).mean()); _lcb_all = _harm_all - _t_all - _r_all  # P2-61: своя граница по ВСЕМ окнам (хвост улучшений этой выборки)
             if _harm_all > _harm: _harm, _r1, _t1 = _harm_all, _r_all, _t_all  # диагностика: наибольший клипнутый вред и его радиус/хвост (решение — по каждой выборке отдельно)
-            beyond = bool(beyond or _lcb_all - _tol > 0.0)  # откат, если вред выше допуска и предела хотя бы на одной раскладке
+            beyond = bool(beyond or _lcb_all - _tol > 0.0)  # откат, если вред выше порога политики хотя бы на одной раскладке
         _cat_frac = float(np.mean(-_d_s > self.WORST_CAT_D)) if len(_d_s) else 0.0  # доля катастрофических окон (вред > WORST_CAT_D nat): клип их прячет (цена clipped-границы)
         _tail = max(float(np.mean(np.maximum(-_d_s - self.WORST_CAT_D, 0.0))) if len(_d_s) else 0.0, float(np.mean(np.maximum(-_d - self.WORST_CAT_D, 0.0))) if _n_strat < len(_d) else 0.0)  # хвост — тоже по всем окнам  # вклад хвоста в средний вред: Σ(вред − D)₊/n (nat на окно); клип ±1 прячет 5 окон по 60 nat = 1 nat на среднее (ns_0993: рост 1.47 на ns_0333 принят при cat_frac 1.8 % < 2 %)
         from hagi.base.trunk_ops import bernoulli_excess_radius as _ber_r  # радиус доли: минимум Хефдинга и радиуса Бернулли
