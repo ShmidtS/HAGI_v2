@@ -807,7 +807,7 @@
 | Growth/Ceilings ↔ CertifiedLoop adopted-патчи | Патчи настроек экспертов; живой предел роста ствола решает гейт (admissionMargin, GROW_BLOCKS) |
 | ProxyGap ↔ no-op патчи | ProxyGap и no-op патчи propose_patch — про редактирование настроек процесса, не про обучение ствола |
 | Unified/RateTheory quad_pl_rate | Носителя нет (quad_pl_rate: 0 вхождений); на живом пути — eta из мажоранты certified_step |
-| CortexFiber fiberCross | Носителя нет (fiberCross: 0 вхождений); project_orthogonal — иной объект |
+| CortexFiber fiberCross + fiberPythagoras | если UᵀV = 0, перекрёстный член (U z)·(V w) равен нулю и энергия разлагается без него; посылка выполняется на живых базисах книги — n_check держит UᵀU = I, замер по чужому f=2: W_loc (304×197) даёт max\|UᵀU − I\| = 4.86e−08, W_bi — 3.20e−08; для реального W_loc и случайного A перекрёстный член (U z)·((A − U UᵀA) x) = 1.07e−06, а невязка разложения энергии 3.78e−06, то есть ноль в пределах точности float64 Носитель: `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/models/optimal_lm.py::n_check` |
 | Cert/Core CertStep telescope | Телескоп сертификата шага — живой CertStepGen; в приёме ствола остаток δ-бюджета alpha_rem |
 | Cert/Core HoldStep.id | HoldStep.id — тождественность шага удержания; в Unified состояния HOLD нет (принять или откатить) |
 | Cert/EvalBinding L_before/L_after | Validation_fn selfmodel — оценка экспертов; в Unified внешнюю проверку дают holdout и панель старых |
