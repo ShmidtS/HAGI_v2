@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (547)
+## в коде (548)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -314,6 +314,7 @@
 | Universal scaling (µP / Yang): η(T) = η_ref/√T, λ(T) = λ_ref/√T | `hagi/models/optimal_lm.py::SQRT_T` (1), `hagi/models/optimal_lm.py::SQRT_T_REF` (5000), `hagi/models/optimal_lm.py::WD_RHO` (0.002) | SQRT_T 1, SQRT_T_REF 5000; WD_RHO 0.002 (λ ≥ ρ/(η·T)) |
 | Плато-стоп: 8 проверок контроля без улучшения > max(ε, σ·σ_holdout) — стоп, лучший снимок сохранён | `hagi/models/optimal_lm.py::PLATEAU_PATIENCE` (8), `hagi/models/optimal_lm.py::PLATEAU_SIGMA` (1.0), `hagi/models/optimal_lm.py::PLATEAU_EPS` (0.005), `hagi/models/optimal_lm.py::HagiOptimalLM.train_optimal` | Стоп при plateau[0] ≥ PLATEAU_PATIENCE (8): проверки контроля без улучшения > max(ε, σ·σ_holdout); лучший снимок сохранён |
 | Sem-память (kNN соседей): голоса соседей подмешиваются, только пока соседи угадывают чаще модели за последние SEM_N позиций (Hagi/Information/SemCache.lean: worse_never_helps, semcache_calibration_breakeven, false_ce, true_ce_lower, mix_ce_le_convex) | `hagi/models/optimal_lm.py::HagiOptimalLM.sem_k`, `hagi/models/optimal_lm.py::HagiOptimalLM.sem_lam`, `hagi/models/optimal_lm.py::HagiOptimalLM.sem_cap` | sem_k 16, sem_lam 2.5, sem_cap 2048, sem_n 16; доля голоса min(1, sem_lam·max(acc_kNN − acc_model, 0)·s_max); соседи голосуют, пока угадывают чаще модели за последние sem_n позиций |
+| Hagi/Information/SemCache.lean: zeroPad_sum, cosSim_zeroPad_invariant — косинус ключа со всеми прошлыми воспоминаниями сохраняется при росте ширины (дополнение нулями) | `hagi/models/optimal_lm.py::grow_width`, `hagi/selfdev/unified.py::Unified.grow_width_optimal` | При росте ширины d0→d1 строки sem_M дополняются нулями до d1 (np.pad) — косинус со старыми ключами инвариантен |
 | GPM правая проекция emb (JointSubspaceGPM: остаток общий с левым базисом) | `hagi/models/optimal_lm.py::update_gpm_bases` | правая проекция emb на защищённый базис при обновлении GPM: выключена (HAGI_GPM_RIGHT = 0), и это верно, потому что ручка инертна в пределах разрешения приёма. Три прогона на ветку (4 эпохи, archiver.py): забывание 0.623237 против 0.622173 (Δ 0.001064, t = 1.76) и вред 0.031233 против 0.030167 (Δ 0.001067, t = 1.71) — ниже предела 0.0037 и ниже t = 2, то есть выигрыша нет; при включении строится ровно один правый базис, так что ручка не пустая и её цена нулевая. Прежние выводы «в шуме» и «хуже на 0.0002» относились к замерам без повторов и потому ничего не устанавливали: и там, и здесь эффект под пределом. Хвостовой выигрыш подменить нечем, поэтому ручка оставлена выключенной |
 | DERIVED ранг скипа логитов (TO-CODE 39/40) | `hagi/models/optimal_lm.py::_derived_skip_rank`, `hagi/models/optimal_lm.py::HagiOptimalLM.__init__` | Auto: медиана DERIVED ранга по bigram_skip_audit.json в каталоге книги (HAGI_CKPT_DIR); нет аудита — 8 (HAGI_SKIP_RANK) |
 | Spiking-порог модели | `hagi/models/optimal_lm.py::_spike_k_default` | HAGI_SPIKE_K по умолчанию 0 (выключено): при 3 вывод хуже по CE на несмещённых срезах (медиана +0.00184, хуже на 36 из 45) |
@@ -729,7 +730,7 @@
 
 | P2-89: шаг Хеджа 0.05 устарел для предиктора С моделью | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.__init__` | шаг Хеджа 0.05 по умолчанию (HEDGE_ETA_MODEL удалён после отката; замер на хвостах был смещён) |
 
-## не применимо (620)
+## не применимо (621)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1353,3 +1354,4 @@
 | Hagi/System/StepCertificate.lean: stepCertificate_base, safe_selection_productive, safe_feasible_selection_productive — полный сертификат шага: спуск, риск, ошибка обобщения, стоимость в одном контракте | Носителя нет (stepCertificate_base: 0 вхождений); полного контракта шага в коде нет |
 | Hagi/Math/Foundations/Hoeffding.lean: bern_mgf_bound, mgf_hoeffding_ab, mgf_hoeffding — конечная лемма Хёфдинга (mgf-границы в ограниченной и диапазонной формах) | Носителя нет (mgf_hoeffding: 0 вхождений); в коде радиус Хёфдинга — hoeffding_radius |
 | Hagi/StatMech/Hopfield/Concentration.lean: eunorm_spins, frobSq_nonneg, energy_le_frob, partition_le — оценка партициона Хопфилда (Frobenius-граница энергии по всем спиновым конфигурациям) | Носителя нет (energy_le_frob: 0 вхождений); спиновой модели Хопфилда в коде нет |
+| Hagi/Information/SemCache.lean: cache_breakeven, cache_breakeven_threshold, cache_ttl — bypass-кэш окупается при h·Δ ≥ c (порог hit-rate h* = c/Δ), при убывании CE модели кэш отключается при CE_m ≤ CE_k + c/h (TTL) | Код считает только hit-rate (`_bypass_cache_stat`: попадания, промахи); Δ и цена проверки c не измеряются, порог h* = c/Δ не проверяется |
