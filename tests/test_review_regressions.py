@@ -1578,3 +1578,23 @@ def test_momentum_override_reaches_optimizer(monkeypatch):
         assert False, "момент вне [0, 1) должен отвергаться"  # не должно дойти
     except ValueError:  # отказ
         pass  # ожидаемо
+
+def test_sem_probs_zero_pads_old_keys_after_width_growth():  # тест: ленивый ноль-паддинг sem_M при росте ширины
+    """Ключи sem_M старой ширины дополняются нулями до новой ширины в _sem_probs.  # пояснение
+
+    Теорема SemCache (zeroPad_sum, cosSim_zeroPad_invariant): дополнение нулями сохраняет косинус.  # смысл
+    Без паддинга M @ hn падает по форме, если ширина ствола выросла между записями памяти."""  # что проверяем
+    import numpy as np  # массивы
+    import torch as t  # тензоры
+    from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # предиктор
+    pr = MirrorHedgeStreamPredictor(None)  # без модели: нужен только стаб состояния
+    class _St:  # стаб состояния потока: скрытое новой ширины 24
+        n = 5  # позиций уже было
+        h_out = t.ones(24)  # скрытое новой ширины
+    pr.st = _St()  # подменить состояние
+    pr.sem_M = np.ones((20, 16), dtype=np.float64)  # ключи старой ширины 16
+    pr.sem_B = np.zeros(20, dtype=np.int64)  # байты тех же строк
+    pr.sem_len = 20  # строк в памяти
+    q = pr._sem_probs()  # голос соседей: без паддинга M @ hn упал бы по форме
+    assert pr.sem_M.shape == (20, 24)  # столбцы дополнены нулями до новой ширины
+    assert q is not None  # голос посчитан

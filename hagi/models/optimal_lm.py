@@ -1711,8 +1711,6 @@ def grow_width(model: "HagiOptimalLM", delta: int = 8) -> int:
         model.dim = d1  # новая ширина
         # SemCache: старые ключи дополнены нулями до новой ширины — косинус инвариантен (SemCache.cosSim_zeroPad_invariant),
         # иначе память с ключами dim0 несовместима с новыми состояниями dim1.
-        if getattr(model, "sem_mem", None):  # память непуста
-            model.sem_M = np.pad(model.sem_M.astype(np.float64), ((0, 0), (0, d1 - model.sem_M.shape[1]))) if model.sem_M is not None else None  # нулевой паддинг строк
         model.adapter_dim = d1  # адаптеры применяются к новой ширине
         model.rms_eps = getattr(model, "rms_eps", 1e-6) * (d0 / d1)  # eps нормировки масштабируется как d0/d1: вместе с g·√(d0/d1) выход RMSNorm сохраняется ТОЧНО при любом eps (Unified.StormCompose.rmsNorm_widen_exact: Σx²/d1 + eps·r = r·(Σx²/d0 + eps)), а не только при малых активациях
     model.sync_device()  # расширенные параметры — на устройство модели
@@ -2094,6 +2092,8 @@ class MirrorHedgeStreamPredictor:
             return None  # молчит
         h = self.st.h_out.detach().cpu().numpy().astype(np.float64); hn = h / (np.linalg.norm(h) + 1e-9)  # нормированное скрытое позиции
         hn = np.clip(np.rint(hn * 64.0), -127, 127) / 64.0  # ключ в фиксированной точке (шаг 1/64): расхождение устройств ~1e-7 не должно менять выбор соседей
+        if self.sem_M is not None and self.sem_M.shape[1] < hn.shape[0]:  # рост ширины d0→d1: старые ключи дополняются нулями
+            self.sem_M = np.pad(self.sem_M, ((0, 0), (0, int(hn.shape[0] - self.sem_M.shape[1]))))  # косинус со старыми ключами сохранён (zeroPad)
         self._sem_h = hn  # пара с фактическим байтом запишется в update
         if self.sem_len < self.sem_k:  # соседей мало
             return None  # молчит
