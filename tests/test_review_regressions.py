@@ -1618,3 +1618,31 @@ def test_range_majorant_cross_term_in_certified_step():  # тест: перек�
     old = eta ** 2 * R ** 2 / 8.0 + 2.0 * rho * D * eta ** 2  # прежняя (заниженная) граница
     full = (eta * R + 2.0 * rho * eta ** 2 * D) ** 2 / 8.0  # точная диапазонная мажоранта
     assert full >= old  # при ηR ≥ 4 точная граница не меньше прежней
+
+def test_polar_zolo_sequence_zero_overshoot(monkeypatch):  # тест: Zolo-тройки — p(x₀)=p(1)=1, p≤1 и p≥0 на [0,1]
+    import numpy as np  # численные массивы
+    import torch as t  # тензоры для muon_orth
+    import hagi.base.trunk_ops as trunk_ops  # модуль ортогонализатора
+    xs = np.linspace(0.0, 1.0, 2001)  # сетка [0, 1]
+    for x0, (a, b, c) in zip(trunk_ops.ZOLO_X0, trunk_ops.POLAR_ZOLO):  # по шагам семейства
+        assert x0 >= 0.36703  # порог неотрицательности (zolo_threshold_root_exists)
+        f = a * xs + b * xs ** 3 + c * xs ** 5  # полином шага
+        assert abs(a * x0 + b * x0 ** 3 + c * x0 ** 5 - 1.0) < 1e-12  # равенство p(x₀) = 1 (zolo_eval_x0)
+        assert abs(a + b + c - 1.0) < 1e-12  # равенство p(1) = 1 (zolo_eval_one)
+        assert f.min() >= -1e-12  # p ≥ 0 на [0,1] (zoloP_nonneg_of_threshold)
+        assert f.max() <= 1.0 + 1e-12  # p ≤ 1 на [0,1] (zolo_le_one)
+    s = xs.copy()  # траектория из трёх шагов
+    for a, b, c in trunk_ops.POLAR_ZOLO:  # тройки Zolo (три шага)
+        s = a * s + b * s ** 3 + c * s ** 5  # шаг
+        assert s.max() <= 1.0 + 1e-9 and s.min() >= -1e-9  # переброса нет ни на одном шаге (zoloIter_mem; допуск на округление)
+    monkeypatch.setattr(trunk_ops, "POLAR_SEQ", "zolo")  # включить выбор Zolo
+    assert trunk_ops.polar_sequence() is trunk_ops.POLAR_ZOLO  # выбор набора по HAGI_POLAR_SEQ
+    assert trunk_ops.POLAR_ZOLO != trunk_ops.POLAR_EXPRESS  # тройки Zolo отличны от базовых
+    monkeypatch.setattr(trunk_ops, "POLAR_SEQ", "express")  # вернуть базовый набор
+    monkeypatch.setattr(trunk_ops, "POLAR_STEPS", 3)  # три шага
+    assert trunk_ops.polar_sequence() is trunk_ops.POLAR_EXPRESS  # по умолчанию — POLAR_EXPRESS
+    from hagi.models.optimal_lm import muon_orth  # ортогонализация Muon
+    monkeypatch.setattr(trunk_ops, "POLAR_SEQ", "zolo")  # Zolo-тройки в живом muon_orth
+    G = t.randn(16, 8, dtype=t.float32)  # пробная матрица
+    out = muon_orth(G, 3)  # три шага
+    assert out.shape == G.shape and bool(t.isfinite(out).all())  # форма и конечность
