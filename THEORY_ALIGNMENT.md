@@ -167,7 +167,7 @@
 | TO-CODE 17x масштаб Muon max(1, r/c)^0.5 | `hagi/models/optimal_lm.py::muon_orth`, `hagi/models/optimal_lm.py::MUON_EPS` (0.001) | Ньютон–Шульц ns_iters = 5, X/(‖X‖_F + ε); масштаба max(1, r/c)^0.5 в muon_orth нет |
 | ALGORITHMS.md §3.8/§3.9 safe-CE шаг (/) | `hagi/core/neural/neural.py::batch_logit_safe_step_ce`, `hagi/models/optimal_lm.py::certified_step` | Guarded_optimizer_step в коде отсутствует (rg: 0); живые аналоги — batch_logit_safe_step_ce и certified_step |
 | ALGORITHMS.md §3.9 batch R' (batchLogitRangeSquare, ) | `hagi/models/optimal_lm.py::certified_step` | BatchLogitRangeSquare: dirLogitRange = sup JD − inf JD по логитам диапазона |
-| Foundations/QuadEta quad_eta_identity / quad_eta_descent | `hagi/models/optimal_lm.py::certified_step` | eta = −4Σa/ΣR²: шаг капстона certified_step равен 4·Σa/ΣR² (квадратичная мажоранта шага) |
+| Foundations/QuadEta: quadLossAt, quadLossGrad, quad_eta_identity, quad_eta_descent, worstFactor, optimal_step_gd, optimal_step_contract, optimal_step_iterate | `hagi/models/optimal_lm.py::certified_step` | eta = −4Σa/ΣR²: шаг капстона certified_step равен 4·Σa/ΣR² (квадратичная мажоранта шага) |
 | Contracts/BatchCE batchCEObjective_batchTrainStep_lt | `hagi/models/optimal_lm.py::certified_step` | Шаг применяется только при фактическом убывании CE батча, иначе откат |
 | Contracts/BatchCEStepCertificate | `hagi/models/optimal_lm.py::certified_step` | Направление −grad, спад 2A²/R² по мажоранте |
 | BatchCEStepCertificate zero-range | `hagi/models/optimal_lm.py::certified_step` | Нулевой диапазон логитов даёт шаг eta = −4Σa/ΣR² |
