@@ -3486,7 +3486,7 @@ class Unified:
         dom = u.domains if isinstance(u.domains, dict) else {}  # книга
         bank = getattr(u, "adapter_bank", None)  # банк адаптеров (может отсутствовать)
         keep_names = set()  # имена, которые нельзя терять: живые вложения
-        for _nm, _ad in ((getattr(bank, "bank", {}) or {}).items() if bank is not None else ()):  # по адаптерам
+        for _nm, _ad in ((getattr(bank, "_adapters", {}) or {}).items() if bank is not None else ()):  # по адаптерам
             try: _live = float(_ad.B.detach().abs().max()) > 0.0  # отозванный адаптер (B = 0) вложением не считается
             except Exception: _live = True  # форму не разобрать — считать живым
             if _live: keep_names.add(_nm)  # живой адаптер — имя защищено

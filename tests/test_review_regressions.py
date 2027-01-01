@@ -952,7 +952,7 @@ def test_compact_book_dedups_exact_copies(tmp_path, monkeypatch):
         "b_copy": {"sha": sha, "bytes": len(body), "ce": 0.9, "trained_at": "2026-12-05 00:00:00"},  # вторая копия
         "c_live": {"sha": sha, "bytes": len(body), "ce": 0.4, "trained_at": "2026-12-06 00:00:00"},  # защищён адаптером
     }
-    u.adapter_bank = type("Bank", (), {"bank": {"c_live": _Ad()}})()  # c_live защищён живым адаптером
+    u.adapter_bank = type("Bank", (), {"_adapters": {"c_live": _Ad()}})()  # c_live защищён живым адаптером
     u.fibers = {}; u.law_registry = {}  # вложений нет
     monkeypatch.setattr(U.Unified, "BOOK_DEDUP", True)  # режим включён
     removed = U.Unified._compact_book(u)  # свести копии
