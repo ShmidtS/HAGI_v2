@@ -59,7 +59,7 @@ def main() -> int:  # точка входа
     missing = sorted(r for r in refs if os.path.splitext(os.path.basename(r))[0] not in have)  # висячие ссылки
     uncovered = sorted(s for s in have if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(s) + r"(?![A-Za-z0-9_])", text)) # файлы без строки; граница слова, а не подстрока: имя файла не должно «покрываться» более длинным именем
     paths = lean_paths(PRIMES)  # стемы и пути — для поиска совпадающих имён
-    ambiguous = [p for s, ps in paths.items() if len(ps) > 1 for p in ps if p not in text]  # покрыты стемом, но путь не назван
+    ambiguous = [p for s, ps in paths.items() if len(ps) > 1 for p in ps if p not in text and p[:-len(".lean")].replace("Hagi/", "", 1) not in text]  # покрыты стемом, но путь (полный или короткий) не назван
     if not a.quiet:  # обычный режим
         print("формализация: %d файлов | упомянуто путей: %d" % (len(have), len(refs)))  # объём
         print("покрытие: %d/%d | без строки: %d %s" % (len(have) - len(uncovered), len(have), len(uncovered), uncovered[:5]))  # покрытие

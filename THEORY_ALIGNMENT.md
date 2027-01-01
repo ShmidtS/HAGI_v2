@@ -98,7 +98,7 @@
 | AuditLedger.lean audit_consume_alpha_exact | `hagi/core/memory/audit.py::spend_anytime` | Возвращает (ok, hoeffding_radius) |
 | ALGORITHMS.md §14.2 anytime-гейт (gate_fixed_radius_unusable) | `hagi/core/memory/audit.py::spend_anytime`, `hagi/selfdev/cycle.py::commit` | AuditLedger и commit-гейт в processor_netlist.json; δ-бюджета anytime в Unified.ingest нет (ANCHOR_ALPHA 0.05) |
 | Azuma hoeffding_radius | `hagi/core/memory/audit.py::hoeffding_radius` | Радиус Хёфдинга √(log(2/α)/(2n)) для среднего n ограниченных слагаемых |
-| Concentration concRadius δ n | `hagi/core/memory/audit.py::hoeffding_radius` | Тождественен при δ = α/2 |
+| Probability/Concentration concRadius δ n | `hagi/core/memory/audit.py::hoeffding_radius` | Тождественен при δ = α/2 |
 | Concentration pm1-rescale | `hagi/core/memory/audit.py::hoeffding_radius` | Exp(−nη²/2) = exp(−2n(η/2)²) — pm1-rescale |
 | CertifiedEstimator certified_premise | `hagi/core/memory/audit.py::spend_anytime` | Α-бюджет списывается в processor.py:475 (spend_anytime); радиус не используется; в Unified.ingest не используется |
 | BatchCEBudgetGuard empty-batch guard | `hagi/selfdev/unified.py::Unified.ingest` | Порог 4096 Б: кусок короче не обучается (skipped = too_small) |
@@ -205,7 +205,7 @@
 | Rollback инвариант (holdSafe) | `hagi/base/trunk_ops.py::paired_margin_eb`, `hagi/base/trunk_ops.py::paired_margin_eb_clipped` | Парный гейт по paired_margin_eb / paired_margin_eb_clipped, откат по нему |
 | GatePipeline false-commit ≤ δ | `hagi/selfdev/unified.py::Unified.DELTA_TOTAL` (0.05) | DELTA_TOTAL = 0.05, цена шага DELTA_TOTAL / STEPS_PLANNED = 4000, остаток пишется в журнал как alpha_rem = max(0, DELTA_TOTAL − потрачено − цена·шаги) и никем не читается; в исторических записях 0 из-за старой цены DELTA_TOTAL/n_dom, в живых приёмах 0.0407 |
 | paired regression gate (P0.3) | `hagi/base/trunk_ops.py::paired_margin_eb` | Парный гейт регрессии: paired_gain по paired_margin_eb |
-| AdapterBank (isolation, warm_transfer_sound, train_isolation, composition) | `hagi/base/trunk_ops.py::AdapterBank`, `hagi/base/trunk_ops.py::adapter_warm_start`, `hagi/selfdev/unified.py::Unified.__init__` | Банк адаптеров создаётся в Unified.__init__, используется в Unified.ingest; живых адаптеров 0, отозвано 49 |
+| Hagi/Theory/AdapterBank.lean (isolation, warm_transfer_sound, train_isolation, composition) | `hagi/base/trunk_ops.py::AdapterBank`, `hagi/base/trunk_ops.py::adapter_warm_start`, `hagi/selfdev/unified.py::Unified.__init__` | Банк адаптеров создаётся в Unified.__init__, используется в Unified.ingest; живых адаптеров 0, отозвано 49 |
 | Условный адаптер (ранги 1/2/4, HOLD = B=0) | `hagi/selfdev/unified.py::Unified._fit_domain_adapter`, `hagi/selfdev/unified.py::Unified.ADAPTER_RANKS` ((1, 2, 4)), `hagi/selfdev/unified.py::Unified._accept_via_adapter` | Кандидат всегда один, ранга 2: ε-старт (HAGI_ASYM_EPS ≠ 0) даёт B ≠ 0, проверка «повторный приём» всегда истинна |
 | PARTIAL_LAW против baseline моды | `hagi/data/law_critique.py` | Статус PARTIAL_LAW в критике законов, вызов из unified_ingest; порога 0.10 против моды baseline нет |
 | TO-CODE 17r consolidate_subspace | `hagi/base/gpu.py::ContinualGPMMemory.consolidate_subspace` | Метод ContinualGPMMemory старого ядра; в GPM-защите живого пути (gpm_left/gpm_right) не вызывается |
@@ -726,7 +726,7 @@
 | n_heads как рычаг объёма (P2-318, P2-319): 8→4 экономит 2 448 параметров | `hagi/models/optimal_lm.py::HagiOptimalLM` | в нашей модели голов уже 2 (HAGI_HEADS по умолчанию), поэтому теоретическая экономия 8→4 к ней не относится; проверен аналог 2→1: параметров 972 518 против 973 130 (−612), но хвост 1.8196 против 1.7556 и забывание 0.67779 против 0.62304, то есть 612 параметров не окупают потери по обеим осям качества; n_heads = 2 остаётся |
 | Предел разрешения замеров (P2-315): парная разница σ = 0.027, значимый эффект ≥ 0.024 ната | `THEORY_ALIGNMENT.md` (методика) | сравнивать конфигурации можно только парно на одинаковых зёрнах: σ окна контроля 0.229, зерна 0.114, а парной разницы 0.027, то есть в 4.6 раза меньше; при 5 парах SE = 0.012 и значим эффект от 0.024 ната (около 1 % CE), меньше — неизмеримо при разумном бюджете (для 0.3 % нужно около 60 пар). Отсюда правило приёмки: одиночное измерение CE ОБУЧЕНИЯ с разницей ниже 0.024 ната не считается доказательством ни в одну сторону; предел относится именно к 200-шаговому обучению на пяти окнах, а не к детерминированным инструментам — битам готового архива или lossless-объёму, где разброс нулевой и годятся меньшие разницы (пакет констант принят по 0.004-0.008 бита на байт именно так). Принятия, проверенные этим правилом: REPLAY_ALLOC = sqrt стоит на Δ забывания 0.02626 и Δ вреда 0.02630, оба выше предела; замена момента Muon на 0.5 отозвана, поскольку давала 0.0035-0.0178. Отдельно измерен предел на СТОРОНЕ ПРИЁМА (три прогона одного и того же приёма в свежие копии книги, archiver.py): приём не детерминирован — СКО забывания 0.00125 (размах 0.00233), вреда 0.00123 (0.00230), хвоста 0.00332 (0.00580). Значит одиночный A/B приёма значим при Δ от 0.0037 по забыванию и вреду и от 0.0100 по хвосту (3σ). Для сравнения: предел теории 0.024 относится к CE обучения на 200 шагах, а приём разрешает меньшие разницы — но и он вдвое выше, чем разницы, на которых я раньше принимал решения по 0.0002-0.0026. Предел приёма ЗАВИСИТ ОТ ДОМЕНА, поэтому его надо мерить на том домене, где идёт сравнение: три прогона на archiver.py дают СКО забывания 0.001248 (размах 0.002327, предел 3σ 0.00375), а на trunk_ops.py — 0.000118 (размах 0.000205, предел 0.00036), то есть в 10 раз точнее. Оценка по худшему найденному домену безопасна, но консервативна: сравнение, значимое на своём домене, не должно отбрасываться по чужому пределу |
 
-## не применимо (613)
+## не применимо (620)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -925,7 +925,7 @@
 | Learning/NetworkBudget network_bit_error | Носителя нет (network_bit_error: 0 вхождений); живое обучение веса не квантует |
 | Step/Muon mup_grad_invariant / grad_norm_grows | Носителя нет (mup_grad_invariant, grad_norm_grows: 0 вхождений); μP — фронт при скейле |
 | Model/Attention mla_cache_saving | Носителя нет (mla_cache_saving: 0 вхождений); ни MLA, ни KV-cache на живом пути нет |
-| Model/EnergyReasoning/Pseudolikelihood pseudolikelihood_eq_conditional_ce | Носителя нет (pseudolikelihood_eq_conditional_ce: 0 вхождений); energy-голова не реализована |
+| Model/EnergyReasoning/Pseudolikelihood/Core pseudolikelihood_eq_conditional_ce | Носителя нет (pseudolikelihood_eq_conditional_ce: 0 вхождений); energy-голова не реализована |
 | Pseudolikelihood pseudolikelihood_nonneg | Носителя нет (pseudolikelihood_nonneg: 0 вхождений); energy-голова не реализована |
 | ResidualSplit naive_latent_merge_kills_flipped | Носителя нет (naive_latent_merge_kills_flipped: 0 вхождений); слияния факторов на живом пути нет |
 | Ensemble/GapLaw pair identity | Ensemble/GapLaw не инстанцирован; «pair identity» — тождество без алгоритма |
@@ -983,7 +983,7 @@
 | FactLedger, KnowledgeConsolidation | FactLedger / KnowledgeConsolidation: на живом пути remember/consolidate — поиск по SemanticMemory; книги фактов нет |
 | Audit.lean aitken_consistency | Носителя нет (aitken_consistency: 0 вхождений); имя aitken — лемма без алгоритма |
 | Growth/search_cost_bound | Носителя нет (search_cost_bound: 0 вхождений); живой путь ограничивает кандидатов через ADAPTER_RANKS |
-| Foundations/Telescope telescope_le_sub | Носителя нет (telescope_le_sub: 0 вхождений); шаг доказательства, гейты выполняют телескоп |
+| Math/Foundations/Telescope telescope_le_sub | Носителя нет (telescope_le_sub: 0 вхождений); шаг доказательства, гейты выполняют телескоп |
 | Foundations/Ortho ortho_norm_sq | Носителя нет (ortho_norm_sq: 0 вхождений); живая проекция _proj_out использует это неявно |
 | Foundations/Potential sq_decomp | Носителя нет (sq_decomp: 0 вхождений); живая paired variance в trunk_ops.paired_gain |
 | Growth/IntegrationOrder sum_perm_invariant | Носителя нет (sum_perm_invariant: 0 вхождений); school.curriculum_total — вне живого пути |
@@ -1108,7 +1108,7 @@
 | StatMech/Hopfield freeEnergy_sandwich | N = 4, K = 2, β = 0.7: 0.3500 ≤ 1.0431 ≤ 1.3931 |
 | Probability/Azuma (hoeffding_lemma_prefix, azuma_mgf) | Носителя нет (hoeffding_lemma_prefix, azuma_mgf: 0 вхождений); quadratic tolerance согласованы с гейтами |
 | Runtime/DyadicTernary tritEncode | Носителя нет (tritEncode: 0 вхождений); проверено на крайних словах (0, 242) |
-| Foundations/Telescope lyapunov_gain_noise | Носителя нет (lyapunov_gain_noise: 0 вхождений); V(t) ≤ V0 − Σgain + Σnoise на живом спуске |
+| Math/Foundations/Telescope lyapunov_gain_noise | Носителя нет (lyapunov_gain_noise: 0 вхождений); V(t) ≤ V0 − Σgain + Σnoise на живом спуске |
 | Foundations/ConeTakeoff cone_invariant_horizon | Носителя нет (cone_invariant_horizon: 0 вхождений); D/C = 31.8, нарушений нет |
 | Foundations/ConeTakeoff takeoff_from_cone | Носителя нет (takeoff_from_cone: 0 вхождений); поток rewrites/round = 0.136 > 0 |
 | Spectral/RankGrowth rank_orthogonal_growth | Носителя нет (rank_orthogonal_growth: 0 вхождений); rank 3→6 при k = 3 |
@@ -1286,7 +1286,7 @@
 | BraidedTensorLab (strassen_ternary_mul, ladermanM, copyTensor3, euler_top_casimir) | Strassen, laderman, copyTensor, euler_casimir — 0 вхождений в hagi/, scripts/ |
 | OptimizerVariants: adagrad_step_anti, ppoClip, SAM, llrd, lookahead | Носителя нет (adagrad, ppo_clip, llrd, lookahead: 0 вхождений); Lion и Lookahead удалены по A/B |
 | O13 (отзыв клипа ремонта: ROLLBACK отменяет вредные раунды, RETRAIN Σ +183) | Механизм есть, по умолчанию выключен: _repair_forgetting пуст при REPAIR_MODE = off |
-| O14 (словарная часть: цена записи), O25 (анатомия доменов-жертв), O43 (общая головка: ранг 1–2 не работает), O55 (recursive_gap STORM), O56 (VennHead, базис Уолша), O57 (AdapterBank, unified_growth_no_forget), O71 (цепочка Bennett ← GDN-2), O82 (emb collapse root), O87 (момент мёртв с 30.11) | Носителя нет (recursive_gap, walsh_ortho…: 0 вхождений); остальное закрыто строками O77 / 21zz-S |
+| O14 (словарная часть: цена записи), O25 (анатомия доменов-жертв), O43 (общая головка: ранг 1–2 не работает), O55 (recursive_gap STORM), O56 (VennHead, базис Уолша), O57 (Model/AdapterBank, unified_growth_no_forget), O71 (цепочка Bennett ← GDN-2), O82 (emb collapse root), O87 (момент мёртв с 30.11) | Носителя нет (recursive_gap, walsh_ortho…: 0 вхождений); остальное закрыто строками O77 / 21zz-S |
 | 21zz-AD: гистограмма глубины префикса для слов L = 4096; вопрос о знаке ΔCE в hagi_v14_pack.c и hagi_v13_qat_fair.c | C-песочница вне HAGI_v2; PoleFreeSU3Cayley, TernaryPack, BinaryIcosahedral, DoubleCoverSO3Readout, DyckProductDecomposition — 0 вхождений |
 | MixPermutationContractive (перестановка координат — изометрия l2; среднее переставленных копий сжимающее; jensen_sq) | Смешивания переставленных копий в коде нет (isometry, jensen, mix_k — 0); permut — раскладка осей |
 | Research/NumberTheory/PrimeGibbs (sum_mul_pow_lt, tendsto_mul_pow_sub_one_atTop_zero, tendsto_sum_mul_pow_atTop — моменты геометрических кирпичей: разложение Гиббса на ℕ по простым, p_β n = n^(−β)/ζ β, K_p ~ Geometric(1 − p^(−β))) | Носителя нет: Z, ζ, log-энергий и меры на ℕ в HAGI_v2 нет (стадия A) |
@@ -1343,3 +1343,10 @@
 | O19 (RepairShare, цикл 302) — методика A/B: `ab_sign_of_large_gap`, `ab_small_gap_uninformative` (один прогон на настройку различает эффект только при разнице > 2σ шума прогона; иначе повторы) | Носителя нет (ab_sign_of_large_gap, ab_small_gap_uninformative: 0 вхождений); правило чтения A/B: эффект > 2σ шума прогона, иначе неинформативно; в одном состоянии книги прогон детерминирован |
 | Hagi/Probability/SignTest.lean — знак-тест для A/B флагов: сколько пар «флаг лучше» достаточно | Носителя нет (sign_test_levels, need_32_of_48, sign_test_P: 0 вхождений); методика A/B: пары с одного снимка, эффект > 2σ; знак-тест не реализован |
 | Hagi/Probability/CountingLowerBound.lean: counting_exists_small, counting_ce_lower_bound, counting_sequence_bound, counting_deficit_antitone — счётная нижняя граница CE по размеру класса из M моделей | Носителя нет (counting_exists_small, counting_ce_lower_bound, counting_sequence_bound: 0 вхождений); для M распределений на \|Y\| символах есть символ, где все они дают вероятность ≤ M/\|Y\|, отсюда CE ≥ log(\|Y\|/M) и на последовательностях длины n: CE ≥ n·log V − log M, то есть побитно log V − (log M)/n; counting_deficit_antitone: дефицит log M / n убывает с ростом n (M = 2²⁰: n = 4096 → 0.00338 nat, n = 1024 → 0.01354 nat, ×4), меньшее N_eff поднимает его в n₂/n₁ раз — чистая граница о размере класса моделей, такого класса в коде нет |
+| Hagi/Budget/ResidualVQ.lean: frobSq_add_eq, frobInner_le_sqrt, frobSq_add_sqrt_le, frobSq_mul_le — ошибка произведения квантованных сомножителей (frobSq(A·B) ≤ frobSq A·frobSq B) | Носителя нет (frobSq_mul_le: 0 вхождений); одноэтапное малобитное квантование факторизованного адаптера в коде не применяется |
+| Hagi/Model/ResidualVQ.lean: residual_sum_split, refine_geometric, error_budget_uniform, latQ_residual_bound — иерархическое остаточное кодирование (тождество остатка, геометрический сертификат уточнения уровня) | Носителя нет (refine_geometric: 0 вхождений); иерархического остаточного кодирования уровней в модели нет |
+| Hagi/Contracts/BatchCETrajectory/Core.lean: guardedBatchCEPath_succ_eq_or, guardedBatchCEPath_succ_le, guardedBatchCEPath_antitone, guardedBatchCEPath_tendsto_ciInf — повторяющиеся переходы батчевого CE с общим направлением (остаток и шаг по весам преемника) | Носителя нет (guardedBatchCEPath_succ_le: 0 вхождений); батчевого траекторного CE-пути в живой модели нет |
+| Hagi/Contracts/StepCertificate.lean: trainStep_actualDescent — мост TrainState → универсальный StepCert (спуск — точное равенство из тождества энергии) | Носителя нет (trainStep_actualDescent: 0 вхождений); сертификат шага живёт в certified_step |
+| Hagi/System/StepCertificate.lean: stepCertificate_base, safe_selection_productive, safe_feasible_selection_productive — полный сертификат шага: спуск, риск, ошибка обобщения, стоимость в одном контракте | Носителя нет (stepCertificate_base: 0 вхождений); полного контракта шага в коде нет |
+| Hagi/Math/Foundations/Hoeffding.lean: bern_mgf_bound, mgf_hoeffding_ab, mgf_hoeffding — конечная лемма Хёфдинга (mgf-границы в ограниченной и диапазонной формах) | Носителя нет (mgf_hoeffding: 0 вхождений); в коде радиус Хёфдинга — hoeffding_radius |
+| Hagi/StatMech/Hopfield/Concentration.lean: eunorm_spins, frobSq_nonneg, energy_le_frob, partition_le — оценка партициона Хопфилда (Frobenius-граница энергии по всем спиновым конфигурациям) | Носителя нет (energy_le_frob: 0 вхождений); спиновой модели Хопфилда в коде нет |
