@@ -1646,3 +1646,43 @@ def test_polar_zolo_sequence_zero_overshoot(monkeypatch):  # тест: Zolo-тр
     G = t.randn(16, 8, dtype=t.float32)  # пробная матрица
     out = muon_orth(G, 3)  # три шага
     assert out.shape == G.shape and bool(t.isfinite(out).all())  # форма и конечность
+
+def test_lm_residual_relation_batches_equivalent(monkeypatch):  # тест: батчевые предсказания = поштучные, вызовов logits мало
+    import numpy as np  # численные массивы
+    import torch as t  # тензоры
+    import types  # простой объект модели
+    from hagi.selfdev.pipeline import lm_residual_relation  # проверяемая функция
+    k = 4  # контекст
+    data = bytes((np.arange(600, dtype=np.int64) % 7).astype(np.uint8).tolist())  # детерминированная лента
+    class Fake:  # модель-заглушка: argmax = последний байт
+        def __init__(self):  # инициализация
+            self.calls = 0  # счётчик вызовов logits
+        def logits(self, x):  # логиты по строкам
+            self.calls += 1  # посчитать вызов
+            b = x.shape[0]  # размер батча
+            out = t.zeros((b, 256), dtype=t.float32)  # нулевые логиты
+            out[t.arange(b), x[:, -1] % 256] = 1.0  # argmax = последний байт
+            return out  # форма (b, 256)
+    f = Fake()  # заглушка
+    u = types.SimpleNamespace(k=k, model=f)  # модель и контекст
+    mx, my, mc, myy, mfc, mp = lm_residual_relation(u, "x", data)  # батчевый путь
+    idx = np.frombuffer(data, dtype=np.uint8).astype(np.int64)  # байты как числа
+    n = len(idx) - k  # число позиций
+    step = max(1, n // 512)  # шаг выборки первого прохода
+    ex, ey = [], []  # ожидание унарного канала
+    for i in range(0, n, step):  # по выборке
+        ctx = idx[i:i + k]  # контекст
+        if int(ctx[-1]) % 256 != int(idx[i + k]):  # модель ошиблась (argmax = последний байт)
+            ex.append(int(ctx[-1])); ey.append(int(idx[i + k]))  # пара
+            ex.append(int(ctx[-2])); ey.append(int(idx[i + k]))  # предпоследний байт
+    ec, eyy, ef, ep = [], [], [], []  # ожидание канала многих байтов
+    for i in range(0, n):  # по всем позициям подряд
+        if len(ec) >= 2000:  # лимит
+            break  # стоп
+        ctx = idx[i:i + k]  # контекст
+        if int(ctx[-1]) % 256 != int(idx[i + k]):  # ошибка
+            ec.append(tuple(int(b) for b in ctx[-4:])); eyy.append(int(idx[i + k]))  # характеристика и выход
+            ef.append(tuple(int(b) for b in ctx)); ep.append(i)  # полный контекст и позиция
+    assert (mx, my) == (ex, ey)  # унарный канал совпал
+    assert (mc, myy, mfc, mp) == (ec, eyy, ef, ep)  # канал многих байтов совпал
+    assert f.calls <= 2 + (len(ec) // 512 + 1) + 2  # вызовов logits — по батчам, а не по позициям

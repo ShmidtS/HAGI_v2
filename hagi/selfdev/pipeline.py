@@ -151,48 +151,66 @@ def lm_residual_relation(u, source: str, data: bytes  # модель, имя д�
     # Полный хронологический контекст хранится отдельно от четырёхбайтовой
     # характеристики — как свидетельство для самокритики законов.
     multi_full_ctx: list[tuple[int, ...]] = []  # полные контексты длины k
-    step = max(1, n // 512)          # шаг выборки: работа ограничена примерно 512 позициями
-    with _t.no_grad():  # без вычисления градиентов
-        for i in range(0, n, step):  # по выборке позиций i = 0, step, 2·step, ...
-            ctx = idx[i:i + u.k]  # контекст: срез idx[i .. i+k−1]
-            nxt = int(idx[i + u.k])  # настоящий следующий байт nxt = idx[i + k]
-            x = _t.as_tensor([ctx.tolist()], dtype=_t.long, device=dev)  # контекст как целочисленный тензор формы (1, k) на устройстве модели
-            try:  # вычисление логитов может бросить ошибку
-                logits = model.logits(x)[0]  # логиты для контекста (строка 0 батча)
-                pred = int(logits.argmax())  # предсказание pred = argmax по логитам
-            except Exception:  # ошибка вычисления
-                continue  # пропустить позицию
-            if pred != nxt:  # модель ошиблась
-                misses_x.append(int(ctx[-1]))  # пара (последний байт контекста, nxt)
+    multi_pos: list[int] = []  # позиции ошибок в потоке
+    _B = 512  # размер батча: предсказания считаются батчем контекстов, а не по одному
+    def _predict(pos_list: list[int]) -> list[int]:  # предсказания argmax для списка позиций батчами
+        out: list[int] = []  # ответы в порядке pos_list; −1 — вычисление не удалось
+        with _t.no_grad():  # без графа (второй проход прежде шёл с включённым autograd)
+            for s0 in range(0, len(pos_list), _B):  # по батчам позиций
+                chunk = pos_list[s0:s0 + _B]  # позиции батча
+                ctxs = np.stack([idx[p:p + u.k] for p in chunk])  # контексты батча (b, k)
+                x = _t.as_tensor(ctxs, dtype=_t.long, device=dev)  # тензор контекстов
+                try:  # вычисление логитов может бросить ошибку
+                    pr = model.logits(x).argmax(dim=1).tolist()  # предсказания по строкам батча
+                except Exception:  # сбой батча — поштучно, как прежде
+                    pr = []  # накопить поштучно
+                    for p in chunk:  # по позициям батча
+                        try:  # поштучный вызов
+                            one = _t.as_tensor([idx[p:p + u.k].tolist()], dtype=_t.long, device=dev)  # контекст (1, k)
+                            pr.append(int(model.logits(one)[0].argmax()))  # предсказание
+                        except Exception:  # ошибка вычисления
+                            pr.append(-1)  # пропуск позиции
+                out.extend(int(v) for v in pr)  # добавить ответы батча
+        return out  # предсказания по pos_list
+    step = max(1, n // 512)  # шаг выборки: работа ограничена примерно 512 позициями
+    pos1 = list(range(0, n, step))  # позиции выборки первого прохода
+    pred1 = _predict(pos1)  # предсказания батчами
+    for i, pred in zip(pos1, pred1):  # по выборке позиций i = 0, step, 2·step, ...
+        if pred < 0:  # вычисление не удалось
+            continue  # пропустить позицию
+        ctx = idx[i:i + u.k]  # контекст: срез idx[i .. i+k−1]
+        nxt = int(idx[i + u.k])  # настоящий следующий байт nxt = idx[i + k]
+        if pred != nxt:  # модель ошиблась
+            misses_x.append(int(ctx[-1]))  # пара (последний байт контекста, nxt)
+            misses_y.append(nxt)  # выход nxt
+            if len(ctx) >= 2:  # в контексте есть предпоследний байт
+                misses_x.append(int(ctx[-2]))  # пара (предпоследний байт контекста, nxt)
                 misses_y.append(nxt)  # выход nxt
-                if len(ctx) >= 2:  # в контексте есть предпоследний байт
-                    misses_x.append(int(ctx[-2]))  # пара (предпоследний байт контекста, nxt)
-                    misses_y.append(nxt)  # выход nxt
     # Каналу многих байтов нужен НЕпрореженный поток: арифметический шаг (n // 512)
     # разрушает периодичность выравнивания записей, на которую опирается проверка
-    # по слоям сдвига. Второй, последовательный проход, до 2000 ошибок.
-    multi_pos: list[int] = []  # позиции ошибок в потоке
+    # по слоям сдвига. Второй, последовательный проход до 2000 ошибок — тоже батчами.
     step2 = 1  # шаг второго прохода — каждая позиция
     count2 = 0  # число найденных ошибок
-    for i in range(0, n, step2):  # по всем позициям подряд
-        if count2 >= 2000:  # лимит ошибок достигнут
-            break  # прекратить проход
-        ctx = idx[i:i + u.k]  # контекст: срез idx[i .. i+k−1]
-        nxt = int(idx[i + u.k])  # настоящий следующий байт
-        x = _t.as_tensor([ctx.tolist()], dtype=_t.long, device=dev)  # контекст как целочисленный тензор (1, k)
-        try:  # вычисление логитов может бросить ошибку
-            logits = model.logits(x)[0]  # логиты для контекста
-            pred = int(logits.argmax())  # предсказание по наибольшему логиту
-        except Exception:  # ошибка вычисления
-            continue  # пропустить позицию
-        if pred != nxt:  # модель ошиблась
-            multi_ctx.append(tuple(int(b) for b in ctx[-4:]))  # характеристика: последние 4 байта контекста
-            multi_full_ctx.append(tuple(int(b) for b in ctx))  # полный контекст
-            multi_y.append(nxt)  # настоящий следующий байт
-            multi_pos.append(i)            # настоящая позиция в потоке
-            count2 += 1  # ошибок: count2 + 1
+    i0 = 0  # текущая позиция второго прохода
+    while i0 < n and count2 < 2000:  # по всем позициям подряд, пока не набрано 2000 ошибок
+        b = min(_B, n - i0)  # число позиций батча
+        pos_b = list(range(i0, i0 + b))  # позиции батча
+        pred_b = _predict(pos_b)  # предсказания батча
+        for j, p in enumerate(pos_b):  # по позициям батча
+            if count2 >= 2000:  # лимит ошибок достигнут
+                break  # прекратить проход
+            if pred_b[j] < 0:  # вычисление не удалось
+                continue  # пропустить позицию
+            nxt = int(idx[p + u.k])  # настоящий следующий байт
+            if pred_b[j] != nxt:  # модель ошиблась
+                ctx = idx[p:p + u.k]  # контекст: срез idx[p .. p+k−1]
+                multi_ctx.append(tuple(int(bb) for bb in ctx[-4:]))  # характеристика: последние 4 байта контекста
+                multi_full_ctx.append(tuple(int(bb) for bb in ctx))  # полный контекст
+                multi_y.append(nxt)  # настоящий следующий байт
+                multi_pos.append(p)  # настоящая позиция в потоке
+                count2 += 1  # ошибок: count2 + 1
+        i0 += b  # следующая позиция
     return misses_x, misses_y, multi_ctx, multi_y, multi_full_ctx, multi_pos  # шесть списков
-
 
 def ingest_symbolic(u, source: str, data: bytes,  # модель, имя домена, байты
                     gap_buffer: GapBuffer | None = None) -> PipelineResult:  # буфер пробелов
