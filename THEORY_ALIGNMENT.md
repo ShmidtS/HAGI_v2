@@ -621,7 +621,7 @@
 | TO-CODE 20f Taylor-2 p₂(s) | `hagi/models/optimal_lm.py::muon_orth` | muon_orth нормирует по Фробениусу; s_max-нормировки нет; A/B на обучении не делался |
 | 20be/20bf раскладки ремонта sqrt и wf | `hagi/selfdev/unified.py::Unified.REPAIR_SHARE` (wf) | Раскладки sqrt и wf на 4 доменах дают одинаковый исход; дефолт wf |
 | Рост 3 → 4 блоков | `hagi/selfdev/unified.py::Unified.GROW_BLOCKS` (0) | Потолка блоков нет; максимум blocks в книге 11 |
-| Окупаемость роста параметров (potential_reject_no_certificate) | `hagi/selfdev/unified.py::Unified._maybe_grow` | На живой книге роста параметров нет: 226 приёмов при params = 22 250, widen_tried 0 |
+| Окупаемость роста параметров (potential_reject_no_certificate) | `hagi/selfdev/unified.py::Unified._maybe_grow` | На живой книге рост параметров был: widen прошёл 24 → 304 (35 шагов), params 22 250 → 973 130; попытки 304 → 312 (13) откачены; widen срабатывает при rho_free < WIDEN_RHO = 0.25 и требует rho после ≥ WIDEN_MIN_RHO = 0.025, иначе откат |
 | §3.9 certified step (ре-верификация) | `hagi/models/optimal_lm.py::certified_step` | «CE 5.52 → 4.66, cert 0.43» в книге не воспроизводится; поля cert нет |
 | Venn 64/64 и Venn AND-mask (ре-верификация) | `hagi/core/synthesis/venv_anf.py` | счётчиков Venn в книге нет и поля «Venn AND-mask 64/64» тоже нет, поэтому обе заявленные величины не воспроизводятся, а якорь на venv_anf устарел; сама логическая часть в коде есть, но к живой книге отношения не имеет |
 | ANF 98/98 (ре-верификация) | `hagi/data/skill_engine.py::ProofCarryingANFLearner` | теста на 98 случаев и поля в книге нет, поэтому заявленное «ANF 98/98» не воспроизводится; сам обучатель полиномов Жегалкина в коде есть, но к живому циклу сжатия отношения не имеет |
