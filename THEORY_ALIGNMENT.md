@@ -903,7 +903,7 @@
 | RationalSoftmax Bernoulli mono | Bernoulli-монотонность рационального softmax, вызовов вне модуля нет; живые гейты по радиусу EB |
 | NegativeTransfer (sufficient gate) | Тёплый старт адаптера выключен (ADAPTER_WARM_START = 0, среда HAGI_ADAPTER_WARM); объекта переноса на живом пути нет |
 | Hagi/Theory/MergeQuant.lean nonlinear_merge_bound (остаток линеаризации в mid) | Носителя нет (nonlinear_merge_bound: 0 вхождений); нелинейного слияния моделей на живом пути нет |
-| ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1) | Кодек сжатия (range coder), не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 не проверяется |
+| ArchiverCodeLength.lean (H(p) ≤ E кбит ≤ CE_bits + 1); Hagi/Information/IntervalCode.lean: exists_dyadic_in_interval, interval_code_bits — двоичная точка k/2^n внутри интервала [lo, lo+w) range coder | Кодек сжатия (range coder), не обучение; неравенство H(p) ≤ E ≤ CE_bits + 1 не проверяется |
 | TO-CODE 18a B_eff ≈ B(1+μ)/(1−μ) | B_eff ≈ B(1+μ)/(1−μ) — диагностика beff_mom; применения B_eff к шагу нет |
 | TO-CODE 17s BitAlloc после Fisher-эквализации | BitAlloc после Fisher-эквализации — вне живого пути |
 | TO-CODE 17w(1) importance по входным активациям | Носителя нет (_quantize_rows, importance: 0 вхождений); важности по входным активациям нет |
