@@ -1017,7 +1017,7 @@
 | Capacity GainRecoverability | Capacity GainRecoverability (recoverable_avg ≥ E/N) |
 | Capacity repRate trichotomy | Носителя нет (repRate: 0 вхождений); trichotomy repRate — числа суть число примеров |
 | FannesPinsker Pinsker KL ≥ 2t² | Pinsker KL ≥ 2t² — неравенство; KL на живом пути не вычисляется |
-| Hagi/Probability/PinskerTV.lean — Pinsker TV-граница: pinsker_sqrt_kl, pinsker4_fin, gen_pair_bound, cmi_iteration, tv_dual_abs, tv_le_pos_part_kl, bhattacharyya_cauchy, one_minus_bc_le_half_kl, neg_log_bc_le_half_kl, tv_le_sqrt_one_minus_exp, kl_joint_convex, kl_variational_lower, pac_chernoff_events | Носителя нет (pinsker_sqrt_kl: 0 вхождений); KL и полная вариация на живом пути не вычисляются |
+| Hagi/Probability/FannesPinsker.lean — Pinsker TV-граница: pinsker_sqrt_kl, pinsker4_fin, gen_pair_bound, cmi_iteration, tv_dual_abs, tv_le_pos_part_kl, bhattacharyya_cauchy, one_minus_bc_le_half_kl, neg_log_bc_le_half_kl, tv_le_sqrt_one_minus_exp, kl_joint_convex, kl_variational_lower, pac_chernoff_events | Носителя нет (pinsker_sqrt_kl: 0 вхождений); KL и полная вариация на живом пути не вычисляются |
 | FannesPinsker shannon_le_log_card | Носителя нет (shannon_le_log_card: 0 вхождений); H ≤ log\|S\| |
 | FannesPinsker mix_entropy_lower | Носителя нет (mix_entropy_lower: 0 вхождений); вогнутость энтропии |
 | Azuma adaptive_success | Носителя нет (adaptive_success_azuma: 0 вхождений); в коде _cp_lower_success (Clopper–Pearson, не Азума) |
@@ -1182,7 +1182,7 @@
 | Ensemble/MergeIdentity geometric_mean_logit_mean | Носителя нет (geometric_mean_logit_mean: 0 вхождений); softmax среднего логитов = геометрическое среднее (Δ 0.00) |
 | Unified/SignDescent sgn1_mul_self, sgn1_sq | Носителя нет (sgn1_mul_self, sgn1_sq: 0 вхождений); sgn(x)² = 1: 20000/20000 |
 | FactorRank rank_le_nonnegRank | Rank ≤ nn-rank: 200/200 случайных 0/1-матриц 6×8 |
-| Probability/FannesPinsker fannes_unconditional | Носителя нет (fannes_unconditional: 0 вхождений); Pinsker KL ≥ ½‖p − q‖₁²: 300/300 |
+| Hagi/Unified/FannesComplete.lean — fanes_unconditional, shannon_eq_entDef, fanes_entDef, nernst_fannes, gibbs_nernst, mix_entropy_upper, mix_entropy_lower, zs_kl, nml_mul, xlogx_superadd, mix_point, dirac_sum, shannon_dirac_zero, tvHalf_dirac_eq | Носителя нет (fanes_unconditional: 0 вхождений); Pinsker KL ≥ ½‖p − q‖₁²: 300/300 |
 | Momentum momentumRate_char | ρ² − qρ − β = 0 при q = 0.5, β = 0.25: корень ρ = 0.8090, невязка 0.0 |
 | FreeEnergy free_energy_gap | Носителя нет (free_energy_gap: 0 вхождений); F = E − T·S = −T·ln Z: разность 0.0 |
 | token_kl_decomposition | Носителя нет (token_kl_decomposition: 0 вхождений); chain-rule additivity |
