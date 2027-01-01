@@ -1754,3 +1754,17 @@ def test_bypass_only_last_matches_full_mode():
     assert float(full.abs().max()) > 0.0  # прибавка есть (иначе сравнение пустое)
     assert _t.equal(full, last)  # побитно тот же результат
     assert getattr(m, "_bypass_last", 0) == 1  # словарь ответил на последней позиции
+
+
+def test_tail_mean_only_when_tail_gate_enabled():
+    """Замер _tail_mean в приёме — только при включённом гейте средней CE хвостов.
+
+    Допуск TAIL_MEAN_SLACK по умолчанию inf (гейт выключен), а замер всё равно шёл:
+    _tail_mean = 16.3 с на живой книге (48k окон), дважды на приём — 32 с впустую."""
+    import math as _m  # проверка конечности допуска
+    import inspect as _i  # исходник ingest
+    assert not _m.isfinite(U.TAIL_MEAN_SLACK)  # допуск inf по умолчанию: гейт выключен
+    src = _i.getsource(Unified.ingest)  # текст приёма
+    calls = [l for l in src.splitlines() if "self._tail_mean()" in l]  # все вызовы замера в приёме
+    assert len(calls) >= 2  # замер «до» и «после» — оба в приёме (иначе проверка вырождена)
+    assert sum("math.isfinite(TAIL_MEAN_SLACK)" in l for l in calls) >= 2  # оба под условием конечного допуска

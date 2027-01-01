@@ -677,7 +677,7 @@ class Unified:
         old_trunk_pre = self._trunk_only_ce(exclude=source)  # CE ствола БЕЗ словаря (bypass off) до обучения: KL(p‖q_trunk) отдельно от совместной модели (TO-CODE 50: trunk_vs_cache_not_implied — совместный гейт не видит недоученный ствол)
         _lv = getattr(self, "_last_vec", None); self._last_vec = None  # одноразовый кэш вектора того же замера (предложение модели: reuse_vector)
         _pre_names, _pre_vec = ((list(getattr(self, "_vec_names", [])), _lv[2]) if (_lv is not None and _lv[0] == source) else (None, None))  # вектор CE старых доменов до обучения (тот же проход; при подмене в тестах — None, как прежде)
-        tail_mean_pre = self._tail_mean()  # средняя CE на хвостах всех доменов до обучения
+        tail_mean_pre = (self._tail_mean() if math.isfinite(TAIL_MEAN_SLACK) else None)  # средняя CE на хвостах всех доменов до обучения (гейт выключен при допуске inf — замер не нужен)
         new_ce_before = self._tail_ce(data)  # CE на хвосте НОВЫХ данных до обучения: мера переноса (знает ли модель уже что-то о новом домене)
         if new_ce_before is not None and new_ce_before >= 5.3 and epochs > 2:  # домен непредсказуем (CE у ln 256 = 5.55: печатный, но случайный — хеши/base64): полное обучение (~7 мин) заведомо кончается откатом (ns_0488–ns_0497: ROLLBACK x10, worst 1.7–2.8)
             epochs = 2  # короткий приём: гейт по старым доменам и хвостам решает как прежде
@@ -865,7 +865,7 @@ class Unified:
         # не ухудшилась. Прежний гейт смотрел лишь на старые домены и допускал рост до 25%;
         # замер на книге из 4 доменов: при повторных приёмах хвосты отдельных доменов
         # гуляли на +-0.1..0.26 (1.56 -> 1.85 на трудном домене), среднее 0.768 -> 0.896.
-        tail_mean_post = self._tail_mean()  # средняя CE на хвостах после обучения и ремонта
+        tail_mean_post = (self._tail_mean() if math.isfinite(TAIL_MEAN_SLACK) else None)  # средняя CE на хвостах после обучения и ремонта (гейт выключен при допуске inf — замер не нужен)
         tail_gate = bool(  # откат нужен, если ...
             tail_mean_pre is not None and tail_mean_post is not None  # ... оба средних измерены ...
             and tail_mean_post > tail_mean_pre + TAIL_MEAN_SLACK  # ... и среднее выросло больше допуска
