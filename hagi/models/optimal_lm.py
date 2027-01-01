@@ -2480,24 +2480,24 @@ _BENNETT_DELTA = float(os.environ.get("HAGI_BENNETT_DELTA", "0.1"))  # запа�
 _STEP_EXTEND = int(os.environ.get("HAGI_STEP_EXTEND", "0"))  # пробное удлинение шага правее η_cert (noisy_armijo_accept, TO-CODE 21u): 0 — выключено, 1 — пробовать α из {3, 2}; по умолчанию выключено — A/B на обучении обязателен
 _STEP_EXTEND_C = float(os.environ.get("HAGI_STEP_EXTEND_C", "0.25"))  # параметр достаточного убывания c: удлинение принято, если доказанное убывание D̂ − r ≥ c·α·η₀·Σ‖D‖²·B⁻¹
 _STEP_EXTEND_CLIP = float(os.environ.get("HAGI_STEP_EXTEND_CLIP", "1.0"))  # клип разностей потерь по образцам (нат), как WORST_CLIP у гейта
-def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float) -> float:
+def bennett_mix_gprime(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float, x_c: float = 0.0, x_r: float = 0.0) -> float:
     """Производная мажоранты Bennett-mix g(η) = Σ_b min(f_b(η), h_b(η)) + 2η²ρD², где f_b = −ηA_b + Var_b/M_b²·(e^{ηM}−1−ηM),
     h_b = −ηA_b + η²R²/8B (TO-CODE 16j, min_deriv_ne_min_derivs_at): (min f h)' = производная той ветви, что меньше
     ПО ЗНАЧЕНИЮ (min f' h' давал корень правее argmin)."""
     eM1 = t.exp(eta * M)  # e^{ηM} по образцам
     fb = -eta * a_pos + (var / M ** 2) * (eM1 - 1.0 - t.log(eM1)); hb = -eta * a_pos + eta * eta * R2_sum / 8.0 / B  # значения веток
     db = t.where(fb <= hb, (var / M) * (eM1 - 1.0), eta * R2_sum / 4.0 / B)  # производная меньшей ветви
-    return float((-a_pos + db).sum() + eta * 4.0 * rho * D_sq)  # Σ_b(−A_b + ветвь) + 4ηρD²
+    return float((-a_pos + db).sum() + eta * 4.0 * rho * D_sq + 3.0 * eta * eta * x_c + 4.0 * eta * eta * eta * x_r)  # Σ_b(−A_b + ветвь) + 4ηρD² + производные η³C3 и η⁴C4
 
 
 
-def bennett_mix_g(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float) -> float:
+def bennett_mix_g(eta: float, a_pos: "t.Tensor", var: "t.Tensor", M: "t.Tensor", R2_sum: float, B: int, rho: float, D_sq: float, x_c: float = 0.0, x_r: float = 0.0) -> float:
     """Значение мажоранты Bennett-mix g(η) = Σ_b min(f_b(η), h_b(η)) + 2η²ρD² (TO-CODE 16j, 21v):
     f_b = −ηA_b + Var_b/M_b²·(e^{ηM}−1−ηM), h_b = −ηA_b + η²R²/8B. Нужно для сетки: минимум g
     может достигаться в двух точках (MixMajorantTwoMinima), поэтому аргмин ищется по ЗНАЧЕНИЮ."""
     eM1 = t.exp(eta * M)  # e^{ηM} по образцам
     fb = -eta * a_pos + (var / M ** 2) * (eM1 - 1.0 - t.log(eM1)); hb = -eta * a_pos + eta * eta * R2_sum / 8.0 / B  # значения веток
-    return float(t.minimum(fb, hb).sum() + 2.0 * eta * eta * rho * D_sq)  # сумма меньших ветвей + якорный член
+    return float(t.minimum(fb, hb).sum() + 2.0 * eta * eta * rho * D_sq + eta ** 3 * x_c + eta ** 4 * x_r)  # сумма меньших ветвей + якорный член + перекрёстный и остаточный члены
 
 
 def _terms(capture: dict | None) -> dict | None:  # словарь диагностических слагаемых остатка, только при явном запросе (TO-CODE 21zt)
@@ -2587,7 +2587,16 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
         # Если η_cert < η₀ — шаг переставляется на η_cert (клип, как η* → η_root в Bennett).
         _rem = lg1 - lg0 - eta * JD  # остаток логитов вдоль луча в точке η₀, (B, V)
         rho, rho_centered = _cert_rho(lg1, lg0, float(eta), JD, y, D_sq)  # ρ(η₀): остаток логитов в точке η₀
-        C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; A_pos = -a_sum  # при _CERT_RHO_POINTWISE rho — сумма по образцам Σ_b ρ_b (batch_line_majorize_remainder_endpoint_pointwise: остаток Σ_b R_b²/8 + 2·Σ_b ρ_b·‖d‖²; прежний максимум без множителя B уводил край η_cert вправо); C и A: теорема даёт R²/8 + ρ_c·‖d‖²; прежняя (двусторонняя) форма — R²/8 + 2ρ‖d‖²
+        # Перекрёстный и остаточный члены диапазонной мажоранты при остатке |rem| ≤ ρ_b·η²·D:
+        # (ηR_b + 2ρ_b·η²D)²/8 = η²R_b²/8 + η³R_bρ_bD/2 + (ρ_b η²D)²/2 — член 2ρD·η² их не покрывает
+        # при ηR ≥ 4 (range_majorant_cross_term, majorant_rho_term_insufficient). η ≤ η₀ ⇒ берём
+        # оценку η₀ сверху: η²C ≥ η²R²/8 + 2ρη²D + η³C3 + η⁴C4 для всех η ≤ η₀.
+        _x_c = _x_r = 0.0  # перекрёстный (η³) и остаточный (η⁴) члены — при двусторонней pointwise-форме
+        if _CERT_RHO_POINTWISE and not rho_centered:  # по образцам, как rho = Σ_b ρ_b
+            _rb = _rem.abs().amax(dim=1) / max(1e-30, eta * eta * D_sq)  # ρ_b по образцам
+            _x_c = eta0 * float((R_b * _rb).sum()) * D_sq / 2.0  # перекрёстный член: η₀·Σ_b R_b ρ_b D/2
+            _x_r = eta0 * eta0 * float((_rb * _rb).sum()) * D_sq * D_sq / 2.0  # остаточный член: η₀²·Σ_b ρ_b² D²/2
+        C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq + _x_c + _x_r; A_pos = -a_sum  # при _CERT_RHO_POINTWISE rho — сумма по образцам Σ_b ρ_b (batch_line_majorize_remainder_endpoint_pointwise: остаток Σ_b R_b²/8 + 2·Σ_b ρ_b·‖d‖²; прежний максимум без множителя B уводил край η_cert вправо); C и A: теорема даёт R²/8 + ρ_c·‖d‖²; прежняя (двусторонняя) форма — R²/8 + 2ρ‖d‖²
         _okC = cert_check(C > 0, "certified_step.C_pos", f"C={C}")  # посылка A²/(4C): C > 0 (иначе HOLD: шаг по прежней эвристике)
         eta_cert = A_pos / (2.0 * C) if _okC else eta; gain_cert = A_pos * A_pos / (4.0 * C) / B if _okC else 0.0  # argmin параболы −ηA + η²C: η = A/(2C), убывание A²/(4C) (при ρ = 0 совпадает с η₀); на образец
         if eta_cert < eta:  # нелинейный остаток требует более короткого шага
@@ -2610,8 +2619,9 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             _M_hat = _second_deriv_bound(_f_ray, lg0, JD, float(eta_cert), D_sq)  # M̂ на [0, η_cert] (исходный отрезок)  # M̂: sup второй разности / ‖D‖² на [0, η_cert]
             _rho_eff = max(rho, float(_rho_c), 1.25 * float(_M_hat))  # 1.25·M̂: вторая разность оценивает g″ в середине шага, а супремум — у края слоя; для степенных слоёв g″ ∝ η^{−α}, α ≤ ½, множитель ≈ 2.4 к M̂/2 — покрыт с запасом (при α → 1 нужна априорная M)
             if _rho_eff > rho:  # остаток на отрезке больше измеренного в η₀
+                _kx = float(_rho_eff) / max(1e-30, rho); _x_c *= _kx; _x_r *= _kx * _kx  # масштаб ρ_b по ρ_eff/ρ₀
                 rho = float(_rho_eff)  # эффективная граница остатка
-                C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq; eta_cert2 = A_pos / (2.0 * C)  # пересчёт C и η_cert
+                C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq + _x_c + _x_r; eta_cert2 = A_pos / (2.0 * C)  # пересчёт C и η_cert
                 gain_cert = A_pos * A_pos / (4.0 * C) / B; eta_cert = float(eta_cert2)  # обещанное убывание — по НОВОЙ параболе (прежде оставалось от старой C: обещание завышалось, фактическое убывание < обещанного)
                 if 0.0 < eta_cert2 < eta:  # шаг укорачивается: [0, η_cert2] ⊂ [0, η_cert], где ρ_eff доказана
                     for p_, d_ in zip(params, D): p_.add_(d_, alpha=eta_cert2 - eta)  # переставить на η_cert2
@@ -2626,7 +2636,7 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
             # брала t.outer(_grid, _a_pos_b) СО ЗНАКОМ «+» — мажоранта была ≥ 0 всегда ⇒ HOLD majorant_nonneg на каждом шаге (рост блоков не делал ни шага: ce_after == ce_before в книге). Обе ветки производной строго возрастают и
             # пересекаются один раз ⇒ g' строго монотонна; корень ищется только при смене знака на скобке [0, η_cert], |ξ̂ − η*| ≤ η_cert/2^30
             def _gprime(_e: float) -> float:  # производная мажоранты в точке η = e
-                return bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq)  # модульная функция (тест)
+                return bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq, _x_c, _x_r)  # модульная функция (тест)
 
             _hi = float(eta_cert); _lo = 0.0  # скобка [0, η_cert]
             if _gprime(0.0) >= 0.0:  # мажоранта не убывает в нуле — минимум в η = 0, спуск не сертифицирован
@@ -2649,7 +2659,7 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                 # затем меньшее из (значение в найденной точке, значение в лучшем узле) — grid_value_guarantee: результат
                 # не хуже любого узла сетки; grid_exact_on_node: если глобальный минимум лежит на узле — он точный.
                 _grid = t.linspace(0.0, float(eta_cert), _GRID_K).tolist()  # узлы сетки на [0, η_cert]
-                _vals = [bennett_mix_g(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) for _e in _grid]  # значения g в узлах
+                _vals = [bennett_mix_g(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq, _x_c, _x_r) for _e in _grid]  # значения g в узлах
                 _i = min(range(_GRID_K), key=lambda q: _vals[q])  # лучший узел
                 _gl, _gr = _grid[max(0, _i - 1)], _grid[min(_GRID_K - 1, _i + 1)]  # соседняя ячейка
                 _cand = _grid[_i]  # кандидат — лучший узел
@@ -2660,13 +2670,13 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                         if _gprime(_mid) < 0.0: _l2 = _mid  # ещё убывает — корень правее
                         else: _r2 = _mid  # уже растёт — корень левее
                     _cand = _r2  # корень в ячейке
-                _eta_b = _cand if bennett_mix_g(_cand, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) <= _vals[_i] else _grid[_i]  # меньшее из значений (шаг 3)
+                _eta_b = _cand if bennett_mix_g(_cand, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq, _x_c, _x_r) <= _vals[_i] else _grid[_i]  # меньшее из значений (шаг 3)
                 # Третий кандидат — явный минимум квадратичной ветви η_Q = A/(2Q), Q = R²/8 + k·ρ·‖D‖² (MixMajorantTwoMinima.two_branch_min):
                 # argmin из двух кандидатов (локальный спуск, η_Q) не хуже g(η) для любого η БЕЗ посылки унимодальности — сетка остаётся приближением общего h
-                _Q = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq  # коэффициент квадратичной ветви
+                _Q = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * rho * D_sq + _x_c + _x_r  # коэффициент квадратичной ветви (+ перекрёстный и остаточный члены)
                 _eta_Q = A_pos / (2.0 * _Q) if _Q > 0.0 else 0.0  # явный минимум квадратичной ветви
                 _eta_Q = min(_eta_Q, float(eta_cert))  # не правее сертифицированного края
-                if bennett_mix_g(_eta_Q, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq) < bennett_mix_g(_eta_b, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq): _eta_b = _eta_Q  # меньшее из значений
+                if bennett_mix_g(_eta_Q, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq, _x_c, _x_r) < bennett_mix_g(_eta_b, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq, _x_c, _x_r): _eta_b = _eta_Q  # меньшее из значений
             if _eta_b is None:  # мажоранта неотрицательна — спуск не сертифицирован (StepProtocol.no_zero_drop_cert): шага нет
                 for p_, d_ in zip(params, D): p_.add_(d_, alpha=-eta)  # вернуть параметры
                 return dict(none, hold="majorant_nonneg")  # HOLD без шага
@@ -2691,10 +2701,11 @@ def certified_step(model, logits_fn, params: list[t.Tensor], X: t.Tensor, y: t.T
                         cert_check(not _rho_nonmono, "certified_step.rho_nonmonotone", f"rho0={rho:.4g} rho_mid={_rho_mid:.4g} rho_end={_rho_end:.4g} eta={eta:.4g} eta0={eta0:.4g}")  # посылка монотонности ρ на отрезке шага
                 _rho_new = max(rho, _rho_mid)  # допуск по наибольшей ρ на отрезке
                 if _rho_new > rho * (1.0 + 1e-6):  # остаток на отрезке больше измеренного в η₀ — мажоранта с прежней ρ недействительна
-                    C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * _rho_new * D_sq; rho = _rho_new; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
+                    _kx = _rho_new / max(1e-30, rho); _x_c *= _kx; _x_r *= _kx * _kx  # масштаб ρ_b по _rho_new/ρ₀
+                    C = R2_sum / 8.0 + (1.0 if rho_centered else 2.0) * _rho_new * D_sq + _x_c + _x_r; rho = _rho_new; _okC = cert_check(C > 0, "certified_step.C_pos_recheck", f"C={C}")  # допуск положителен
                     # шаг — аргмин min-мажоранты с НОВОЙ ρ (не параболы: её аргмин длиннее и гарантии не даёт); убывание гарантировано
                     # только левее аргмина (g(η) ≤ g(argmin) < 0), поэтому шаг принимается равным min(фактический, аргмин)
-                    _gp = lambda _e: bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq)  # производная мажоранты с новой ρ
+                    _gp = lambda _e: bennett_mix_gprime(_e, _a_pos_b, _var, _M, R2_sum, B, rho, D_sq, _x_c, _x_r)  # производная мажоранты с новой ρ
                     _lo, _hi = 0.0, max(eta_cert, eta)  # скобка содержит прежний аргмин и фактический шаг
                     if _gp(0.0) < 0.0 and _okC:  # в нуле мажоранта убывает — аргмин существует
                         if _gp(_hi) <= 0.0:  # на правом краю ещё убывает — аргмин правее: расширить

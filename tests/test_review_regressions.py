@@ -1598,3 +1598,23 @@ def test_sem_probs_zero_pads_old_keys_after_width_growth():  # тест: лен�
     q = pr._sem_probs()  # голос соседей: без паддинга M @ hn упал бы по форме
     assert pr.sem_M.shape == (20, 24)  # столбцы дополнены нулями до новой ширины
     assert q is not None  # голос посчитан
+
+def test_range_majorant_cross_term_in_certified_step():  # тест: перекрёстный и остаточный члены мажоранты certified_step
+    """Мажоранта certified_step дополнена перекрёстным и остаточным членами диапазонной ветви.  # пояснение
+
+    Теоремы range_majorant_cross_term / majorant_rho_term_insufficient: при ηR ≥ 4 член 2ρDη²
+    не покрывает (ηR + 2ρη²D)²/8 = η²R²/8 + η³RρD/2 + (ρη²D)²/2; bennett-функции несут
+    η³x_c + η⁴x_r в значении и 3η²x_c + 4η³x_r в производной."""  # что проверяем
+    import torch as t  # тензоры
+    from hagi.models import optimal_lm as olm  # функции мажоранты
+    a_pos = t.zeros(2); var = t.zeros(2); M = t.ones(2)  # нулевые ветки: остаётся только якорь и добавка
+    g0 = olm.bennett_mix_g(0.1, a_pos, var, M, 1.0, 2, 0.5, 1.0)  # значение без перекрёстного и остаточного членов
+    g1 = olm.bennett_mix_g(0.1, a_pos, var, M, 1.0, 2, 0.5, 1.0, x_c=2.0, x_r=3.0)  # значение с ними
+    assert abs((g1 - g0) - (0.1 ** 3 * 2.0 + 0.1 ** 4 * 3.0)) < 1e-6  # добавка η³x_c + η⁴x_r (float32 якоря даёт ~2e-10)
+    gp0 = olm.bennett_mix_gprime(0.1, a_pos, var, M, 1.0, 2, 0.5, 1.0)  # производная без добавки
+    gp1 = olm.bennett_mix_gprime(0.1, a_pos, var, M, 1.0, 2, 0.5, 1.0, x_c=2.0, x_r=3.0)  # производная с добавкой
+    assert abs((gp1 - gp0) - (3.0 * 0.1 ** 2 * 2.0 + 4.0 * 0.1 ** 3 * 3.0)) < 1e-6  # добавка 3η²x_c + 4η³x_r (float32 якоря)
+    R, rho, eta, D = 10.0, 1.0, 0.5, 1.0  # ηR = 5 ≥ 4 — условие теоремы
+    old = eta ** 2 * R ** 2 / 8.0 + 2.0 * rho * D * eta ** 2  # прежняя (заниженная) граница
+    full = (eta * R + 2.0 * rho * eta ** 2 * D) ** 2 / 8.0  # точная диапазонная мажоранта
+    assert full >= old  # при ηR ≥ 4 точная граница не меньше прежней

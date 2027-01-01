@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (548)
+## в коде (549)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -145,7 +145,8 @@
 | softmaxCE_range_majorant, batch_mix_descent | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::h_b` | H_b = η²R_b²/(8B); gain_cert = A_pos²/(4C)/B |
 | bennettMix_argmin_any, bennettMix_descent_bound | `hagi/models/optimal_lm.py::certified_step` | Берётся меньший шаг (1 − δ)·min(η_cert, η_b), а не аргмин по значению |
 | finite_var_le_range (Поповицу), second_deriv_majorant | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::R_b`, `hagi/models/optimal_lm.py::h_b` | Var_q(JD) ≤ R_b²/4 |
-| softmaxCE_perturb_le, remainder_bound_of_deriv2 | `hagi/models/optimal_lm.py::certified_step` | C = R²/8 + 2ρD²; добавки ε²/2 нет |
+| softmaxCE_perturb_le, remainder_bound_of_deriv2 | `hagi/models/optimal_lm.py::certified_step` | C = R2_sum/8 + 2ρD + η₀·Σ_b R_bρ_bD/2 + η₀²·Σ_bρ_b²D²/2 (η ≤ η₀, pointwise, не centered): перекрёстный η³RρD/2 и остаточный (ρη²D)²/2 = ε²/2 члены внесены |
+| range_majorant_cross_term / majorant_rho_term_insufficient: перекрёстный η³RρD/2 и остаточный (ρη²D)²/2 члены диапазонной мажоранты (при ηR ≥ 4 член 2ρDη² их не покрывает) | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::bennett_mix_g`, `hagi/models/optimal_lm.py::bennett_mix_gprime` | C = R2_sum/8 + 2ρD + _x_c + _x_r, _x_c = η₀·Σ_b R_bρ_bD/2, _x_r = η₀²·Σ_bρ_b²D²/2 (η ≤ η₀); bennett_mix_g/gprime несут η³x_c + η⁴x_r и 3η²x_c + 4η³x_r; при пересчёте ρ масштабируются k и k² |
 | Кусочная выпуклость min-мажоранты | `hagi/models/optimal_lm.py::certified_step` | Невыпуклость только в точке склейки |
 | certified_step_potential, certified_loop_potential | `hagi/models/optimal_lm.py::certified_step`, `hagi/selfdev/unified.py::Unified._maybe_grow` | Γ = gain, λ·ΔC = mem_cost |
 | loop_potential_mono, rollback_restores | `hagi/selfdev/unified.py::incumbent_state`, `hagi/selfdev/unified.py::Unified._restore_blocks`, `hagi/models/optimal_lm.py::bypass_rollback`, `hagi/selfdev/unified.py::_widen_undo` | Восстановление по состоянию следующих шагов; служебные записи книги не восстанавливаются |
@@ -173,7 +174,7 @@
 | BatchCEBudgetGuard batchCEObjective_nonneg | `hagi/models/optimal_lm.py::certified_step` | Шаг сертифицирован по убыванию CE на образец (η_cert = A/(2C)); откат — по наихудшему старому домену с допуском WORST_TOL_ROLLBACK |
 | BatchRangeBF16Cert certified drop 2A²/R'² | `hagi/models/optimal_lm.py::certified_step`, `hagi/models/optimal_lm.py::LOGIT_CLIP` (30.0), `hagi/models/optimal_lm.py::GROW_EPS` (0.001) | autocast bf16 нет, в стволе счёт float32; объект BF16 — только гард в GPM (bf16_nearest_float). Замер bf16 в обучении (один домен, 4 эпохи): обучение 212 → 195 с, но CE нового 0.3721 против 0.3625, то есть +0.0096 ната — bf16 теряет точность при том же размере модели, поэтому в коде его нет. Решение проверено повторно на текущей книге: обучение при float32 занимает 46 с из 91 с приёма, а GPM_FP16 = 0 остаётся |
 | BudgetedParetoStepCert | `hagi/selfdev/unified.py`, `hagi/core/memory/audit.py::CertStepGen` | Скаляризованный гейт Ψ₅ (lam_r 0.5) и бюджет alpha_rem; CertStepGen вне живого пути |
-| BatchCEAlignmentBudget rangeCurvature | `hagi/models/optimal_lm.py::certified_step` | Кривизна диапазона входит в C = R²/8 + 2ρD² |
+| BatchCEAlignmentBudget rangeCurvature | `hagi/models/optimal_lm.py::certified_step` | Кривизна диапазона входит в C = R2_sum/8 + 2ρD + перекрёстный и остаточный члены (η₀-оценка сверху) |
 | BatchCEBestResidual exists_alignment_le_fixedAlignmentCesaro | `hagi/models/optimal_lm.py::better` | Лучший остаток по holdout выбирает better; приём берёт веса последнего повтора |
 | CE safe-step (CEDescent, CEChain, BatchCEDescent ) | `hagi/models/optimal_lm.py::certified_step` | CEDescent, CEChain, BatchCEDescent — шаг из мажоранты с откатом без убывания |
 | Adaptive step (AdaptiveMajorizer) | `hagi/models/optimal_lm.py::certified_step` | Аргмин мажоранты: бисекция по производной и сетка 16 узлов; _adaptive_step в коде отсутствует (rg: 0) |
@@ -558,7 +559,7 @@
 | Unified/Honest (honest_telescope / measured_honest / telescope_measured) | `hagi/selfdev/unified.py::Unified.ingest` | телескоп Ψ₄ живёт в записи приёма: drop = dE/2 − λ_B·δB, и посылка window_drop_nonneg проверяется cert_check по живым числам (drop ≥ 0 — рост оплачен половиной выигрыша); неравенство шага Ψ₄(s′) + drop ≤ Ψ₄(s) алгебраически тривиально, то есть содержательная часть ровно оконная гипотеза, а не сам телескоп; формы honest_telescope/measured_honest отдельными функциями не заведены |
 | Hagi/Optimization/FiberHessian.lean: fisher_quad_nonneg, corrForm_eq_bugForm_add, corrForm_nonneg, bugForm_neg_witness, bugForm_identical_rows — гессиан CE по масштабам компонент волокна | `hagi/models/optimal_lm.py::_fiber_joint_newton`, `hagi/models/optimal_lm.py::_fiber_corrective` | Гессиан CE по масштабам компонент — сумма попозиционных ковариационных форм Σ_{b,t} Cov_p(z_i, z_j), а не произведение сумм: прежнее ger(Ez, Ez) завышало вычитаемое в B·T раз и не было PSD (контрпример −36/25); путь под флагом HAGI_FIBER_NEWTON (по умолчанию 0) |
 | Hagi/Optimization/OrderDefect.lean: shift_order_diff, shift_order_no_defect_iff, shiftDefect_ker — дефект порядка «проекция и сдвиг» | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/models/optimal_lm.py::HybridMuonAdamW._proj_out` | Проекция последней: delta = upd + wd·W, затем _proj_out(delta) = P(x + t); дефект порядка равен P t − t и при идемпотентном P лежит в ker P; порядки совпадают ⟺ P t = t (сдвиг в образе проекции) |
-## измерено — не принято (166)
+## измерено — не принято (164)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -595,7 +596,6 @@
 | O32-уточнение: сертификат волокна `_gate_fiber` — хвостовой (последние 20 % домена); теория: хвост много хуже CE книги (ns_0228 4.15 против 0.85) | `hagi/selfdev/unified.py::Unified._gate_fiber` | Хвост против тела median +0.03 nat (p90 +0.21), хвост хуже в 13/20; CE книги 1.30 против текущего 3.30 |
 | Переизмерение всех пунктов по HEAD и снимку книги ed04e64aaf20 (18.12): якоря `файл::имя` каждой строки проверены по дереву; числовые характеристики книги | внешний артефакт удалён (facts.json); проверка — scripts/formalization_sync.py, scripts/alignment_table_check.py | Сверка 19.12: 341 якорь — все существуют; 177 констант сверено; книга 1802 домена, живых 692, откатано 1110 |
 | WsrKernel (exp_neg_psiE, wsr_K_identity; TO-CODE 20i закрыт пунктом 21s): ядро exp(λd − ψ_E(λ)d²) вместо exp(λd − λ²d²/2) для бернуллиевских слагаемых | в коде не было (Hagi/… WsrKernel) | Моделирование: медиана остановки 464 против 303 окон при μ₁ 0.05; ложных 0 из 2000 у обоих |
-| majorant_rho_term_insufficient: дополнить C перекрёстным и остаточным членами | обёртка над `hagi/models/optimal_lm.py::certified_step`; код не менялся | Мажоранта сертифицированного шага верна 12/12 при сумме выигрыша 0.45 против фактических 2.21 (в 4.9 раза консервативнее); рост блоков выключен (GROW_FRESH = 0), живой шаг прогрева идёт с CERT_ETA_MULT = 2.0 |
 | step_choice_by_value (шаг — аргмин мажоранты, без обрезки до η_cert) | обёртка над `hagi/models/optimal_lm.py::certified_step`; код не менялся | На 12 шагах выигрыш ×25, но мажоранта занижена на 9 из 12; шаг оставлен не правее η_cert |
 | RoPE-изометрия + premise-форма | вне живого пути: `hagi/models/lm.py::RopeAttentionByteLM` | RoPE вне живого пути: модель архитектуры optimal (блоков 0), RoPE остаётся альтернативой (CE 0.37 против 0.031 у hash-bag на стенде) |
 | Hagi/Budget/AuditBudget.lean: aitken_exact | в коде не было | тождества Эйткена точны на геометрии: (L0·L2 − L1²)/(L0 + L2 − 2·L1) = L* и (L2 − L1)/(L1 − L0) = c проверены численно до 1e−16 на L* = 2.5, d = 3, c = 0.5, и отношение разностей действительно даёт c; предтест согласованности на живой кривой НЕ выполняется: хвостовая CE за приём идёт ступенькой (7.0972, 7.0972, 6.5914, 6.5914), разности 0, 0.5058, 0 — геометрии нет, поэтому экстраполяция Эйткена к нашим кривым неприменима и ранняя остановка по ней не строится |
@@ -637,7 +637,6 @@
 | Ремонт забывания: механизм hurt после отката | `hagi/selfdev/unified.py::Unified.REPAIR_HURT_FRAC` (0.0) | 2725 раундов, ROLLBACK 1445, RETRAIN 1280; поля hurt-accept нет |
 | Равный повтор старых доменов (REPLAY_FRAC·L на все домены) | `hagi/selfdev/unified.py::REPLAY_FRAC` (8.0), `hagi/selfdev/unified.py::REPLAY_UNIT` (2048) | Повтор ограничен len + доля fresh; поля «байт повтора на домен» в книге нет |
 | 20am–20ao сброс GDN-состояния на маскированных шагах | `hagi/models/optimal_lm.py::TRUNK_MASK_K` (4) | Поля в книге нет; TRUNK_MASK_K = 4 — каждый 4-й шаг ствола без словаря; эффект не мерился |
-| range_majorant_cross_term / majorant_rho_term_insufficient (при остатке rem, ‖rem‖ ≤ ρη²D диапазонный член равен η²ΣR²/8 + η³RΣρD/2 + B(ρη²D)²/2; член 2ρD²η² его не покрывает при η·R ≥ 4) | обёртка над `hagi/models/optimal_lm.py::certified_step` | 12 шагов: мажоранта верна 12/12 вместо 11/12, сумма выигрыша 0.45 против 2.21 |
 | rho_finite_points_insufficient (конечный набор точек остатка гарантии не даёт) | в коде не было (second_deriv_bound_on_ray удалена) | любой конечный набор точек не отличает неотрицательную ρ от нуля: ρ(η) = ∏(η − u)² неотрицательна, равна нулю во всех измеренных точках и строго положительна между ними, поэтому добавление точек гарантии не даёт — нужна граница второй производной на всём отрезке; в коде это учтено явно: _second_deriv_bound документирует, что оценка по 8 геометрическим масштабам расширяет эмпирическую посылку, но не заменяет априорную M; на живом пути она не исполняется — носитель certified_step вызывается только в ветви роста блоков, а рост в этой книге даёт SKIP, и замер обучения (3 и 6 эпох, три домена) показал 0 вызовов _second_deriv_bound и 0 мягких нарушений rho_eff_above_eta0 |
 | remainder_bound_of_deriv2_on (остаток ≤ K·η²/2 при границе второй производной на отрезке) | в коде не было (second_deriv_bound_on_ray удалена) | остаток Тейлора ограничен K·η²/2, если \|g″\| ≤ K на всём отрезке [0, η], а не в концах или отдельных точках: ρ = K/(2D) допустима на всём шаге только тогда; замер на 12 шагах подтверждал, что добавление границы не меняет длину шага, и это объяснено — certified_step на живом пути не вызывается (ветвь роста блоков даёт SKIP), поэтому ни M̂, ни пересчёт C = R²/8 + 2ρD² не срабатывают; код при этом содержит правильную форму пересчёта на случай, если ветвь роста оживёт |
 | Learning/ContinualForgetting (constant_tol_unbounded, forgetTolDecay, spent_le_budget; TO-CODE 16p, 21y) | `hagi/selfdev/unified.py::Unified._worst_exceeds`, `hagi/selfdev/unified.py::Unified.WORST_TOL_ROLLBACK` (0.25) | замер 28.12: На 372 доменах с опорой: h медиана +0.0055, p10 −0.062, p90 +0.103, max +0.461 ната — допуск не снижен |
@@ -730,7 +729,7 @@
 
 | P2-89: шаг Хеджа 0.05 устарел для предиктора С моделью | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.__init__` | HEDGE_ETA_MODEL удалён (откат — замер на хвостах был смещён); шаг Хеджа HEDGE_ETA = 0.015 (несмещённые срезы, P2-95) |
 
-## не применимо (623)
+## не применимо (624)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1357,3 +1356,4 @@
 | Hagi/Information/SemCache.lean: cache_breakeven, cache_breakeven_threshold, cache_ttl — bypass-кэш окупается при h·Δ ≥ c (порог hit-rate h* = c/Δ), при убывании CE модели кэш отключается при CE_m ≤ CE_k + c/h (TTL) | Код считает только hit-rate (`_bypass_cache_stat`: попадания, промахи); Δ и цена проверки c не измеряются, порог h* = c/Δ не проверяется |
 | Hagi/Optimization/SpectralCert.lean: sCert (s_cert = ‖XXᵀ‖_F^{1/2}), sCertMin_bound (s_cert = min(1, √(‖X‖₁‖X‖∞), ‖XXᵀ‖_F^{1/2})), weighted_cs, l2_apply_le_holder, frobXXt, normSqXXt, sCert_bound, l2_apply_le_frobXXt, frob_sq_XtX, frobXXt_le_frobSq, dot_mulVec_eq, normSqXXt_nonneg — сертифицированная верхняя граница σ_max(X) ≤ s_cert; frobXXt_le_frobSq: s_cert ≤ ‖X‖_F (строго уточняет при ‖X‖_F > 1) | Носителя нет (sCert: 0 вхождений); оценки σ_max через min(1, √(‖X‖₁‖X‖∞), ‖XXᵀ‖_F^{1/2}) в коде нет (s_max-нормировки нет, TO-CODE 20f) |
 | Hagi/Unified/AdaptiveGate.lean: bypass_gate_iff, gateGain, gateGain_le_positive_part, threshold_set_gain_eq, optimal_gate_gain_nonneg, gate_not_better_than_threshold — адаптивный гейт ExactBypass по KL(q_c‖p_c) > τ; пороговое множество S* достигает максимума выигрыша | Носителя нет (gateGain: 0 вхождений); гейт ExactBypass — фиксированные пороги голосов BYPASS_T5_MIN, BYPASS_L_MIN, адаптивного гейта по KL нет |
+| Hagi/Model/BayesTrie.lean: bayesPred, bayesPred_sum_one, bayesPred_pos, bayesPred_floor, bayesPred_convex, bayesPred_eq_zero_alpha, bayesPred_tendsto — дирихле-предиктивное распределение счётчиков триа p(b) = (c_b + α)/(n + α·\|V\|) | Носителя нет (bayesPred: 0 вхождений); обход отвечает порогом голосов (BYPASS_T5_MIN, BYPASS_L_MIN), дирихле-сглаживания счётчиков триа нет |
