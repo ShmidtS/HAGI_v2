@@ -731,7 +731,7 @@
 
 | P2-89: шаг Хеджа 0.05 устарел для предиктора С моделью | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.__init__` | HEDGE_ETA_MODEL удалён (откат — замер на хвостах был смещён); шаг Хеджа HEDGE_ETA = 0.015 (несмещённые срезы, P2-95) |
 
-## не применимо (621)
+## не применимо (622)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1017,6 +1017,7 @@
 | Capacity GainRecoverability | Capacity GainRecoverability (recoverable_avg ≥ E/N) |
 | Capacity repRate trichotomy | Носителя нет (repRate: 0 вхождений); trichotomy repRate — числа суть число примеров |
 | FannesPinsker Pinsker KL ≥ 2t² | Pinsker KL ≥ 2t² — неравенство; KL на живом пути не вычисляется |
+| Hagi/Probability/PinskerTV.lean — Pinsker TV-граница: pinsker_sqrt_kl, pinsker4_fin, gen_pair_bound, cmi_iteration, tv_dual_abs, tv_le_pos_part_kl, bhattacharyya_cauchy, one_minus_bc_le_half_kl, neg_log_bc_le_half_kl, tv_le_sqrt_one_minus_exp, kl_joint_convex, kl_variational_lower, pac_chernoff_events | Носителя нет (pinsker_sqrt_kl: 0 вхождений); KL и полная вариация на живом пути не вычисляются |
 | FannesPinsker shannon_le_log_card | Носителя нет (shannon_le_log_card: 0 вхождений); H ≤ log\|S\| |
 | FannesPinsker mix_entropy_lower | Носителя нет (mix_entropy_lower: 0 вхождений); вогнутость энтропии |
 | Azuma adaptive_success | Носителя нет (adaptive_success_azuma: 0 вхождений); в коде _cp_lower_success (Clopper–Pearson, не Азума) |
