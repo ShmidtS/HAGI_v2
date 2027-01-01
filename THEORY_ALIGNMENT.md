@@ -898,7 +898,7 @@
 | Unified.to_symbolic payload | Unified.to_symbolic payload — тот же мёртвый evolve_step, читает несуществующий W1 |
 | selfedit._gate_tests | Носителя нет (selfedit, _gate_tests: 0 вхождений); SelfModel — другой объект |
 | ContinualGPMMemoryV9 zero-forgetting | Класс — ContinualGPMMemory (neural.py:142), суффикса V9 нет; zero-forgetting не гарантирован |
-| HoldoutWithoutReplacement | HoldoutWithoutReplacement: радиус Хёфдинга — консервативен и для выборки без возвращения |
+| Hagi/Theory/HoldoutWithoutReplacement.lean — HoldoutWithoutReplacement: безвозвратная выборка (qdWR_nonneg, qdWR_sum, wrIsProbSysD, wr_cond_mean_zero, wr_cond_var, telescope_budget, varComp_le_sum, varComp_le_total, holdout_wr_lower, holdout_wr_upper, holdout_wr_concentration, wr_bound_le_with_replacement) | Радиус Хёфдинга — консервативен и для выборки без возвращения |
 | CapabilityMeter | Носителя нет (CapabilityMeter: 0 вхождений, якорь утрачен); откат — по снимкам весов в Unified |
 | reifier HMAC integrity tag | HMAC-тег состояния — 0 вхождений в hagi/, scripts/; восстановление с тегом не выполняется |
 | SandwichMonotone | Рациональный сэндвич для символьного argmax, вызовов нет |
