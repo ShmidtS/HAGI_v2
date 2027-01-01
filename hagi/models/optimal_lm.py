@@ -936,6 +936,9 @@ class HagiOptimalLM:
         for key, old_f in list(self._bj_fail.items()):  # отказы — по всему журналу отказов (ключ мог не войти в журнал записей): восстановить прежнее число либо убрать
             if old_f: self.bypass_fail[key] = old_f  # были отказы до приёма — вернуть
             else: self.bypass_fail.pop(key, None)  # отказа не было — убрать
+        if n or self._bj_fail:  # откат изменил словари или отказы
+            self._bypass_ver = getattr(self, "_bypass_ver", 0) + 1  # версия словарей: кэш строк считался по до-откатным словарям
+            self._bypass_cache = None  # сбросить кэш строк bypass_apply
         return n  # итог
 
     def _bj_put(self, d: dict, key: bytes, old) -> None:  # записать в журнал прежнее значение ключа (один раз за приём)

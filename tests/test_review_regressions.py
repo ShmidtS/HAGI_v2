@@ -1705,3 +1705,29 @@ def test_mix_control_observe_only_matches_predict_loop():  # тест: обуч�
         P.predict_probs(); pc[i] = P._last[0]; pl[i] = P._last[1]; P.update(int(va[i + 1]))  # как прежде
     idx = v_starts[:, None] + np.arange(8)[None, :]  # индексы окон
     assert np.array_equal(out[0], pc[idx]) and np.array_equal(out[1], pl[idx])  # результат побитно тот же
+
+
+def test_bypass_cache_invalidated_by_rollback():
+    """Откат журнала словарей обхода обязан сбрасывать кэш строк bypass_apply.
+
+    Прежде bypass_rollback возвращал записи и отказы, но не менял _bypass_ver: строка,
+    посчитанная ПОСЛЕ обучения (запись уже мёртвая — ответа нет), отдавалась из кэша и
+    после отката, когда запись ожила. Гейт хвостов и следующий замер старых доменов
+    мерили не ту модель."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import torch as _t  # тензоры
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель на доступном устройстве
+    m.bypass_t5.clear(); m.bypass_l.clear()  # пустые словари обхода
+    m.bypass_boost = 1.0  # обход включён (нужен ненулевой буст)
+    m.bypass_t5[b"abcde"] = [ord("f"), 1, False]  # до приёма: за «abcde» идёт f (один успех)
+    j = m.bypass_journal_start()  # журнал приёма
+    m.bypass_fit(b"x" * 19 + b"abcdeg")  # обучение: за «abcde» пришло g — конфликт, запись мертва
+    assert m.bypass_t5.get(b"abcde")[2] is True  # запись сбойная (не отвечает)
+    X = _t.tensor([[97, 98, 99, 100, 101]])  # строка «abcde»
+    z = _t.zeros((1, 5, m.VOCAB))  # нулевые логиты
+    lg_train = m.bypass_apply(X, z)  # ПОСЛЕ обучения: ответа нет, строка попадает в кэш
+    assert float(lg_train.abs().max()) == 0.0  # мёртвая запись молчит
+    m.bypass_rollback(j)  # откат: запись снова живая [f, 1, False]
+    assert m.bypass_t5.get(b"abcde")[2] is False  # откат вернул живую запись
+    lg_roll = m.bypass_apply(X, z)  # тот же вход после отката
+    assert float(lg_roll[0, 4, ord("f")]) > 0.0, "после отката запись жива — прибавка есть (кэш не устарел)"  # прибавка после отката
