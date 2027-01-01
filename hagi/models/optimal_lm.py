@@ -819,9 +819,7 @@ class HagiOptimalLM:
             self.bypass_boost = bb; self._trunk_mask = tm  # вернуть ПРЕЖНИЕ значения (маска шага — режим шага, TO-CODE 79)
         if bb == 0 or not (self.bypass_t5 or self.bypass_l):  # словаря нет
             return lg_trunk, lg_trunk  # одно и то же
-        _base = t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg_trunk.dtype, device=lg_trunk.device)  # база окна
-        _base[:, -1] = lg_trunk  # P2-85: β* формулы обхода решается ПО ЛОГИТАМ позиции — нули давали неверную прибавку (как в step и logits())
-        return lg_trunk, self.bypass_apply(ctx[:, -BYPASS_L:], _base)[:, -1]  # ствол и ствол + прибавка словаря
+        return lg_trunk, self.bypass_apply(ctx[:, -BYPASS_L:], lg_trunk, only_last=True)  # ствол и ствол + прибавка словаря (последняя позиция окна; база (B, 24, 256) не нужна)
 
     def logits(self, ctx: t.Tensor) -> t.Tensor:  # логиты следующего байта (B, 256) с адаптером, если задан
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
@@ -834,9 +832,7 @@ class HagiOptimalLM:
         if self.use_bigram_logit_skip:  # скип — ПЕРЕД обходом, как в forward_seq (иначе β* решается по базе без скипа)
             lg = lg + self.B_u[ctx[:, -1]] @ self.B_v  # по последнему байту
         if self.bypass_boost != 0:  # включён (константа > 0 или формула −1)  # точный обход — та же функция, что при обучении и в forward_seq (гейты видят модель целиком)
-            _base = t.zeros((ctx.shape[0], min(BYPASS_L, ctx.shape[1]), self.VOCAB), dtype=lg.dtype, device=lg.device)  # база окна
-            _base[:, -1] = lg  # P2-84: β* формулы обхода решается ПО ЛОГИТАМ позиции — нули давали неверную прибавку
-            lg = self.bypass_apply(ctx[:, -BYPASS_L:], _base)[:, -1]  # прибавка по последним 5 байтам (ответ последней позиции окна)
+            lg = self.bypass_apply(ctx[:, -BYPASS_L:], lg, only_last=True)  # прибавка по последним 5 байтам (ответ последней позиции окна)
         if getattr(self, "active_fiber", None) is not None:  # волокно домена
             lg = lg + self.active_fiber.logits_delta(h_out, ctx)[:, -1, :]  # добавка волокна на последней позиции
         _mx = lg.max(dim=-1, keepdim=True).values  # максимум строки (клип относительный — как в forward_seq и step)
@@ -938,7 +934,7 @@ class HagiOptimalLM:
             else: self.bypass_fail.pop(key, None)  # отказа не было — убрать
         if n or self._bj_fail:  # откат изменил словари или отказы
             self._bypass_ver = getattr(self, "_bypass_ver", 0) + 1  # версия словарей: кэш строк считался по до-откатным словарям
-            self._bypass_cache = None  # сбросить кэш строк bypass_apply
+            self._bypass_cache = None; self._bypass_cache_last = None  # сбросить кэши строк bypass_apply: полный и только последней позиции
         return n  # итог
 
     def _bj_put(self, d: dict, key: bytes, old) -> None:  # записать в журнал прежнее значение ключа (один раз за приём)
@@ -1113,7 +1109,7 @@ class HagiOptimalLM:
 
         return d  # словарь
 
-    def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor) -> t.Tensor:
+    def bypass_apply(self, x_seq: t.Tensor, lg: t.Tensor, only_last: bool = False) -> t.Tensor:
         """Прибавить к логитам уверенные ответы словарей: позиция t отвечает по байтам t−4..t
         (5-байтовый словарь), иначе по t−2..t (3-байтовый). Строго причинно; вне словаря — 0."""
         if self.bypass_boost == 0 or getattr(self, "_trunk_mask", False) or not (self.bypass_t5 or self.bypass_l):  # выключен, маскированный проход ствола (TO-CODE 51) или пуст
@@ -1123,11 +1119,13 @@ class HagiOptimalLM:
         xs = x_seq.detach().to("cpu").numpy().astype(np.uint8)  # байты (B, T) как массив по одному байту на символ
         if formula: pass  # формула: цель уверенности по позиции — из счётчика словаря (калибровка), постоянные ε не нужны
         _ver = (getattr(self, "_bypass_ver", 0), boost, id(self.bypass_t5), id(self.bypass_t3), id(self.bypass_l), BYPASS_T5_W, BYPASS_L_W, BYPASS_T5_MIN, BYPASS_L_MIN, BYPASS_DELTA)  # версия словарей и режим
-        if getattr(self, "_bypass_cache", None) is None or self._bypass_cache[0] != _ver: self._bypass_cache = (_ver, {})  # новый кэш строк (окна старых доменов меряются многократно за приём при неизменных словарях)
-        _cache = self._bypass_cache[1]  # строка-байты -> (cols, preds, w, epses) для позиций строки
+        _ca = "_bypass_cache_last" if only_last else "_bypass_cache"  # отдельное хранилище: строки только последней позиции не смешиваются с полными
+        if getattr(self, _ca, None) is None or getattr(self, _ca)[0] != _ver: setattr(self, _ca, (_ver, {}))  # новый кэш строк (окна старых доменов меряются многократно за приём при неизменных словарях)
+        _cache = getattr(self, _ca)[1]  # строка-байты -> (cols, preds, w, epses) для позиций строки
 
         rows, cols, preds, w_, epses = [], [], [], [], []  # индексы, веса словаря и цель уверенности по позиции
         t3l = self.bypass_l  # дальний словарь
+        _pos = (((xs.shape[1] - 1,) if xs.shape[1] >= 5 else ()) if only_last else range(4, xs.shape[1]))  # позиции: все от 4 либо только последняя (logits и logits_pair берут срез [:, -1] — 20 позиций впустую)
         for b in range(xs.shape[0]):  # по строкам пакета
             row = xs[b].tobytes()  # байты строки подряд
             _hit = _cache.get(row)  # та же строка при тех же словарях уже разбиралась
@@ -1139,7 +1137,7 @@ class HagiOptimalLM:
                 cols.extend(_hit[0]); preds.extend(_hit[1]); w_.extend(_hit[2]); epses.extend(_hit[3]); rows.extend([b] * len(_hit[0]))  # вставить ответы строки
                 continue  # следующая строка
             _c0 = len(cols)  # начало ответов этой строки
-            for i in range(4, xs.shape[1]):  # по позициям, где есть 5-байтовый контекст
+            for i in _pos:  # по позициям, где есть 5-байтовый контекст
                 k5_ = row[i - 4:i + 1]  # ключ 5-байтового словаря
                 if i >= BYPASS_L - 1:  # есть 24-байтовый контекст — ДАЛЬНИЙ СПРАШИВАЕТСЯ ПЕРВЫМ: A/B на живом словаре (8 доменов обучения / 4 held-out хвоста): L only −0.614 nat, t5 only −0.359, порядок t5→L −0.570
                     kl_ = row[i - BYPASS_L + 1:i + 1]; e = t3l.get(kl_)  # дальний словарь
@@ -1156,8 +1154,8 @@ class HagiOptimalLM:
         vals = [boost * v for v in w_]  # константный режим: прибавка = boost · вес словаря (формула ниже пересчитает по позициям)
         if formula:  # искомая прибавка к логиту словаря по позиции (BypassBoost.prob_S_boost): β* = ln(1−ε) + ln(Z − Z_S) − ln ε − ln Z_S, где Z_S = e^{lg[pred]}, Z = Σ e^{lg}
             with t.no_grad():  # без графа
-                _r = t.as_tensor(rows, device=lg.device); _c = t.as_tensor(cols, device=lg.device); _p = t.as_tensor(preds, device=lg.device)  # индексы ответов
-                _lg = lg[_r, _c].float(); _zs = _lg.gather(1, _p[:, None]).squeeze(1)  # логиты позиций и логит ответа словаря
+                _r = t.as_tensor(rows, device=lg.device); _p = t.as_tensor(preds, device=lg.device)  # индексы строк и ответов
+                _lg = (lg[_r] if only_last else lg[_r, t.as_tensor(cols, device=lg.device)]).float(); _zs = _lg.gather(1, _p[:, None]).squeeze(1)  # логиты позиций (B, 256) либо (n, 256) и логит ответа словаря
                 _ps = t.softmax(_lg.float(), dim=1).gather(1, _p[:, None]).squeeze(1)  # P(S) по сырым логитам (softmax численно устойчив: exp(logit > 88) = inf в float32 давал inf − inf = NaN в контроле — ns_0941/ns_0951)
                 _log_zother = (_zs + t.log((1.0 / _ps.clamp(1e-30, 1.0) - 1.0).clamp_min(1e-30)))  # ln Z¬S = ln Z_S + ln(1/P(S) − 1), весь расчёт в лог-области: прежнее exp(Σ lg) переполнялось при |lg| > 88 (inf − inf = NaN в контроле — ns_0941/ns_0951)
                 _eps = t.as_tensor(epses, device=lg.device, dtype=t.float32)  # цель по позициям
@@ -1169,7 +1167,8 @@ class HagiOptimalLM:
                 cert_check(bool(((ps - (1.0 - _eps)).min() > -1e-3) and bool((ps >= ps0 - 1e-7).all())), "bypass.boost_formula", f"min P(S) − цель = {float((ps - (1.0 - _eps)).min()) if len(ps) else 0:.2e}; min P(S) после − до = {float((ps - ps0).min()) if len(ps) else 0:.2e}")  # 13h + 21ze: цель достигается или превышается И прибавка никогда не убавляет P(S)
                 vals = _add.tolist()  # применяемая прибавка по позициям
         delta = t.zeros_like(lg)  # прибавка — тензор той же формы
-        delta[rows, cols, preds] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # записать прибавки
+        if only_last: delta[t.as_tensor(rows, device=lg.device), t.as_tensor(preds, device=lg.device)] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # прибавки в (B, 256): только последняя позиция
+        else: delta[rows, cols, preds] = t.as_tensor(vals, dtype=lg.dtype, device=lg.device)  # записать прибавки в (B, T, 256)
         if rows: self._bypass_last = int(cols[-1] == (xs.shape[1] - 1))  # точный словарь ответил на последней позиции входа (0/1) — метка источника для генерации (MVP-7); на логиты не влияет
         return lg + delta  # логиты с обходом
 

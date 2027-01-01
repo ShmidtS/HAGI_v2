@@ -1731,3 +1731,26 @@ def test_bypass_cache_invalidated_by_rollback():
     assert m.bypass_t5.get(b"abcde")[2] is False  # откат вернул живую запись
     lg_roll = m.bypass_apply(X, z)  # тот же вход после отката
     assert float(lg_roll[0, 4, ord("f")]) > 0.0, "после отката запись жива — прибавка есть (кэш не устарел)"  # прибавка после отката
+
+
+def test_bypass_only_last_matches_full_mode():
+    """Режим only_last (его зовут logits и logits_pair) равен полному bypass_apply на последней позиции.
+
+    Прежний путь строил базу (B, 24, 256) и считал ответы словаря для всех 20 позиций окна,
+    а брал срез [:, -1]; на замере старых доменов это ~5 с на проход и 2.3 ГБ базы."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import torch as _t  # тензоры
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель на доступном устройстве
+    m.bypass_t5.clear(); m.bypass_l.clear()  # пустые словари обхода
+    data = bytes(range(65, 91)) * 8  # периодическая строка: словарь отвечает на многих позициях
+    m.bypass_fit(data)  # обучить словари обхода
+    T = min(48, m.k)  # длина окна контекста
+    X = _t.tensor([[data[i + j] for j in range(T)] for i in range(0, 40)])  # 40 окон
+    assert m.bypass_t5.get(data[0:5]) is not None  # словарь не пуст (без ответов тест не показателен)
+    base = _t.zeros((X.shape[0], min(OL.BYPASS_L, T), m.VOCAB))  # база прежнего пути: логиты только последней позиции
+    with _t.no_grad():  # без графа
+        full = m.bypass_apply(X[:, -OL.BYPASS_L:], base)[:, -1]  # полный режим (прежний путь)
+        last = m.bypass_apply(X[:, -OL.BYPASS_L:], base[:, -1], only_last=True)  # режим только последней позиции
+    assert float(full.abs().max()) > 0.0  # прибавка есть (иначе сравнение пустое)
+    assert _t.equal(full, last)  # побитно тот же результат
+    assert getattr(m, "_bypass_last", 0) == 1  # словарь ответил на последней позиции
