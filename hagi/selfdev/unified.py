@@ -966,7 +966,8 @@ class Unified:
             if e.get("accept_via") == "adapter" and float(e.get("ce") or 0.0) > 3.0: _streak += 1  # адаптером и не выучен
             else: break  # серия прервалась
         entry["adapter_streak"] = int(_streak)  # журнал: ствол заблокирован, если ≥ 6
-        _mo_beta = getattr(self.model, "MOMENTUM_OVERRIDE", None)  # фактический β момента: явный флаг > геном эволюции (21zz add.49: условие STORM β ≥ 1/2)
+        from hagi.models.optimal_lm import MOMENTUM_OVERRIDE as _MOM_OVR  # явный флаг момента HAGI_MOMENTUM; None — из генома
+        _mo_beta = _MOM_OVR  # фактический β момента: явный флаг > геном эволюции (21zz add.49: условие STORM β ≥ 1/2)
         try:  # из генома эволюции, если флага нет
             from hagi.selfdev.evolve import current as _evolved  # принятые эволюцией параметры
             _mo_beta = _mo_beta if _mo_beta is not None else float(_evolved()["momentum"])  # фактический β: флаг > геном
