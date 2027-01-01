@@ -1686,3 +1686,22 @@ def test_lm_residual_relation_batches_equivalent(monkeypatch):  # тест: ба
     assert (mx, my) == (ex, ey)  # унарный канал совпал
     assert (mc, myy, mfc, mp) == (ec, eyy, ef, ep)  # канал многих байтов совпал
     assert f.calls <= 2 + (len(ec) // 512 + 1) + 2  # вызовов logits — по батчам, а не по позициям
+
+def test_mix_control_observe_only_matches_predict_loop():  # тест: обучающая часть _mix_control без predict_probs даёт тот же результат
+    import numpy as np  # численные массивы
+    from hagi.models.optimal_lm import HagiOptimalLM, MirrorHedgeStreamPredictor  # модель и символьный предиктор
+    m = HagiOptimalLM(16, 8, n_heads=2, d_bi=4, k=8, seed=7)  # маленькая модель (нужен только VOCAB и кэш)
+    rng = np.random.default_rng(0)  # генератор
+    data = rng.integers(0, 256, 900, dtype=np.uint8)  # лента байтов
+    tr = data[:600].astype(np.int64)  # обучающая часть
+    va = data[600:].astype(np.int64)  # контроль
+    v_starts = np.arange(0, len(va) - 9, 8)[:8]  # старты окон контроля
+    out = m._mix_control(tr, va, v_starts, 8)  # проверяемый путь (observe-only)
+    P = MirrorHedgeStreamPredictor(None)  # эталонный предиктор
+    for c in tr.tolist(): P.predict_probs(); P.update(int(c))  # прежний цикл обучения: predict + update
+    n_pos = len(va) - 1  # позиций контроля
+    pc = np.empty((n_pos, 256), dtype=np.float32); pl = np.empty((n_pos, 256), dtype=np.float32)  # эталонные распределения
+    for i in range(n_pos):  # по позициям контроля
+        P.predict_probs(); pc[i] = P._last[0]; pl[i] = P._last[1]; P.update(int(va[i + 1]))  # как прежде
+    idx = v_starts[:, None] + np.arange(8)[None, :]  # индексы окон
+    assert np.array_equal(out[0], pc[idx]) and np.array_equal(out[1], pl[idx])  # результат побитно тот же

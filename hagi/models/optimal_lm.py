@@ -1335,7 +1335,7 @@ class HagiOptimalLM:
         if _key in _cache:  # те же данные
             return _cache[_key]  # побитно прежний результат
         P = MirrorHedgeStreamPredictor(None)  # только символьные эксперты
-        for c in tr_arr.tolist(): P.predict_probs(); P.update(int(c))  # обучающая часть
+        for c in tr_arr.tolist(): P.update(int(c))  # обучающая часть: только обновление состояния (p_ctx/p_lz здесь не нужны, веса Хеджа не трогаются — _last=None)
         n_pos = len(va_arr) - 1  # число позиций контроля (предсказание байта i + 1)
         pc = np.empty((n_pos, self.VOCAB), dtype=np.float32); pl = np.empty((n_pos, self.VOCAB), dtype=np.float32)  # PPM и LZP по позициям
         for i in range(n_pos):  # по позициям контроля
