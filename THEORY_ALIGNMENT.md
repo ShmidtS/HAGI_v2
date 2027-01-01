@@ -5,7 +5,7 @@
 Вердикт задаёт раздел: «в коде» — реализовано на живом пути, якоря существуют; «измерено — не принято» — проверено замером или A/B и не включено (удалено, за флагом или отклонено — причина в статусе); «не применимо» — объекта теоремы на живом пути нет либо это чистая лемма.
 
 
-## в коде (546)
+## в коде (547)
 
 | Пункт теории | Код | Статус |
 | --- | --- | --- |
@@ -185,10 +185,11 @@
 | FunctionPreservingGrowth (identity-блок, Wo = 0) | `hagi/models/optimal_lm.py::grow_depth`, `hagi/selfdev/unified.py::Unified._maybe_grow` | Блок роста при GROW_EPS > 0: Wg = 0.06·шум, W_up = 0, W_down = 0.06·шум — выход не меняется |
 | AdamDirection.lean (шаг Адама не безусловный спуск) | `hagi/models/optimal_lm.py::HybridMuonAdamW.step`, `hagi/models/optimal_lm.py::MUON_LR_THEOREM` (1) | Клип шага lr ← c_eff/L̂ и cert_check muon.lr_in_theorem; лучший снимок по holdout в train_optimal |
 | Hagi/Theory/WidthGrowth.lean (wlogits_width_preserved); Step/WidthGrowGate | `hagi/selfdev/unified.py::Unified._maybe_widen`, `hagi/models/optimal_lm.py::grow_width` | Расширение ширины с масштабированием rms_eps d0/d1; WidthGrowGate: расширение сохраняется только при строгом росте rhoFree, иначе реставрация |
+| Hagi/Architecture/CortexFiber.lean: fiberOut_widen (+ padVec, padRows, padCols, fiberOut, sum_padVec_mul) — расширение волокна нулевыми блоками сохраняет выход | `hagi/selfdev/unified.py::Unified.grow_width_optimal`, `hagi/models/optimal_lm.py::CortexFiber` | при grow_width_optimal волокна получают нулевые строки A_h и нулевые столбцы B_h: fiberOut в расширенных координатах равен padVec старого выхода (h + (h @ Aᵀ) @ Bᵀ), логиты и CE не меняются; 0 нарушений из 2000 случайных (d, r, δ) |
 | TO-CODE 17q SVD_r(PMI) по построчному критерию | `hagi/models/optimal_lm.py`, `scripts/bigram_skip_audit.py::pmi_rowwise` | Ранг скипа берётся из bigram_skip_audit.json в каталоге книги HAGI_CKPT_DIR (DERIVED) |
 | TO-CODE 19g tail_energy при усечении базиса | `hagi/models/optimal_lm.py::update_gpm_bases`, `hagi/base/gpu.py` | update_gpm_bases читает LAST_TAIL_ENERGY; доля отброшенной энергии пишется в model.gpm_tail — только диагностика |
 | Unified/CostComposition hybrid_cost_lt / hybrid_ratio_le | `hagi/selfdev/pipeline.py::unified_ingest` | Гибрид EXACT/NEURAL: unified_ingest запускает ingest_symbolic и нейронный приём; HAGI_SYMBOLIC = 1 |
-| BatchCEGrowth/GrowthSelection Pareto scalarization | `hagi/selfdev/unified.py::Psi5Tracker` | Скаляризованный гейт Ψ₅ (lam_r 0.5); отдельной парето-скаляризации нет (rg pareto: 0) |
+| BatchCEGrowth/GrowthSelection Pareto scalarization | `hagi/selfdev/unified.py::Psi5Tracker` | Скаляризованный гейт Ψ₅ (lam_r 0.5); отдельной парето-скаляризации нет (rg pareto: 0); неподдерживаемая Парето-точка: dent_pareto, dent_weighted_not_min (dentAxes) — при любых w > 0 взвешенная сумма точки P больше либо A, либо B, то есть скаляризация такую точку не находит |
 | BatchCEGrowth strict-gap adopt | `hagi/selfdev/unified.py::ADAPTER_MIN_GAIN`, `hagi/selfdev/unified.py::FIBER_MIN_GAIN` | Гейт адаптера с зазором ADAPTER_MIN_GAIN, волокна — FIBER_MIN_GAIN |
 | Theory/MasterTheorem MasterStepCert | `hagi/models/optimal_lm.py::certified_step` | Сертификат шага: спад из мажоранты, иначе HOLD/откат |
 | Theory/LogitGrowth | `hagi/models/optimal_lm.py::certified_step` | Рост логитов ограничен шагом из мажоранты |
@@ -1234,7 +1235,7 @@
 | Hagi/Model/ComputeOptimal.lean, VocabScaling.lean — compute-optimal масштабирование, оптимальный размер словаря | Compute-optimal, VocabScaling — 0 вхождений; словарь фиксирован VOCAB = 256 |
 | Hagi/Model/DiffAttention.lean, Grokfast.lean, HNet2.lean, KronReduction.lean, LogitPSV.lean, Mixup.lean, ModernHopfield.lean, OrbitInvariant.lean, SpeculativeCorrect.lean | DiffAttention, Grokfast, KronReduction, Mixup, Hopfield — 0 вхождений; вне живого пути |
 | Hagi/Probability/GibbsCore.lean, GibbsCooling.lean, MirrorHedgeGibbs.lean — сэмплирование Гиббса и его связь с MirrorHedge | Gibbs-сэмплер — 0 вхождений; генерация — t.multinomial при temp > 0 |
-| Hagi/Probability/SphericalAngle.lean, RademacherFourth.lean, RademacherKhinchin.lean, MomentBounds.lean, EntropyConvexity.lean, ExpChord.lean, FiniteBayes.lean, FiniteLogScore.lean, FiniteMultiEM.lean, FiniteFamilyConfidence.lean, FiniteFamilyConfidenceEmpirical.lean, PMFBridge.lean, MarkovPathSupport.lean, Substrate.lean, GaugeUniqueness.lean | Чистая теория вероятностей: моменты Радемахера, выпуклость энтропии — носителя в коде нет |
+| Hagi/Probability/SphericalAngle.lean, RademacherFourth.lean (quad_form_first_moment, quad_form_variance — точная дисперсия квадратичной формы Радемахера: E[X²] − (E X)² = Σ_{i≠j}(A_ij² + A_ij·A_ji)), RademacherKhinchin.lean, MomentBounds.lean, EntropyConvexity.lean, ExpChord.lean, FiniteBayes.lean, FiniteLogScore.lean, FiniteMultiEM.lean, FiniteFamilyConfidence.lean, FiniteFamilyConfidenceEmpirical.lean, PMFBridge.lean, MarkovPathSupport.lean, Substrate.lean, GaugeUniqueness.lean | Чистая теория вероятностей: моменты Радемахера, выпуклость энтропии — носителя в коде нет |
 | Hagi/Probability/FreedmanHistory.lean, FreedmanMarkov.lean, FreedmanAdaptive.lean, LinkedFlip.lean, ConditionalSuccess.lean, AdaptiveSuccess.lean, FreedmanPmfMean.lean — концентрация Фридмана для цепей Маркова, адаптивные условия; алгебра конечных PMF | Freedman, HistoryPath, pmfMean — 0 вхождений; концентрация — EB-радиус paired_margin_eb_clipped; FreedmanPmfMean — вынесенная из FreedmanMarkov алгебра pmfMean (pmfMean_pair, pmfMean_piter) без зависимости от Probability, чистая математика |
 | Hagi/Probability/RankedStopRouting.lean — терминальное попадание для направленных ядер ранжированной остановки | RankedStop — 0 вхождений в hagi/, scripts/ |
 | Hagi/Probability/TotalCorrelationGap.lean — закон сохранения сложности блоковой дистилляции | TotalCorrelation — 0 вхождений в hagi/, scripts/ |
