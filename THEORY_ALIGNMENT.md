@@ -730,7 +730,7 @@
 
 | P2-89: шаг Хеджа 0.05 устарел для предиктора С моделью | `hagi/models/optimal_lm.py::MirrorHedgeStreamPredictor.__init__` | HEDGE_ETA_MODEL удалён (откат — замер на хвостах был смещён); шаг Хеджа HEDGE_ETA = 0.015 (несмещённые срезы, P2-95) |
 
-## не применимо (622)
+## не применимо (621)
 
 | Пункт теории | Статус |
 | --- | --- |
@@ -1280,9 +1280,8 @@
 | HermiteCubic (базис Эрмита на [0,1]) | Носителя нет (HermiteCubic: 0 вхождений); строительный блок для KM-KL |
 | GradCentralization (строко-центрированный градиент ортогонален 1) | Носителя нет (GradCentralization: 0 вхождений); просьб к коду нет |
 | FslPowerDecay (расписание (1 − u)^p) | Носителя нет (FslPowerDecay: 0 вхождений); расписания cooldown в живом приёме нет |
-| WsrKernelPointwise (интеграл (1 − u)^p, ингредиент неравенства Fan–Gramacy–Liu) | Носителя нет (WsrKernel: 0 вхождений); просьб к коду нет |
+| WsrKernelPointwise (интеграл (1 − u)^p и правый хвост неравенства Fan–Gramacy–Liu) | Носителя нет (WsrKernel: 0 вхождений); просьб к коду нет |
 | ForgetTrajectory (три класса забывания: монотонное, переходное, вспышка) | Носителя нет (ForgetTrajectory, MonotoneForget: 0 вхождений); классификатор — работа теории |
-| WsrKernelPointwise: правый хвост неравенства Fan–Gramacy–Liu | Носителя нет (WsrKernel: 0 вхождений); просьб к коду нет |
 | PolarTightBound: разложение шага p(x) − x, недолёт в x = 1 равен дефициту суммы | Носителя нет (livePE3_overshoots_one, polar_step_tight_at_hi: 0 вхождений); PE3 оставлен по A/B |
 | 21zz-AA: разделять worst_transient (до плато) и worst_plateau в отчётах хвостов | В Unified.ingest замера хвостов по шагам нет (один замер до/после); плато не определено |
 | TailSampleSize (n ≥ ln δ / ln(1 − p), чтобы увидеть долю p) | Носителя нет (TailSampleSize…: 0 вхождений); аргумент методологии |
