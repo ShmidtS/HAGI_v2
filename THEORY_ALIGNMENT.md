@@ -890,7 +890,7 @@
 | STEStep per-row ternary (b1.58) | STEStep per-row ternary (ByteLM/CertifiedStepLM) — мёртвые модели; живой приём весов не квантует |
 | reifier save/restore_reified_ops_state | Носителя нет (restore_reified_ops_state: 0 вхождений); реификатор состояния (--resume) удалён |
 | AnytimeMartingale | AnytimeMartingale: anytime-расход значимости и радиус; в приёме ствола — δ-бюджет alpha_rem |
-| GrowthState potential_joint | Носителя нет (potential_joint: 0 вхождений); MIN_RELIEF = 0.02 в мёртвом коде |
+| GrowthState potential_joint | Носителя нет (potential_joint: 0 вхождений); MIN_RELIEF (0.02) удалён вместе с мёртвым кодом — 0 вхождений |
 | loop.py двойное применение diff | Файла loop.py в hagi/ и scripts/ нет; двойного применения diff и fresh-slot skip в коде нет |
 | lm.train_minibatch утечка holdout | train_minibatch — только hagi/models/lm.py (вне живого пути); holdout train_optimal — сплошной хвост |
 | Unified.to_symbolic payload | Unified.to_symbolic payload — тот же мёртвый evolve_step, читает несуществующий W1 |
