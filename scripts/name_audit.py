@@ -19,8 +19,29 @@ NS = re.compile(r"^\s*(?:namespace|section)\s+([A-Za-z0-9_.]+)", re.M)  # раз
 FIELD = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*:", re.M)  # поля структур
 PAT_COLON = re.compile(r"([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+\.lean)\s*:\s*([^);|]+)")  # форма: путь файла, двоеточие, имена
 PAT_PAREN = re.compile(r"([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+\.lean)\s*\(([^)]{4,})\)")  # форма: путь файла, скобки, имена
+PAT_MOD = re.compile(r"\b([A-Z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\s*\(([^)]{4,})\)")  # форма: модуль X.Y (имена) — без пути файла
 
 _cache: dict = {}  # кэш допустимых имён по файлу
+
+_mod_idx: list = []  # однократный индекс: модульное имя -> путь файла формализации
+
+
+def module_index() -> dict:  # модульное имя (X.Y / Hagi.X.Y) -> путь файла
+    if _mod_idx:  # уже построен
+        return _mod_idx[0]  # готовый
+    idx: dict = {}  # накопитель
+    for dp, dn, fn in os.walk(ROOT):  # обход формализации
+        if any(x in dp.replace("\\", "/") for x in ("/.lake", "/.git", "/.tmp", "build")):  # служебные
+            continue  # пропустить
+        dn[:] = [d for d in dn if not d.startswith(".")]  # скрытые каталоги не обходить
+        for f in fn:  # по файлам
+            if f.endswith(".lean"):  # только формализация
+                rel = os.path.relpath(os.path.join(dp, f), ROOT).replace("\\", "/")  # путь от корня
+                parts = rel[:-5].split("/")  # компоненты без расширения
+                for st in range(0, len(parts)):  # все суффиксы пути как модульные имена
+                    idx.setdefault(".".join(parts[st:]), rel)  # X.Y и Hagi.X.Y -> файл
+    _mod_idx.append(idx)  # запомнить
+    return idx  # итог
 
 
 def known(path: str):  # допустимые имена файла
@@ -48,12 +69,39 @@ def check() -> int:  # проверка таблицы
                 names = known(path)  # допустимые имена файла
                 if names is None:  # файл не найден — пропустить
                     continue  # без проверки
-                for n in [x.strip() for x in lst.split(",")]:  # по именам списка
+                for n in [x.strip() for x in re.split(r"\s+—\s+", lst)[0].split(",")]:  # по именам списка ДО описания (после « — » текст, не имена)
                     if not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", n) or len(n) < 3:  # не идентификатор
                         continue  # пропустить
                     ok += 1  # счётчик
                     if n not in names:  # объявления нет
                         bad.append((k + 1, path, n))  # замечание
+    midx = module_index()  # модульные имена -> файл
+    for k, l in enumerate(L):  # второй проход: форма Module.Name (имена)
+        if not l.startswith("| ") or l.startswith("| ---"):  # не строка таблицы
+            continue  # пропустить
+        for m in PAT_MOD.finditer(l):  # по модульным ссылкам
+            parts = m.group(1).split(".")  # компоненты модульного имени
+            if parts[-1] == "lean":  # это путь с расширением lean, не модуль
+                continue  # пропустить
+            path = None; cut_ = None  # файл и длина модульного префикса
+            for kk in range(len(parts) - 1, 0, -1):  # самый длинный существующий префикс — модуль
+                if ".".join(parts[:kk]) in midx:  # префикс найден
+                    path = midx[".".join(parts[:kk])]; cut_ = kk; break  # запомнить
+            if path is None:  # модуль не найден (не ссылка на файл)
+                continue  # пропустить
+            names = known(path)  # допустимые имена файла
+            if names is None:  # файла нет
+                continue  # пропустить
+            for n in parts[cut_:]:  # имя теоремы в самом модульном имени
+                ok += 1  # счётчик
+                if n not in names:  # объявления нет
+                    bad.append((k + 1, path, n))  # замечание
+            for n in [x.strip() for x in re.split(r"\s+—\s+", m.group(2))[0].split(",")]:  # имена в скобках до описания
+                if not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", n) or len(n) < 3:  # не идентификатор
+                    continue  # пропустить
+                ok += 1  # счётчик
+                if n not in names:  # объявления нет
+                    bad.append((k + 1, path, n))  # замечание
     for ln, path, n in bad:  # печать замечаний
         print(f"{ln}: {path} — нет объявления {n}")  # строка, файл, имя
     print(f"ИТОГ: имён проверено {ok} | без объявления {len(bad)}")  # итог
