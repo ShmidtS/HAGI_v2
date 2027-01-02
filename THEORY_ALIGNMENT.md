@@ -1133,7 +1133,7 @@
 | SphericalDamping | Норма на сфере при демпфированном шаге |
 | SubspaceGrowth | Ранговый рост по порогу энергии 99 % |
 | DREAM | Delay-recursion сходится при малом α |
-| Ensemble/UniformCert | UniformCert: граница 423/423 < 1 — равномерный сертификат выполнен на всех входах |
+| Hagi/Ensemble/UniformCert.lean: uniform_good_point, uniform_good_mass, two_sided_union_tail, two_sided_good_mass, class_size_lower, tolerance_calibration, calibrated_two_sided_mass, two_sided_good_point, calibrated_good_point, class_calibrated_mass, class_calibrated_mass_bits | UniformCert: граница 423/423 < 1 — равномерный сертификат выполнен на всех входах; калибровка по мощности класса: ε = (b−a)·√(ln(2·\|K\|/δ)/2), MDL-форма через H·ln2 |
 | EnergyFlow quadraticVar, null-direction, logsumexp grad | Носителя нет (quadraticVar: 0 вхождений); численная сверка variance-form и β-конвенции |
 | EnergyFlow softmax_legendre_identity | Носителя нет (softmax_legendre_identity: 0 вхождений); identity 100/100 |
 | Landauer honest-ledger bound | Посылки h_emp_* — внешние; код не измеряет тепло/джоули/такты |
