@@ -14,7 +14,7 @@ import sys  # аргументы и код выхода
 ROOT = os.environ.get("HAGI_PRIMES", "C:/primes")  # корень формализации
 TABLE = sys.argv[1] if len(sys.argv) > 1 else "THEORY_ALIGNMENT.md"  # таблица сверки
 
-DECL = re.compile(r"^\s*(?:theorem|lemma|def|noncomputable def|abbrev|structure|inductive|class)\s+([A-Za-z0-9_.]+)", re.M)  # объявления
+DECL = re.compile(r"^\s*(?:@\[[^\]]*\]\s*)*(?:theorem|lemma|def|noncomputable def|abbrev|structure|inductive|class)\s+([A-Za-z0-9_.]+)", re.M)  # объявления
 NS = re.compile(r"^\s*(?:namespace|section)\s+([A-Za-z0-9_.]+)", re.M)  # разделы и пространства имён
 FIELD = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*:", re.M)  # поля структур
 PAT_COLON = re.compile(r"([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+\.lean)\s*:\s*([^);|]+)")  # форма: путь файла, двоеточие, имена
