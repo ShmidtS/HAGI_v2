@@ -2184,12 +2184,20 @@ class MirrorHedgeStreamPredictor:
         for order in range(1, self.ppm_order + 1):  # порядки
             if n < order: break  # конец
             _h = (self.hist[_hn - order] * _HASH_POW[order - 1] + _h) & 0xFFFFFFFFFFFFFFFF  # ИНКРЕМЕНТАЛЬНО, тот же многочлен, что в _ctx_probs: было O(order²) bignum-умножений на байт (при порядке 6 — 21), стало O(order)
-            row = self.ctx[order - 1].setdefault(_h, {}); row[s] = row.get(s, 0) + 1  # счётчик
-        self.hist.append(s); self.hist = self.hist[-max(16, BYPASS_L):]  # обрезать (не короче дальнего ключа обхода: иначе словарь L=24 — главный вклад — молчит в потоке)
+            tbl = self.ctx[order - 1]  # таблица порядка
+            row = tbl.get(_h)  # таблица продолжений контекста (setdefault создавал пустой словарь на каждом байте впустую)
+            if row is None: row = tbl[_h] = {}  # новый контекст
+            row[s] = row.get(s, 0) + 1  # счётчик
+        self.hist.append(s)  # добавить байт в историю
+        if len(self.hist) > 2 * max(16, BYPASS_L): del self.hist[:-max(16, BYPASS_L)]  # обрезать редко (не короче дальнего ключа обхода: иначе словарь L=24 — главный вклад — молчит в потоке)
         n_l = len(self.long_hist)  # позиция нового байта в длинной истории
         for kl in (6, 4, 3):  # якоря LZP: ключ = последние kl байтов ДО нового байта
             if n_l >= kl:  # ключ помещается
-                lst = self.lz_anchors.setdefault(bytes(self.long_hist[-kl:]), []); lst.append(n_l); del lst[:-12]  # ≤ 12 позиций
+                _ky = bytes(self.long_hist[-kl:])  # ключ якоря
+                lst = self.lz_anchors.get(_ky)  # список позиций (setdefault создавал пустой список на каждом байте впустую)
+                if lst is None: lst = self.lz_anchors[_ky] = []  # новый якорь
+                lst.append(n_l)  # позиция нового байта
+                if len(lst) > 12: del lst[:-12]  # ≤ 12 позиций
         self.long_hist.append(s)  # добавить байт
         if self.st is not None:  # модель есть
             if self.pre is not None:  # пакетный проход: логиты и скрытое уже посчитаны одним forward_seq
