@@ -977,16 +977,25 @@ class HagiOptimalLM:
         if self.bypass_boost == 0:  # обход выключен (формула −1 и константа — включены)
             return  # ничего не делать
         self._bypass_no_fail = no_fail  # режим без отказов (на этот вызов)
-        t5, t3, put, tl, L = self.bypass_t5, self.bypass_t3, self._trie_put, self.bypass_l, BYPASS_L  # словари, запись и длина дальнего ключа
+        t5, put, tl, L = self.bypass_t5, self._trie_put, self.bypass_l, BYPASS_L  # словари, запись и длина дальнего ключа (3-байтовый не голосует)
         _bj = getattr(self, "_bj_on", False)  # журнал включён — записывать прежние значения
+        _j5 = _jl = None  # словари журнала (id и setdefault не на каждом байте)
+        if _bj:  # журнал включён: словари журнала взять один раз
+            _j5 = self._bjournal.setdefault(id(t5), [t5, {}])[1]  # журнал 5-байтового словаря
+            _jl = self._bjournal.setdefault(id(tl), [tl, {}])[1]  # журнал дальнего словаря
         for i in range(L, len(data)):  # по позициям следующего байта
-            k5, k3 = data[i - 5:i], data[i - 3:i]  # ключи 5- и 3-байтового
-            if _bj: self._bj_put(t5, k5, t5.get(k5)); self._bj_put(t3, k3, t3.get(k3))  # журнал: прежние значения
+            k5 = data[i - 5:i]  # ключ 5-байтового контекста
+            if _bj and k5 not in _j5:  # журнал: ключ ещё не записан за приём
+                _o5 = t5.get(k5); _j5[k5] = None if _o5 is None else list(_o5)  # прежнее значение ключа
             put(t5, k5, data[i])  # голос 5-байтового контекста
             # голос 3-байтового контекста не пишется: 3-байтовый словарь удалён по A/B (вред 40/40)
             key = data[i - L:i]; e = tl.get(key)  # дальний ключ: одиночный контекст не хранится (память), только повторённый
-            if e is not None: put(tl, key, data[i]) if not _bj else (self._bj_put(tl, key, e), put(tl, key, data[i]))  # повтор — голос (журнал: прежняя запись — ДО изменения, e — ссылка на тот же список)
-            else: tl[key] = [data[i], 0, False]; self._bj_put(tl, key, None) if _bj else None  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим); журнал — новый ключ
+            if e is not None:  # повтор — голос
+                if _bj and key not in _jl: _jl[key] = list(e)  # журнал: прежняя запись — ДО изменения
+                put(tl, key, data[i])  # голос дальнего контекста
+            else:  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим)
+                tl[key] = [data[i], 0, False]  # новая запись дальнего ключа
+                if _bj and key not in _jl: _jl[key] = None  # журнал: ключа не было
         if len(tl) > BYPASS_L_MAX and not _bj: self.bypass_l_prune()  # потолок памяти: чистка только вне журнала (иначе удалённые записи не вернуть откатом)
         self._bypass_no_fail = False  # режим только на этот вызов
 

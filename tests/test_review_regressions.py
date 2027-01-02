@@ -1756,6 +1756,29 @@ def test_bypass_only_last_matches_full_mode():
     assert getattr(m, "_bypass_last", 0) == 1  # словарь ответил на последней позиции
 
 
+def test_bypass_journal_has_no_dead_t3():
+    """Журнал bypass_fit не ведёт секцию 3-байтового словаря: в приёме он не меняется.
+
+    Голос 3-байтового словаря удалён по A/B (вред 40/40), а журнал всё равно писал его ключи на
+    каждом байте: t3.get и запись в журнал — треть вызовов _bj_put и 7555 записей на 203 КБ впустую.
+    Словарь t3 в bypass_fit не меняется (откат по нему — no-op), поэтому секции t3 в журнале нет."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель на доступном устройстве
+    m.bypass_t5.clear(); m.bypass_l.clear(); m.bypass_t3.clear()  # пустые словари обхода
+    m.bypass_boost = 1.0  # обход включён (нужен ненулевой буст)
+    m.bypass_t3[b"abc"] = [ord("d"), 3, False]  # запись 3-байтового словаря: приём её не трогает
+    data = bytes(range(65, 91)) * 8  # периодическая строка: словарь отвечает на многих позициях
+    j = m.bypass_journal_start()  # журнал приёма
+    m.bypass_fit(data)  # обучение словарей обхода
+    assert m.bypass_t5.get(data[0:5]) is not None  # 5-байтовый словарь научился
+    assert id(m.bypass_t3) not in j, "журнал не пишет неизменный 3-байтовый словарь"  # секции t3 нет
+    assert len(j) == 2  # в журнале только 5-байтовый и дальний словари
+    assert m.bypass_t3.get(b"abc") == [ord("d"), 3, False]  # 3-байтовый словарь не изменился
+    m.bypass_rollback(j)  # откат: новые записи удаляются
+    assert len(m.bypass_t5) == 0 and len(m.bypass_l) == 0  # откат очистил оба словаря
+    assert m.bypass_t3.get(b"abc") == [ord("d"), 3, False]  # 3-байтовая запись на месте
+
+
 def test_tail_mean_only_when_tail_gate_enabled():
     """Замер _tail_mean в приёме — только при включённом гейте средней CE хвостов.
 
