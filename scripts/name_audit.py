@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Аудит имён в таблице сверки: имя, перечисленное после пути файла формализации
-и двоеточия или в скобках после пути, должно существовать в этом файле — как
+и двоеточия, через пробел (возможно, с номером строки) или в скобках после
+пути, должно существовать в этом файле — как
 объявление (theorem/lemma/def/structure/…), namespace, section или поле.
 
 Ловит устаревшие ссылки: удалённые теоремы (zoloIterStep_dec), неформальные
@@ -20,10 +21,25 @@ FIELD = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_]*)\s*:", re.M)  # поля стр�
 PAT_COLON = re.compile(r"([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+\.lean)\s*:\s*([^);|]+)")  # форма: путь файла, двоеточие, имена
 PAT_PAREN = re.compile(r"([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)+\.lean)\s*\(([^)]{4,})\)")  # форма: путь файла, скобки, имена
 PAT_MOD = re.compile(r"\b([A-Z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)\s*\(([^)]{4,})\)")  # форма: модуль X.Y (имена) — без пути файла
+PAT_AFTER = re.compile(r"([A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)*\.lean)(?::\d+)?\s+([A-Za-z_][A-Za-z0-9_]{2,})")  # форма: путь[:строка] имя без двоеточия
 
 _cache: dict = {}  # кэш допустимых имён по файлу
 
 _mod_idx: list = []  # однократный индекс: модульное имя -> путь файла формализации
+
+_sl_idx: list = []  # однократный индекс: суффикс слэш-пути -> путь файла (короткие записи без префикса пакета)
+
+
+def suffix_index() -> dict:  # суффикс слэш-пути (X/Y, Y) -> путь от корня формализации
+    if _sl_idx:  # уже построен
+        return _sl_idx[0]  # готовый
+    idx: dict = {}  # накопитель
+    for v in set(module_index().values()):  # все пути файлов из модульного индекса
+        parts = v.split("/")  # компоненты пути
+        for st in range(0, len(parts)):  # все хвосты пути
+            idx.setdefault("/".join(parts[st:]), v)  # хвост -> полный путь
+    _sl_idx.append(idx)  # запомнить
+    return idx  # итог
 
 
 def module_index() -> dict:  # модульное имя (X.Y / Hagi.X.Y) -> путь файла
@@ -102,6 +118,22 @@ def check() -> int:  # проверка таблицы
                 ok += 1  # счётчик
                 if n not in names:  # объявления нет
                     bad.append((k + 1, path, n))  # замечание
+    sidx = suffix_index()  # короткие пути без префикса пакета -> полный путь
+    for k, l in enumerate(L):  # третий проход: форма «путь[:строка] имя» без двоеточия
+        if not l.startswith("| ") or l.startswith("| ---"):  # не строка таблицы
+            continue  # пропустить
+        for m in PAT_AFTER.finditer(l):  # по ссылкам вида «файл имя»
+            path = m.group(1)  # путь как записан
+            full = path if os.path.exists(os.path.join(ROOT, path)) else sidx.get(path)  # полный путь или суффикс
+            if full is None:  # файл не найден
+                continue  # пропустить
+            names = known(full)  # допустимые имена файла
+            if names is None:  # файла нет
+                continue  # пропустить
+            n = m.group(2)  # имя после пути
+            ok += 1  # счётчик
+            if n not in names:  # объявления нет
+                bad.append((k + 1, full, n))  # замечание
     for ln, path, n in bad:  # печать замечаний
         print(f"{ln}: {path} — нет объявления {n}")  # строка, файл, имя
     print(f"ИТОГ: имён проверено {ok} | без объявления {len(bad)}")  # итог
