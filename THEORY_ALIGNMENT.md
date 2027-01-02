@@ -887,7 +887,7 @@
 | EF21 in-step quantized training | Носителя нет (train_ef21…: 0 вхождений); реальный EF21: train_task_ef21_muon_gpu и _ef21_s |
 | / budget allocation + Fisher tolerances | Fisher_tolerances — вне модуля вызовов нет; для byte-LM не нужны |
 | NonlinearMerge | Вызов только из тестов; слияние базисов/моделей на живом пути не выполняется |
-| STEStep per-row ternary (b1.58) | STEStep per-row ternary (ByteLM/CertifiedStepLM) — мёртвые модели; живой приём весов не квантует |
+| Hagi/Energy/STEStep.lean: tern_row_distortion, tern_row_norm_le — STEStep per-row ternary (b1.58): ошибка тернарного округления строки Σ(v−s·tern)² ≤ d·(s/2)², норма ≤ √d·s/2 | STEStep per-row ternary (ByteLM/CertifiedStepLM) — мёртвые модели; живой приём весов не квантует |
 | reifier save/restore_reified_ops_state | Носителя нет (restore_reified_ops_state: 0 вхождений); реификатор состояния (--resume) удалён |
 | AnytimeMartingale | AnytimeMartingale: anytime-расход значимости и радиус; в приёме ствола — δ-бюджет alpha_rem |
 | GrowthState potential_joint | Носителя нет (potential_joint: 0 вхождений); MIN_RELIEF (0.02) удалён вместе с мёртвым кодом — 0 вхождений |
