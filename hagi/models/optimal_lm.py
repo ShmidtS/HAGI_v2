@@ -615,6 +615,14 @@ class HybridMuonAdamW:
 
 from hagi.base.compact_dict import CompactDict  # компактные словари точного обхода (память: L+4 Б на запись вместо ~250)
 
+def _ce_by_window(lg: t.Tensor, vyf: t.Tensor, n_win: int) -> "np.ndarray":  # CE по окнам на верном байте (log_softmax→exp, не exp(softmax))
+    """Потери по окнам контроля: среднее по позициям окна CE верного байта.
+    Прежнее t.softmax(...).exp() в ветке без смеси давало −log(exp(p)) = −p — не CE."""
+    p = t.log_softmax(lg.reshape(-1, lg.shape[-1]).double(), dim=-1).exp()  # вероятность верного байта: exp(log_softmax)
+    pv = p.cpu().numpy()[np.arange(int(vyf.numel())), vyf.cpu().numpy()]  # вероятность верного класса по позициям
+    return (-np.log(np.maximum(pv, 1e-12))).reshape(n_win, -1).mean(axis=1)  # CE по окнам
+
+
 class HagiOptimalLM:
     """Причинная модель байтовых последовательностей: мульти-лаги, биграммы, двухуровневый Gated DeltaNet, SwiGLU, связанные эмбеддинги."""
 
@@ -1413,7 +1421,7 @@ class HagiOptimalLM:
                 if sym_ctl is None:  # смесь в контроле выключена (HAGI_MIX_VAL=0)
                     ce_n = float(t.nn.functional.cross_entropy(lg.reshape(-1, self.VOCAB), vyf))  # по нейрону
                     mix_star[1] = ce_n; best[1] = ce_n  # нейрон и смесь совпадают: условие по смеси тривиально
-                    vec_n[:] = (-np.log(t.softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[np.arange(vyf_cpu.size), vyf_cpu])).reshape(vy.shape[0], -1).mean(axis=1); vec_m[:] = vec_n.copy()  # потери по окнам (нейрон = смеси)
+                    vec_n[:] = _ce_by_window(lg, vyf, vy.shape[0]); vec_m[:] = vec_n.copy()  # потери по окнам (нейрон = смеси): CE верного байта
                     return ce_n  # по нейрону
                 n_ctl = int(vyf_cpu.size); _ar = np.arange(n_ctl)  # число контрольных позиций и их индексы
                 pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)

@@ -1823,6 +1823,24 @@ def test_compact_dict_get3_matches_get():
     assert d.get3(b"short") is None  # чужая длина ключа
 
 
+def test_val_mix_off_window_ce_is_cross_entropy():
+    """Ветка без смеси (HAGI_MIX_VAL=0): потери по окнам — CE верного байта, не −p.
+
+    Прежнее t.softmax(...).exp() давало −log(exp(p)) = −p (значение вероятности,
+    не кросс-энтропия) — ветка расходилась с веткой смеси (log_softmax→exp)."""
+    import torch as _t  # тензоры
+    import numpy as np  # массивы
+    from hagi.models.optimal_lm import _ce_by_window  # хелпер ветки val_ce
+    _t.manual_seed(0)  # детерминированно
+    lg = _t.randn(4, 8, 16, dtype=_t.float32)  # 4 окна по 8 позиций, словарь 16
+    vy = _t.randint(0, 16, (4, 8))  # цели
+    v = _ce_by_window(lg, vy.reshape(-1), 4)  # потери по окнам
+    ref = _t.nn.functional.cross_entropy(lg.reshape(-1, 16).double(), vy.reshape(-1), reduction="none").numpy().reshape(4, 8).mean(axis=1)  # эталон CE
+    assert np.allclose(v, ref, atol=1e-9), "потери по окнам = CE верного байта"  # совпадает с эталоном CE
+    p = _t.softmax(lg.reshape(-1, 16).double(), dim=-1).numpy()[np.arange(32), vy.reshape(-1).numpy()].reshape(4, 8).mean(axis=1)  # вероятности верного класса по окнам
+    assert not np.allclose(v, -p, atol=1e-3), "не прежняя формула −p"  # старая формула давала −p (≤ 0)
+
+
 def test_tail_mean_only_when_tail_gate_enabled():
     """Замер _tail_mean в приёме — только при включённом гейте средней CE хвостов.
 
