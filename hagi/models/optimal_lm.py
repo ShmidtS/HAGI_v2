@@ -629,8 +629,7 @@ def _rec_getter(d):  # геттер полей записи (pred, cnt, dead) и
 def _ce_by_window(lg: t.Tensor, vyf: t.Tensor, n_win: int) -> "np.ndarray":  # CE по окнам на верном байте (log_softmax→exp, не exp(softmax))
     """Потери по окнам контроля: среднее по позициям окна CE верного байта.
     Прежнее t.softmax(...).exp() в ветке без смеси давало −log(exp(p)) = −p — не CE."""
-    p = t.log_softmax(lg.reshape(-1, lg.shape[-1]).double(), dim=-1).exp()  # вероятность верного байта: exp(log_softmax)
-    pv = p.cpu().numpy()[np.arange(int(vyf.numel())), vyf.cpu().numpy()]  # вероятность верного класса по позициям
+    pv = t.log_softmax(lg.reshape(-1, lg.shape[-1]).double(), dim=-1).gather(-1, vyf[:, None])[..., 0].exp().cpu().numpy()  # вероятность верного байта: gather ДО exp и CPU — не гоняем весь тензор
     return (-np.log(np.maximum(pv, 1e-12))).reshape(n_win, -1).mean(axis=1)  # CE по окнам
 
 
