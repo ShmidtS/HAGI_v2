@@ -106,6 +106,7 @@ def _clone(model):  # копия модели с теми же весами
     from hagi.models.optimal_lm import BYPASS_L  # длина ключа дальнего словаря
     for _k, _L in (("bypass_t5", 5), ("bypass_t3", 3), ("bypass_l", BYPASS_L)):  # пустые словари того же типа, что у модели
         if _k in model.__dict__: setattr(m, _k, CompactDict(_L))  # заменить {} на пустой CompactDict
+    m.bypass_boost = 0.0  # словарь обхода снят: фитнес сравнивает стволы, а не защиту (bypass_fit/apply при 0 — пустышки)
     return m  # копия
 
 

@@ -1841,6 +1841,24 @@ def test_val_mix_off_window_ce_is_cross_entropy():
     assert not np.allclose(v, -p, atol=1e-3), "не прежняя формула −p"  # старая формула давала −p (≤ 0)
 
 
+def test_evolve_clone_zeroes_bypass_boost():
+    """Клон для фитнеса снимает словарь обхода: _clone обещал «без словаря и буста», а boost = -1
+    копировался и train_optimal звал bypass_fit — оценка генома включала словарь.
+
+    Замер на 24 КБ текста, same genome: fitness(boost=-1) 1.7401, fitness(boost=0) 1.6961
+    (−0.044 nat в пользу чистой оценки ствола)."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    from hagi.selfdev.evolve import _clone  # клон фитнеса
+    import torch as _t  # тензоры
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # модель с вкл. словарём по умолчанию
+    assert m.bypass_boost != 0.0  # по умолчанию — формула β* (не 0)
+    c = _clone(m)  # копия для оценок эволюции
+    assert c.bypass_boost == 0.0  # словарь и буст сняты
+    c.bypass_fit(bytes(range(65, 91)) * 16)  # прогон словаря — при boost = 0 пустышка
+    assert len(c.bypass_t5) == 0 and len(c.bypass_l) == 0  # словари остались пустыми
+    assert _t.isfinite(c.logits(_t.tensor([[65, 66, 67, 68, 69]]))).all()  # logits считаются
+
+
 def test_bypass_apply_tolerates_plain_dict():
     """bypass_apply работает и с обычным dict (клон evolve, загрузка из pt): get3 есть только у CompactDict.
 
