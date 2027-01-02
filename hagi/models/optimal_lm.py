@@ -845,7 +845,10 @@ class HagiOptimalLM:
         ctx = ctx.to(self.device)  # контекст — на устройство модели (вход может прийти с процессора)
         if not t.is_grad_enabled() and ctx.dim() == 2 and ctx.shape[0] * ctx.shape[1] > SEQ_MAX_POS:  # память активаций ограничена позициями (IdealModel4.bytes): инференс без графа — чанками по контекстам
             return t.cat([self.logits(ctx[i0:i0 + SEQ_MAX_POS // ctx.shape[1]]) for i0 in range(0, ctx.shape[0], SEQ_MAX_POS // ctx.shape[1])], dim=0)  # (B, 256) — маленький выход вместо (B, T, 256)
-        h_out = self._rms(self.forward_hidden(ctx), self.g_out)  # скрытое последней позиции
+        h_out = self._rms(self.forward_hidden(ctx), self.g_out)  # скрытое всех позиций (ствол)
+        return self._logits_from_hidden(ctx, h_out)  # остаток пути по готовому скрытому ствола
+
+    def _logits_from_hidden(self, ctx: t.Tensor, h_out: t.Tensor) -> t.Tensor:  # логиты по ГОТОВОМУ скрытому ствола (без повторного forward_hidden)
         h_out = self._apply_adapter(h_out)  # адаптер домена
         h_last = h_out[:, -1, :]  # последняя позиция
         lg = (self._head(h_last) @ self.emb.T) * self.out_scale + self.b_out  # связанные эмбеддинги

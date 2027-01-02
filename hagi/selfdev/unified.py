@@ -1272,17 +1272,26 @@ class Unified:
             −log softmax(logits(X_i))[y_i]. Адаптер, не меняющий выход (B = 0),
             даёт базовую CE без адаптера. Адаптер временно ставится на модель
             и снимается перед возвратом."""
+        return self._adapter_val_ce_many([ad], X, y)[0]  # один адаптер — через общий путь (ствол один проход)
+
+    def _adapter_val_ce_many(self, ads, X, y) -> list:  # CE по каждому примеру для нескольких адаптеров за ОДИН проход ствола
+        """Скрытое замороженного тела одно и то же для всех адаптеров (адаптер — добавка к нему):
+        прежде «до» и «после» гоняли forward_hidden по одним и тем же окнам дважды (замер CPU: 90 с на 4096 окон
+        против 669 с на 60 шагов адаптера) — теперь ствол считается один раз на батч."""
         t = self.model.t  # torch из модели
-        self.model.domain_adapter = ad  # подставить проверяемый адаптер
-        out = []  # CE по батчам
+        outs: list = [[] for _ in ads]  # CE по батчам для каждого адаптера
         with t.no_grad():  # без вычисления градиентов
             for i in range(0, len(X), 128):  # батчи по 128 окон: i = 0, 128, 256, ...
-                lg = self.model.logits(X[i:i + 128])  # логиты батча окон i..i+127
-                out.append(t.nn.functional.cross_entropy(  # CE каждого примера батча ...
-                    lg, y[i:i + 128].to(lg.device),  # ... логиты и цели того же батча на одном устройстве ...
-                    reduction="none").cpu().numpy())  # ... без усреднения; в массив numpy
+                ctx = X[i:i + 128].to(self.model.device)  # окна батча на устройстве модели
+                h_out = self.model._rms(self.model.forward_hidden(ctx), self.model.g_out)  # скрытое ствола — один раз на батч
+                for k, ad in enumerate(ads):  # по адаптерам
+                    self.model.domain_adapter = ad  # подставить проверяемый адаптер
+                    lg = self.model._logits_from_hidden(ctx, h_out)  # логиты по готовому скрытому
+                    outs[k].append(t.nn.functional.cross_entropy(  # CE каждого примера батча для этого адаптера
+                        lg, y[i:i + 128].to(lg.device),  # логиты и цели того же батча на одном устройстве
+                        reduction="none").cpu().numpy())  # без усреднения; в массив numpy
         self.model.domain_adapter = None  # снять адаптер с модели
-        return np.concatenate(out)  # склеить батчи: массив длины N
+        return [np.concatenate(o) for o in outs]  # склеить батчи: массив длины N на адаптер
 
     def _fit_domain_adapter(self, source: str) -> dict:
         """Обучить доменный адаптер и принять его только по парному гейту.
@@ -1332,8 +1341,8 @@ class Unified:
         # > радиуса + 0.005 лишь в 3 из 111 — выигрыш низкорангового адаптера реально мал.
         _vi = np.arange(cut, n)  # все проверочные позиции
         val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # проверочных позиций не больше ADAPTER_VAL_WINDOWS — все подряд (шаг 1, окна перекрываются; домены короче ~27 КБ); больше — прореживание с шагом ≥ k, окна не перекрываются (посылка indep_threshold EB-радиуса); прежний linspace давал шаг < k и занижал радиус
-        before = self._adapter_val_ce(LowRankAdapter(bank.d, 1), *val)  # базовая CE: адаптер ранга 1 без обучения — практически тождество (старт B = ε·шум при HAGI_ASYM_EPS = 1e-3: сдвиг CE ≤ 0.002 nat, замер 26.12 на 24 доменах)
-        best, report = None, {"status": "HOLD", "baseline_ce": float(before.mean()), "cands": int(len(cands)),  # лучший кандидат и итог: статус HOLD, средняя базовая CE, число кандидатов ...
+        _ad0 = LowRankAdapter(bank.d, 1)  # базовая CE: адаптер ранга 1 без обучения — практически тождество (старт B = ε·шум при HAGI_ASYM_EPS = 1e-3: сдвиг CE ≤ 0.002 nat, замер 26.12 на 24 доменах)
+        best, report = None, {"status": "HOLD", "baseline_ce": None, "cands": int(len(cands)),  # лучший кандидат и итог: статус HOLD, средняя базовая CE, число кандидатов ...
                               "attempts": []}  # ... и пустой список попыток
         for c in cands:  # по кандидатам
             self.model.domain_adapter = c  # поставить кандидата на модель
@@ -1341,7 +1350,8 @@ class Unified:
                 self.model.adapter_head_step(*self._windows(  # обучить только A, B адаптера на батче окон ...
                     source, rng.integers(0, cut, 128)))  # ... 128 случайных позиций из [0, cut)
             self.model.domain_adapter = None  # снять кандидата с модели
-            after = self._adapter_val_ce(c, *val)  # CE кандидата на тех же проверочных окнах
+            before, after = self._adapter_val_ce_many([_ad0, c], *val)  # «до» (тождество) и «после» кандидата — за один проход ствола
+            if report["baseline_ce"] is None: report["baseline_ce"] = float(before.mean())  # базовая CE в отчёт (один раз)
             # Граница — эмпирический Бернштейн (paired_margin_eb), а не нормальная эвристика mean − 2.4·SE:
             # последняя не даёт конечной гарантии и при n = 1 даёт SE = 0; здесь K = len(cands) кандидатов
             # оценены на одних окнах — объединение по K (объединение вероятностей ложного приёма по K).
@@ -2533,7 +2543,7 @@ class Unified:
             return None  # волокно не участвует
         _vi = np.arange(0, max(1, len(data) - self.model.k - 1)); _val = self._windows(source, _vi if (ADAPTER_VAL_WINDOWS <= 0 or len(_vi) <= ADAPTER_VAL_WINDOWS) else _vi[::max(self.model.k, -(-len(_vi) // ADAPTER_VAL_WINDOWS))])  # шаг ≥ k: окна не перекрываются, разности независимы (посылка indep_threshold; прежний linspace давал шаг < k и занижал радиус); ADAPTER_VAL_WINDOWS = 0 (все окна) — без деления на ноль  # окна домена
         from hagi.base.trunk_ops import paired_margin_eb  # парная EB-граница (как в trunk-гейте)
-        _v_ad = self._adapter_val_ce(self.adapter_bank._adapters[source], *_val); _v_tr = self._adapter_val_ce(_LRA(self.adapter_bank.d, 1), *_val)  # CE по окнам: с волокном и ствола
+        _v_tr, _v_ad = self._adapter_val_ce_many([_LRA(self.adapter_bank.d, 1), self.adapter_bank._adapters[source]], *_val)  # CE по окнам: ствол и адаптер — за один проход ствола
         _d = _v_tr - _v_ad; _ce_ad, _ce_tr = float(_v_ad.mean()), float(_v_tr.mean())  # парная разность (> 0 — волокно лучше) и средние
         _alpha = 0.05 / max(1, len(self.ADAPTER_RANKS))  # Bonferroni по числу испробованных рангов (unified_gate_bonf)
         _lcb = float(_d.mean()) - paired_margin_eb(_d, n_states=1, delta=_alpha)  # априорный клип c=1 здесь НЕПРИМЕНИМ: член 2·c·L/n = 0.23 нат при 64 окнах / 0.058 при 256 — больше порога, гейт либо слеп, либо ложен (замер, tests/test_anchor_gate.py); выборочный b — как на 375d41f (живой прогон подтверждён)  # доказанная нижняя граница на парных окнах (TO-CODE 21zj)

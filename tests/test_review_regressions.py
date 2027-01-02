@@ -416,7 +416,7 @@ def test_accept_via_adapter_all_windows_no_zero_division(monkeypatch) -> None:  
         d = 8; _adapters = {"ns_x": type("Ad", (), {"r": 2})()}  # ширина банка и адаптер ранга 2 для домена ns_x
     u.adapter_bank = _Bank()  # банк
     monkeypatch.setattr(u, "_windows", lambda source, pos: (pos, pos))  # окна-заглушка: длина = число позиций
-    monkeypatch.setattr(u, "_adapter_val_ce", lambda ad, X, y: (np.full(len(X), 0.5) if getattr(ad, "r", None) == 2 else np.full(len(X), 1.0)))  # адаптер лучше ствола на 0.5 нат
+    monkeypatch.setattr(u, "_adapter_val_ce_many", lambda ads, X, y: [np.full(len(X), 0.5) if getattr(ad, "r", None) == 2 else np.full(len(X), 1.0) for ad in ads])  # адаптер лучше ствола на 0.5 — за один проход ствола
     entry = {"adapter": {"status": "GROW"}}  # гейт адаптера пропустил
     data = bytes(400)  # домен длиной больше k + 2
     res = u._accept_via_adapter("ns_x", data, entry, rolled_back=True)  # реальный метод
@@ -1839,6 +1839,33 @@ def test_val_mix_off_window_ce_is_cross_entropy():
     assert np.allclose(v, ref, atol=1e-9), "потери по окнам = CE верного байта"  # совпадает с эталоном CE
     p = _t.softmax(lg.reshape(-1, 16).double(), dim=-1).numpy()[np.arange(32), vy.reshape(-1).numpy()].reshape(4, 8).mean(axis=1)  # вероятности верного класса по окнам
     assert not np.allclose(v, -p, atol=1e-3), "не прежняя формула −p"  # старая формула давала −p (≤ 0)
+
+
+def test_adapter_val_ce_many_equals_single_and_logits():
+    """_adapter_val_ce_many считает ствол ОДИН раз на батч и даёт CE каждого адаптера побитно как model.logits.
+
+    Замер CPU на книге (4096 окон): forward 90 с, 60 шагов адаптера 669 с — прежде «до» и «после» гоняли
+    forward_hidden по одним окнам дважды."""
+    import numpy as np  # массивы
+    import torch as t  # тензоры
+    import hagi.models.optimal_lm as OL  # модель
+    from hagi.base.trunk_ops import LowRankAdapter  # адаптер
+    from hagi.selfdev.unified import Unified  # носитель _adapter_val_ce
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=3)  # крошечная модель
+    u = object.__new__(Unified); u.model = m  # экземпляр без конструктора
+    rng = np.random.default_rng(0)  # генератор окон
+    X = t.as_tensor(rng.integers(0, 256, size=(40, m.k)), dtype=t.long)  # окна
+    y = t.as_tensor(rng.integers(0, 256, size=(40,)), dtype=t.long)  # цели
+    ad1, ad2 = LowRankAdapter(m.dim, 1, seed=0), LowRankAdapter(m.dim, 2, seed=1)  # два адаптера
+    got = u._adapter_val_ce_many([ad1, ad2], X, y)  # оба за один проход ствола
+    for ad, g in zip((ad1, ad2), got):  # каждый адаптер — против пути через logits
+        m.domain_adapter = ad  # подставить адаптер
+        with t.no_grad(): lg = m.logits(X)  # прежний путь: полный forward + адаптер
+        ref = t.nn.functional.cross_entropy(lg, y.to(lg.device), reduction="none").cpu().numpy()  # эталон
+        m.domain_adapter = None  # снять
+        assert np.array_equal(g, ref)  # побитно равно
+    assert np.array_equal(u._adapter_val_ce(ad2, X, y), got[1])  # одиночный вызов — тот же результат
+    assert u.model.domain_adapter is None  # адаптер снят после вызова
 
 
 def test_ctx_probs_inplace_keeps_uni_and_distribution():
