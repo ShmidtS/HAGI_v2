@@ -1841,6 +1841,20 @@ def test_val_mix_off_window_ce_is_cross_entropy():
     assert not np.allclose(v, -p, atol=1e-3), "не прежняя формула −p"  # старая формула давала −p (≤ 0)
 
 
+def test_val_ce_gather_before_exp_equals_full_softmax():
+    """val_ce берёт вероятность верного байта через gather ДО exp и CPU (тот же log_softmax).
+
+    Прежде log_softmax(...).double().exp().cpu().numpy()[ar, y] гонял 268 МБ (131072×256 float64)
+    ради 131k значений: CPU-микро 0.061 → 0.017 с на вызов, значения побитно те же."""
+    import numpy as np  # массивы
+    import torch as t  # тензоры
+    lg = t.tensor([[1.0, 2.0, 3.0], [0.5, -1.0, 0.0]], dtype=t.float32)  # малые логиты
+    y = t.tensor([2, 0], dtype=t.long)  # верные классы
+    full = t.log_softmax(lg.double(), dim=-1).exp().cpu().numpy()[np.arange(2), y.numpy()]  # прежний путь
+    got = t.log_softmax(lg.double(), dim=-1).gather(-1, y[:, None])[..., 0].exp().cpu().numpy()  # новый путь
+    assert np.array_equal(full, got)  # gather до exp — те же значения
+
+
 def test_adapter_val_ce_many_equals_single_and_logits():
     """_adapter_val_ce_many считает ствол ОДИН раз на батч и даёт CE каждого адаптера побитно как model.logits.
 

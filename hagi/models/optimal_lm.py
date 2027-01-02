@@ -1439,7 +1439,7 @@ class HagiOptimalLM:
                     vec_n[:] = _ce_by_window(lg, vyf, vy.shape[0]); vec_m[:] = vec_n.copy()  # потери по окнам (нейрон = смеси): CE верного байта
                     return ce_n  # по нейрону
                 n_ctl = int(vyf_cpu.size); _ar = np.arange(n_ctl)  # число контрольных позиций и их индексы
-                pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).exp().cpu().numpy()[_ar, vyf_cpu]  # вероятность верного байта: нейрон (на процессоре)
+                pne_np = t.log_softmax(lg.reshape(-1, self.VOCAB).double(), dim=-1).gather(-1, vyf[:, None])[..., 0].exp().cpu().numpy()  # вероятность верного байта: gather ДО exp и CPU — не гоняем 268 МБ (131072×256 float64)
                 pq = np.stack([sym_ctl[0].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu], sym_ctl[1].reshape(n_ctl, self.VOCAB)[_ar, vyf_cpu]])  # PPM и LZP: вероятность верного байта
                 c = np.concatenate([np.zeros((2, 1)), np.cumsum(np.minimum(HEDGE_CLIP, -np.log(np.maximum(pq, 1e-12))), axis=1)], axis=1)[:, :-1]  # накопленная ошибка эксперта ДО позиции
                 cert_check(HEDGE_ETA > 0.0, "hedge.eta_pos", "η > 0")  # запрет η·клип ≤ ½ снят: причинный регрет hedge_causal_regret и безусловный Йенсен mwu_potential_jensen (TO-CODE 21zz-CN)
