@@ -1990,3 +1990,27 @@ def test_muon_step_g2_sum_reuses_gg_and_empty_vecs() -> None:  # профиль:
     opt.step()  # шаг при пустых vecs — прежде UnboundLocalError d
     assert opt._g2_n == 2  # обе матрицы с градиентом учтены
     assert opt._g2_sum == opt._gn_step  # сумма квадратов градиентов = накопленное шагом _gg
+
+
+def test_bypass_save_skips_rebuild_until_ballast_is_material(tmp_path):  # 2.6 с из 5.3 с сохранения
+    """bypass_save пересобирает словарь from_records, только когда отбрасываемого балласта > 5 %.
+
+    За приём в дальний словарь набегает 0.63 % (40k из 6.4M) cnt0/dead-записей, а пересборка
+    5.5M записей стоила 2.6 с на каждое сохранение. Мёртвые и нулевые записи не голосуют
+    (bypass_apply требует not dead и cnt >= MIN), поэтому малым балластом можно пренебречь."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    from hagi.base.compact_dict import CompactDict  # компактный словарь
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # модель
+    m.bypass_boost = 1.0  # словари включены
+    d = CompactDict(OL.BYPASS_L)  # дальний словарь
+    for i in range(1000): d[b"%024d" % i] = [65, 0 if i < 5 else 3, False]  # 0.5 % нулевых (мало)
+    m.bypass_l = d  # подставить
+    m.bypass_save(str(tmp_path / "l.bin"))  # сохранить
+    assert m.bypass_l is d and int(m.bypass_l._n) == 1000  # малая доля — без пересборки
+    d2 = CompactDict(OL.BYPASS_L)  # второй словарь
+    for i in range(1000): d2[b"%024d" % i] = [65, 0 if i < 100 else 3, False]  # 10 % нулевых (много)
+    m.bypass_l = d2  # подставить
+    m.bypass_save(str(tmp_path / "l2.bin"))  # сохранить
+    assert m.bypass_l is not d2 and int(m.bypass_l._n) == 900  # > 5 % — пересборка
+    r = m.bypass_load(str(tmp_path / "l.bin"), OL.BYPASS_L)  # прочитать первый файл
+    assert int(r._n) == 1000  # записан целиком (с нулевыми записями)

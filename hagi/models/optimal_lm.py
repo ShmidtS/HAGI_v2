@@ -1110,7 +1110,8 @@ class HagiOptimalLM:
         if _drop_dead: keep &= ~dead  # мёртвые не пишутся
         if _drop0: keep &= cnt != 0  # одиночные дальнего словаря не пишутся
         if _drop1: keep &= cnt != 1  # одиночные t5/t3 не пишутся
-        if _drop0 or _drop1:  # балласт выгружается и из ПАМЯТИ (на логиты не влияет: такие записи не голосуют)
+        _drop_frac = float(int((~keep).sum())) / max(1, n)  # доля отбрасываемого балласта (за приём накапливается 0.63 %: 40k из 6.4M)
+        if (_drop0 or _drop1) and _drop_frac > 0.05:  # балласт выгружается и из ПАМЯТИ (на логиты не влияет: такие записи не голосуют), но пересборка from_records 5.5M записей = 2.6 с из 5.3 с сохранения — при малой доле копится до 5 %
             from hagi.base.compact_dict import CompactDict  # словарь с векторной сборкой
             _k = np.ascontiguousarray(keys[keep]); _p = np.ascontiguousarray(pred[keep])  # ключи и предсказания после маски
             _c = np.ascontiguousarray(cnt[keep]); _d = np.ascontiguousarray(dead[keep].astype(np.uint8))  # счётчики и флаги
