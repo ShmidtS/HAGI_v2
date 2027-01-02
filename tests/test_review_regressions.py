@@ -1779,6 +1779,25 @@ def test_bypass_journal_has_no_dead_t3():
     assert m.bypass_t3.get(b"abc") == [ord("d"), 3, False]  # 3-байтовая запись на месте
 
 
+def test_trie_put_uses_prefetched_entry():
+    """_trie_put с уже прочитанной записью e даёт то же, что обычный вызов с выборкой внутри.
+
+    bypass_fit читает запись словаря один раз (для журнала и для обновления) и передаёт её в
+    _trie_put: двойная выборка на каждом байте стоила ~15 % времени приёма словарей."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель на доступном устройстве
+    m2 = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # вторая модель: свой счётчик отказов
+    a, b = {}, {}  # два словаря: обычный путь и с пре-выборкой
+    k = b"abcde"  # ключ контекста
+    m._trie_put(a, k, 65)  # обычный путь: выборка внутри
+    m2._trie_put(b, k, 65, b.get(k))  # путь приёма: e уже прочитана
+    assert a[k] == b[k] == [65, 1, False]  # новая запись одинакова
+    m._trie_put(a, k, 65); m2._trie_put(b, k, 65, b.get(k))  # повтор того же байта
+    assert a[k] == b[k]  # счётчик успехов одинаково вырос
+    m._trie_put(a, k, 66); m2._trie_put(b, k, 66, b.get(k))  # конфликт: другой следующий байт
+    assert a[k] == b[k]  # запись одинаково стала сбойной
+
+
 def test_tail_mean_only_when_tail_gate_enabled():
     """Замер _tail_mean в приёме — только при включённом гейте средней CE хвостов.
 
