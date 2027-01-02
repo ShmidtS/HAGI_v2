@@ -606,7 +606,7 @@
 | RL/GRPO | в коде не было | центрированное преимущество суммы не имеет: A_i = r_i − mean(r), поэтому Σ A_i = Σ r_i − n·mean(r) = 0 тождественно, независимо от масштаба награды; замер на 1000 значений даёт −1.4e−13, на 100000 значений порядка 1e6 — 1.6e−06, то есть расхождение только от округления float64, а не от алгоритма |
 | Adaptive/Switch MoE load-balance | в коде не было | ΣP²: uniform 0.1250, случайный 0.2221 |
 | regCov_det_unit | в коде не было | при λ > 0 матрица XXᵀ + λI положительно определена, поэтому det > 0: минимальное собственное значение равно ровно λ (собственные числа XXᵀ неотрицательны, сдвиг на λI поднимает их до σ + λ); замер на 40×8, λ = 0.5: det = 7.322e+02, минимум спектра 0.5000 — сдвиг задаёт нижнюю границу, а не знак |
-| anti-forgetting / fresh-data приоритет replay | `hagi/selfdev/unified.py::Unified._interleave_replay` | Реплей чередует свежее и повтор (блок 4096, REPLAY_UNIT 2048); вне живого пути при REPAIR_MODE = off |
+| anti-forgetting / fresh-data приоритет replay | `hagi/selfdev/unified.py::Unified._interleave_replay` | Реплей чередует свежее и повтор (блок 4096, REPLAY_UNIT 2048) в живом пути приёма; REPAIR_MODE = off выключает только раунды _repair_forgetting |
 | главная теорема (c) wr-концентрация | `hagi/core/memory/audit.py::hoeffding_radius` | Замена на wr-границу не оправдана (YAGNI) |
 | Рост ствола против забывания | `hagi/selfdev/unified.py::Unified._repair_forgetting` | Блоки роста не несут старую память: +2.07 против +0.55 без блоков; рост блоков выключен (GROW_FRESH = 0) |
 | «Надя»: базовая линия CE 3.52 (RopeAttentionByteLM) | вне живого пути: `hagi/models/lm.py::RopeAttentionByteLM` | CE 3.52 на синтетике против 1.81 продакшн; стенды replay_sweep / batch_sweep вне живого пути |
