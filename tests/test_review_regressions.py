@@ -2032,3 +2032,17 @@ def test_derive_data_tasks_vectorized_conflict_check() -> None:  # 1.85 с tolis
     rng = np.random.default_rng(0)  # генератор для случайных байтов
     rnd = rng.integers(0, 256, 4000, dtype=np.uint8).tobytes()  # случайный поток
     assert derive_data_tasks(rnd) == []  # точных законов нет
+
+
+def test_pack_state_basis_wrapper_roundtrip() -> None:  # 1204 SVD в save, 0.9 с на базисы GPM
+    """_Basis: базисы GPM не гоняются через SVD при сохранении (_low_rank_pack на 864×561 = 576 мс).
+
+    У базиса столбцы ортонормированы, ранг = min(строк, столбцов) → r·(m+n) ≥ 0.9·m·n, сжатия не будет.
+    Обёртка проходит _pack_state как есть и разворачивается _unpack_state обратно в тензор."""
+    from hagi.selfdev.unified import _Basis, _pack_state, _unpack_state  # обёртка и упаковка состояния
+    w = t.randn(432, 280)  # базис GPM (форма как W_loc)
+    pk = _pack_state({"gpm_left": {"a": _Basis(w)}})  # упаковать состояние
+    assert isinstance(pk["gpm_left"]["a"], _Basis)  # _pack_state не трогает завёрнутый базис
+    up = _unpack_state(pk)  # развернуть
+    assert t.is_tensor(up["gpm_left"]["a"]) and tuple(up["gpm_left"]["a"].shape) == (432, 280)  # тензор на месте
+    assert float((up["gpm_left"]["a"] - w).abs().max()) == 0.0  # значения байт-в-байт

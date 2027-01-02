@@ -70,6 +70,13 @@ def _replace_with_retry(src, dst, attempts: int = 60, pause: float = 0.25) -> No
             _time.sleep(pause)  # подождать и повторить
 
 
+class _Basis:  # базис GPM: обёртка «не сжимать» — столбцы ортонормированы, ранг = min(строк, столбцов), SVD впустую (864×561 = 576 мс)
+    __slots__ = ("t",)  # только тензор
+
+    def __init__(self, t) -> None:  # сохранить тензор как есть
+        self.t = t  # сам тензор
+
+
 def _pack_state(obj):  # упаковать тензоры состояния по прямоугольной опоре (без потерь)
     """Тензор 2-D с плотной ограничивающей рамкой < 90 % размера хранится как рамка (срез + смещения).
 
@@ -183,6 +190,8 @@ def _unpack_state(obj):  # восстановить тензоры из рамо
 
         Нули вне рамки — не приближение: сохранённый срез содержит все ненулевые элементы."""
     import torch as _t  # тензоры
+    if isinstance(obj, _Basis):  # базис GPM в обёртке «не сжимать»
+        return obj.t  # вернуть тензор
     if isinstance(obj, dict):  # словарь
         return {k: _unpack_state(v) for k, v in obj.items()}  # рекурсивно
     if isinstance(obj, (list, tuple)):  # список или кортеж
@@ -3703,14 +3712,14 @@ class Unified:
                     _alias[_n] = _canon[_h]  # восстановится по каноническому имени
                 else:  # первый такой базис
                     _canon[_h] = _n  # запомнить каноническое имя
-            st["gpm_left"] = {_n: _g[_n] for _n in _canon.values()}  # только уникальные базисы (718 КБ без потерь)
+            st["gpm_left"] = {_n: _Basis(_g[_n]) for _n in _canon.values()}  # только уникальные базисы (718 КБ без потерь); обёртка _Basis — без SVD: ранг = min, сжатия не будет
             if _alias: st["gpm_alias"] = _alias  # псевдонимы: имя параметра -> каноническое имя базиса
             st["gpm_dtype_half"] = bool(_half)  # признак хранения: load приводит к float32 модели в любом случае
         if os.environ.get("HAGI_SERVE_ONLY", "0") == "1":  # режим serve-артефакта: базисы GPM и книга не нужны инференсу
             st.pop("gpm_left", None); st.pop("gpm_alias", None); st.pop("gpm_dtype_half", None)  # базисы только для обучения (зануление всех 16 даёт CE 0.0000)
         gpm_r = getattr(self.model, "gpm_right", None)  # правые базисы GPM (softmax-голова emb)
         if gpm_r:  # есть
-            st["gpm_right"] = {n: U.detach().cpu() for n, U in gpm_r.items()}  # имя параметра -> базис
+            st["gpm_right"] = {n: _Basis(U.detach().cpu()) for n, U in gpm_r.items()}  # имя параметра -> базис (обёртка _Basis: без SVD)
         # Сохранить геометрию внимания (theta0/lam): без них load() молча
         # вернёт значения по умолчанию, и обученный профиль свежести
         # изменится после перезапуска.
