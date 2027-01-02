@@ -2014,3 +2014,21 @@ def test_bypass_save_skips_rebuild_until_ballast_is_material(tmp_path):  # 2.6 �
     assert m.bypass_l is not d2 and int(m.bypass_l._n) == 900  # > 5 % — пересборка
     r = m.bypass_load(str(tmp_path / "l.bin"), OL.BYPASS_L)  # прочитать первый файл
     assert int(r._n) == 1000  # записан целиком (с нулевыми записями)
+
+
+def test_derive_data_tasks_vectorized_conflict_check() -> None:  # 1.85 с tolist из 2.16 с символьной фазы
+    """derive_data_tasks: проверка конфликта таблицы через bincount(weights=y) даёт те же законы.
+
+    Прежде перебор наблюдений шёл Python-циклом (X.tolist(), y.tolist() — 63 700 вызовов, 1.85 с из 2.16 с):
+    таблица = (сумма выходов по набору > 0), конфликт = 0 < сумма < счёт набора. Детерминированное
+    отображение байта даёт точные законы, случайный поток — пусто (проверено сравнением с прежней версией)."""
+    from hagi.selfdev.cycle import derive_data_tasks  # символьная фаза: законы из данных
+    x = 1  # стартовый байт детерминированного отображения
+    out = bytearray()  # накопитель потока
+    for _ in range(4000): out.append(x); x = (x * 3 + 1) & 255  # x -> (3x+1) mod 256: следующий байт — функция предыдущего
+    ts = derive_data_tasks(bytes(out))  # искать точные битовые законы
+    assert len(ts) >= 1  # детерминированное отображение байта даёт законы
+    assert len(set(v[0] for v in ts[0]["truth"].values())) >= 2  # найденная функция не константа
+    rng = np.random.default_rng(0)  # генератор для случайных байтов
+    rnd = rng.integers(0, 256, 4000, dtype=np.uint8).tobytes()  # случайный поток
+    assert derive_data_tasks(rnd) == []  # точных законов нет

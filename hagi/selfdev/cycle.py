@@ -71,19 +71,17 @@ def derive_data_tasks(data: bytes, ctx_bytes: int = 2, max_arity: int = 3,  # б
                 for phase in range(period):  # по фазам внутри периода
                     sel = codes % period == phase  # маска целей одной фазы
                     X = X_all[sel]  # входы слоя
-                    if len(X) < 64 or not np.all(np.bincount(X, minlength=n_sets) > 0):  # мало наблюдений или таблица неполная — сертифицировать нечего
+                    _cnt = np.bincount(X, minlength=n_sets)  # сколько наблюдений на набор входа (один раз на фазу)
+                    if len(X) < 64 or not np.all(_cnt > 0):  # мало наблюдений или таблица неполная — сертифицировать нечего
                         continue  # следующая фаза
                     targets = idx[ctx_bytes:][sel]  # байты-цели слоя
                     for out_bit in range(7):  # по битам выхода (старший не берём)
                         y = (targets >> out_bit) & 1  # выходной бит следующего байта на этой фазе
-                        tab = np.zeros(n_sets, dtype=np.int64)  # значение выхода для каждого набора входов
-                        first = np.zeros(n_sets, dtype=bool)  # набор уже встретился
-                        ok = True  # консистентность: каждый набор входов даёт один выход
-                        for xv, yv in zip(X.tolist(), y.tolist()):  # по наблюдениям слоя
-                            if first[xv] and tab[xv] != yv:  # противоречие: тот же вход — другой выход
-                                ok = False; break  # закон не выполняется
-                            first[xv] = True; tab[xv] = yv  # запомнить выход набора
-                        if not ok or len(set(tab.tolist())) < 2:  # противоречие или постоянная функция
+                        _s = np.bincount(X, weights=y, minlength=n_sets)  # сумма выходов на набор (y ∈ {0,1} — точно в float64)
+                        if np.any((_s > 0) & (_s < _cnt)):  # 0 < сумма < счёта: тот же вход даёт другой выход — противоречие
+                            continue  # закон не выполняется
+                        tab = (_s > 0).astype(np.int64)  # значение выхода для каждого набора входов (все наборы встретились)
+                        if len(set(tab.tolist())) < 2:  # постоянная функция
                             continue  # следующий бит выхода
                         flips = np.arange(n_sets)[:, None] ^ (1 << np.arange(nbits))[None, :]  # для каждого набора — соседние наборы с одним изменённым входом
                         dep = sum(1 for q in range(nbits) if np.any(tab != tab[flips[:, q]]))  # число входов, от которых функция зависит
