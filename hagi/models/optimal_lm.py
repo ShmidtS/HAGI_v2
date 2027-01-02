@@ -723,7 +723,7 @@ class HagiOptimalLM:
 
     def generate_stream(self, prompt, max_bytes: int = 4096, temp: float = 0.5, seed: int = 1, chunk: int | None = None, sym_mix=None, explain: list | None = None, soft_stop_at: int | None = None):  # потоковая генерация (chunk, sym_mix — совместимость сигнатуры, не используются)
         """Модель сама решает, сколько читать и сколько отвечать.
-        Читать: ВЕСЬ prompt прогоняется смешанным предиктором (Mirror-Hedge: модель + PPM 0..4 + LZP; состояние
+        Читать: ВЕСЬ prompt прогоняется смешанным предиктором (Mirror-Hedge: модель + PPM 0..ppm_order + LZP; состояние
         модели — StreamState с CUDA-graph), контекст не ограничен окном k: состояние несёт всё прочитанное.
         Отвечать: остановка по решению модели — (а) низкая уверенность: 8 шагов подряд максимальная
         вероятность < 1.2/256 (модель «не знает, что дальше»); (б) повтор: 8 одинаковых байтов подряд;
@@ -765,7 +765,7 @@ class HagiOptimalLM:
             prompt = b" " * (self.k - len(prompt)) + prompt  # дополнить пробелами слева
         buf = list(prompt[-self.k:])  # окно
         out = bytearray()  # результат
-        # Генерация — СМЕШАННЫМ предиктором (21zz-B, P0): та же Mirror-Hedge-смесь «модель + PPM 0..4 + LZP», что и
+        # Генерация — СМЕШАННЫМ предиктором (21zz-B, P0): та же Mirror-Hedge-смесь «модель + PPM 0..ppm_order + LZP», что и
         # архиватор. Замер на живой книге (5 доменов): чистая модель 2.04 nat/байт, смесь 0.63, черновик 0.84 —
         # прежний путь (логиты forward_seq по всему окну на каждый байт + черновик с фиксированным весом) был
         # и медленнее, и в 3 раза хуже. Состояние модели — StreamState с CUDA-graph (побитно равен step).
@@ -1334,7 +1334,7 @@ class HagiOptimalLM:
         return lg  # логиты
 
     def _mix_control(self, tr_arr: np.ndarray, va_arr: np.ndarray, v_starts: np.ndarray, seq_len: int) -> tuple[np.ndarray, np.ndarray] | None:  # вероятности PPM и LZP на контрольных позициях: [окно, позиция, байт]
-        """Символьные эксперты (PPM 0..4 + LZP) учатся по ОБУЧАЮЩЕЙ части, затем идут по контролю подряд; контроль им заранее не виден."""
+        """Символьные эксперты (PPM 0..ppm_order + LZP) учатся по ОБУЧАЮЩЕЙ части, затем идут по контролю подряд; контроль им заранее не виден."""
         if len(va_arr) < 2 or len(v_starts) == 0:  # контроля нет
             return None  # смесь невозможна
         # Кэш: символьная смесь — функция ТОЛЬКО данных (обучающая часть + контроль), модель не участвует;
@@ -2038,7 +2038,7 @@ class MirrorHedgeStreamPredictor:
         self.uni = np.ones(256, dtype=np.float64)  # счётчик порядка 0
         self.ppm_order = int(os.environ.get("HAGI_PPM_ORDER", "6"))  # число порядков PPM (1..ppm_order): больше порядков — длиннее контекст и лучше сжатие, но таблиц и времени больше; по теории вес порядка строго меньше 1, поэтому смесь остаётся полной
         self.ctx: list[dict[int, dict[int, int]]] = [{} for _ in range(self.ppm_order)]  # таблицы порядков 1..ppm_order
-        self.hist: list[int] = []  # история ≤ 16 байтов
+        self.hist: list[int] = []  # история последних байтов потока (обрезка до max(16, BYPASS_L) при длине > 2× — амортизированно)
         self.long_hist: bytearray = bytearray()  # полная история (для LZP: байты и позиции совпадений)
         self.lz_anchors: dict[bytes, list[int]] = {}  # контекст 3..6 байтов -> позиции его концов (≤ 12 последних)
         self.st = StreamState(model) if model is not None else None  # побайтовое состояние модели (O(1) на байт)
@@ -2079,7 +2079,7 @@ class MirrorHedgeStreamPredictor:
             return None, 0  # эксперт молчит
         return best_byte, best_len  # что предсказано и насколько уверенно
 
-    def _ctx_probs(self) -> np.ndarray:  # PPM 0..4 с интерполяцией
+    def _ctx_probs(self) -> np.ndarray:  # PPM 0..ppm_order (по умолчанию 0..6) с интерполяцией
         p = self.uni / self.uni.sum()  # порядок 0
         n = len(self.hist)  # длина истории
         hist = self.hist; h = 0  # история и хэш: ИНКРЕМЕНТАЛЬНО по суффиксу — h_k = hist[n−k]·257^(k−1) + h_(k−1) (та же свёртка Σ hist[n−k+i]·257^(k−1−i), но 1 умножение на порядок вместо k; профиль: _ctx_probs 469 тыс. вызовов)
