@@ -1954,3 +1954,39 @@ def test_tail_mean_only_when_tail_gate_enabled():
     calls = [l for l in src.splitlines() if "self._tail_mean()" in l]  # все вызовы замера в приёме
     assert len(calls) >= 2  # замер «до» и «после» — оба в приёме (иначе проверка вырождена)
     assert sum("math.isfinite(TAIL_MEAN_SLACK)" in l for l in calls) >= 2  # оба под условием конечного допуска
+
+
+def test_bypass_fit_reads_conflict_mode_once(monkeypatch):  # профиль: env-запрос на каждый отказ
+    """Режим HAGI_BYPASS_CONFLICT читается один раз на вызов bypass_fit и передаётся в _trie_put.
+
+    Прежде _bypass_conflict() дёргал os.environ.get на каждый конфликт внутри цикла приёма
+    (5.7 % сэмплов py-spy живого цикла). dead2: 1 отказ < max(1, 2) — запись жива; off — сбойная."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    data = b"x" * OL.BYPASS_L + b"12345A12345B"  # ключ '12345': сначала 'A', затем конфликт 'B'
+    monkeypatch.setenv("HAGI_BYPASS_CONFLICT", "dead2")  # режим dead2
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # модель под dead2
+    m.bypass_boost = 1.0  # словари включены (иначе bypass_fit выходит сразу)
+    m.bypass_fit(data)  # приём потока
+    assert m.bypass_t5.get(b"12345") == [65, 1, False]  # dead2: отказ 1 не убивает запись с 1 успехом
+    monkeypatch.setenv("HAGI_BYPASS_CONFLICT", "off")  # режим off
+    m2 = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # вторая модель
+    m2.bypass_boost = 1.0  # словари включены
+    m2.bypass_fit(data)  # тот же поток
+    assert m2.bypass_t5.get(b"12345") == [65, 1, True]  # off: 1 отказ >= 1 успеха — запись сбойная
+
+
+def test_muon_step_g2_sum_reuses_gg_and_empty_vecs() -> None:  # профиль: 18.6 % и UnboundLocalError d
+    """_g2_sum переиспользует _gg шага (одно суммирование квадратов g вместо двух: 18.6 % сэмплов профиля)
+    и скорость EMA d вынесена из цикла векторов (при vecs=[] падало UnboundLocalError)."""
+    from hagi.models.optimal_lm import HybridMuonAdamW  # оптимизатор
+    g = t.Generator().manual_seed(0)  # зерно фиксировано
+    mats = [t.nn.Parameter(t.randn(4, 4, generator=g)) for _ in range(2)]  # две матрицы, векторов нет
+    opt = HybridMuonAdamW(mats, [], lr_muon=0.03, lr_adam=5e-3, momentum=0.9, wd=0.0, ns_iters=3)  # оптимизатор
+    opt.names = ["m0", "m1"]  # имена весов
+    opt.chi_window = 0  # χ-диагностика выключена
+    for p in mats:  # градиенты
+        p.grad = t.randn(p.shape, generator=g)  # случайный
+    opt._g2_sum = 0.0; opt._g2_n = 0  # обнулить накопители
+    opt.step()  # шаг при пустых vecs — прежде UnboundLocalError d
+    assert opt._g2_n == 2  # обе матрицы с градиентом учтены
+    assert opt._g2_sum == opt._gn_step  # сумма квадратов градиентов = накопленное шагом _gg

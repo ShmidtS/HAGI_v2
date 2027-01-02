@@ -500,7 +500,7 @@ class HybridMuonAdamW:
                 upd = _fo if _fo is not None else muon_orth(_v, self.ns_iters)  # ортогонализация
                 self._ns_flops = int(getattr(self, "_ns_flops", 0)) + int(10 * self.ns_iters * float(_v.shape[0]) * float(_v.shape[1]) * min(_v.shape[0], _v.shape[1]))  # FLOPs Ньютон–Шульца: ≈ 10·m·n·r на итерацию (5 matmul, ×2) — ось вычислений IdealModel4
                 if CAUTIOUS: upd = t.where(upd * g <= 0.0, t.zeros_like(upd), upd)  # осторожный шаг для матриц (A/B): зануление при u·g <= 0 по теореме (CautiousOptimizer.cautiousMask); прежде < 0 — при нулевом градиенте на координате (таблицы, ~70 % при разреженности 70 %) код делал шаг по моменту, теория — нет (cautiousMaskCode_dead)
-                self._g2_sum = getattr(self, "_g2_sum", 0.0) + float(g.pow(2).sum()); self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
+                self._g2_sum = getattr(self, "_g2_sum", 0.0) + _gg; self._g2_n = getattr(self, "_g2_n", 0) + 1  # энергия градиента (диагноз B_crit = σ̂²B/‖g‖², TO-CODE 18h)
                 r, c = p.shape  # размеры
                 upd = upd * math.sqrt(max(1.0, r / max(1, c)))  # масштаб по форме
                 _gu = float((upd * g).sum())  # ⟨g, upd⟩: посылка hd (⟨g, d⟩ ≥ 0) теоремы storm_step_dir
@@ -569,6 +569,7 @@ class HybridMuonAdamW:
                     _jf[idx] = [float(_lr * _dn2 * (_c_eff - 0.5 * _lr * _lh)), delta.detach(), float((delta * g).sum()), _lr, float(_c_eff)]  # pred = lr‖delta‖²·(c_eff − lr·κL̂/2) — нижняя граница убывания по сертификату; 5-е поле — c_eff на своём батче (сравнение с независимым, TO-CODE 21zk)
                     self._muon_fact = _jf  # журнал шагов по матрицам — для fact на следующем шаге
             b1, b2, eps = ADAM_B1, self.beta2, 1e-8  # коэффициенты AdamW (второй момент — задаваемый; первый — константа инварианта O92)
+            d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость EMA: растёт от ~0.09 к 0.99 (зависит только от шага — вынесено из цикла векторов: при пустых vecs падало UnboundLocalError)
             ts = self.step_count  # номер шага
             for idx, p in enumerate(self.vecs):  # векторы и таблицы
                 if p.grad is None:  # нет градиента
@@ -599,7 +600,6 @@ class HybridMuonAdamW:
                     _C_t = (1.0 - b1) ** 2 * (1.0 - _r_b ** ts) / ((1.0 - b2) * (1.0 - _r_b)) if _r_b < 1.0 else float("inf")  # константа Коша–Буняковского для моментов Adam
                     _bnd = lr_a * (_C_t * (1.0 - b2 ** ts)) ** 0.5 / (1.0 - b1 ** ts)  # граница: lr·√(C_t·(1−β₂ᵗ))/(1−β₁ᵗ)
                     cert_check(float(upd_v.abs().max()) <= _bnd * (1.0 + 1e-6), "adam.step_bound", f"t={ts} max|upd|={float(upd_v.abs().max()):.3g} bound={_bnd:.3g}")  # шаг внутри границы?
-                d = min(0.99, (1.0 + self.step_count) / (10.0 + self.step_count))  # скорость среднего: растёт от ~0.09 к 0.99
             if DUAL_TRUST:  # DualTrust: полная цель Φ = E + λ·‖m‖₁ убывает минимум на ΔE/2 без зажима шага (dual_trust_damp_l1): m' = β·m_raw, β = min(1, (‖m‖₁ + ΔE/(2λ))/‖m_raw‖₁)
                 _Sraw = sum(float(b.abs().sum()) for b in self.m_buf) + sum(float(v.abs().sum()) for v in self.v_m)  # ‖m_raw‖₁ после обновления моментов
                 _beta = (min(1.0, (_Sm_prev + _dE_cert / (2.0 * DUAL_TRUST_LAM)) / _Sraw) if _Sraw > 0.0 else 1.0)  # доля сохранения момента (β ≥ 0: ΔE ≥ 0, нормы ≥ 0)
@@ -972,25 +972,25 @@ class HagiOptimalLM:
             return BYPASS_DELTA ** (1.0 / _nf)  # надёжность
         return _cp_lower_success(int(e[1]), int(_nf), BYPASS_DELTA)  # отказы есть: точная нижняя Clopper–Pearson граница успеха (BetaInv); прежде — эвристика n/(n+f)·δ^(1/(n+f))
 
-    def _trie_put(self, d: dict, key: bytes, nxt: int, e=_TRIE_PRE) -> None:  # метод: отказы учитываются отдельно (e — запись, прочитанная вызывающим)
+    def _trie_put(self, d: dict, key: bytes, nxt: int, e=_TRIE_PRE, dead2=None) -> None:  # метод: отказы учитываются отдельно (e — запись, прочитанная вызывающим)
         """Записать в словарь наблюдение «за key идёт nxt»: первый раз — новая запись,
         повтор того же — счёт успехов +1, отказ — счёт отказов +1 (отдельно); запись сбойная, когда отказов не меньше успехов
         (мнение книги сильнее одного противоречия; доказательность n не обнуляется)."""
         self._bypass_ver = getattr(self, "_bypass_ver", 0) + 1  # версия словарей (кэш bypass_apply недействителен после любого наблюдения)
+        if dead2 is None: dead2 = _bypass_conflict() == "dead2"  # режим не передан (внешний вызов) — спросить окружение
         if e is _TRIE_PRE: e = d.get(key)  # запись контекста (если вызывающий её не прочитал)
         if e is None:  # контекст новый
             # ОТКАЗЫ КЛЮЧА УЧИТЫВАЮТСЯ ПРИ РОЖДЕНИИ ЗАПИСИ: запись могла быть выгружена (n = 0, bypass_save _drop0) или умереть и удалиться, а bypass_fail[key] остался;
             # прежде запись рождалась «чистой» (1 успех, без сбоя) и сертификат few_failures_cert нарушался для повторно рождённых: 1 успех против 2 отказов был живым
             _f0 = self.bypass_fail.get(key, 0)  # накопленные отказы ключа
             if _f0 and getattr(self, "_bj_on", False) and key not in self._bj_fail: self._bj_fail[key] = _f0  # журнал: прежнее число отказов (для отката)
-            d[key] = [nxt, 1, _f0 >= (2 if _bypass_conflict() == "dead2" else 1)]  # предсказание, один успех; сбойная, если отказов уже не меньше порога
+            d[key] = [nxt, 1, _f0 >= (2 if dead2 else 1)]  # предсказание, один успех; сбойная, если отказов уже не меньше порога
         elif not e[2]:  # запись живая
             if e[0] == nxt:  # тот же следующий байт
                 if not (getattr(self, '_bypass_replay_mode', False) or getattr(self, '_bypass_no_fail', False)): e[1] = min(e[1] + 1, 60000)  # успех +1 только на СВЕЖИХ данных: независимое подтверждение записи (ZeroFailureCert.zero_failure_count). Реплей и явный no_fail счёт не растят (повторы — не независимые наблюдения). Прежде успех блокировался ещё и ЖУРНАЛОМ приёма, который включён на весь приём ⇒ счёт никогда не рос: все записи живой книги остались с n = 1, coverage 0.0000. Журнал корректно откатывает и счётчик: _bj_put хранит прежнее значение записи
             elif not (getattr(self, "_bypass_no_fail", False) or getattr(self, "_bypass_replay_mode", False)):  # другой следующий байт — отказ только на СВЕЖИХ данных; реплей (те же байты) и явный no_fail — не отказ: иначе повтор старого домена убивал его же записи
-                _cm = _bypass_conflict()  # режим конфликта
                 if getattr(self, "_bj_on", False) and key not in self._bj_fail: self._bj_fail[key] = self.bypass_fail.get(key, 0)  # журнал: прежнее число отказов
-                self.bypass_fail[key] = self.bypass_fail.get(key, 0) + 1; e[2] = self.bypass_fail[key] >= (max(e[1], 2) if _cm == "dead2" else e[1])  # отказ +1; dead, когда отказов не меньше успехов (dead2: не меньше max(n, 2))
+                self.bypass_fail[key] = self.bypass_fail.get(key, 0) + 1; e[2] = self.bypass_fail[key] >= (max(e[1], 2) if dead2 else e[1])  # отказ +1; dead, когда отказов не меньше успехов (dead2: не меньше max(n, 2))
 
     def bypass_fit(self, data: bytes, no_fail: bool = False) -> None:
         """Обучить точные словари причинно по потоку: за 5 и 3 предыдущими байтами — следующий.
@@ -1000,6 +1000,7 @@ class HagiOptimalLM:
             return  # ничего не делать
         self._bypass_no_fail = no_fail  # режим без отказов (на этот вызов)
         t5, put, tl, L = self.bypass_t5, self._trie_put, self.bypass_l, BYPASS_L  # словари, запись и длина дальнего ключа (3-байтовый не голосует)
+        _cm_dead2 = _bypass_conflict() == "dead2"  # режим конфликта — один раз на вызов (прежде env на каждый отказ: 5.7 % сэмплов профиля)
         _bj = getattr(self, "_bj_on", False)  # журнал включён — записывать прежние значения
         _j5 = _jl = None  # словари журнала (id и setdefault не на каждом байте)
         if _bj:  # журнал включён: словари журнала взять один раз
@@ -1009,12 +1010,12 @@ class HagiOptimalLM:
             k5 = data[i - 5:i]  # ключ 5-байтового контекста
             e5 = t5.get(k5)  # запись до изменения: её берут и журнал, и обновление
             if _bj and k5 not in _j5: _j5[k5] = None if e5 is None else list(e5)  # журнал: прежнее значение ключа
-            put(t5, k5, data[i], e5)  # голос 5-байтового контекста
+            put(t5, k5, data[i], e5, _cm_dead2)  # голос 5-байтового контекста
             # голос 3-байтового контекста не пишется: 3-байтовый словарь удалён по A/B (вред 40/40)
             key = data[i - L:i]; e = tl.get(key)  # дальний ключ: одиночный контекст не хранится (память), только повторённый
             if e is not None:  # повтор — голос
                 if _bj and key not in _jl: _jl[key] = list(e)  # журнал: прежняя запись — ДО изменения
-                put(tl, key, data[i], e)  # голос дальнего контекста (запись уже прочитана)
+                put(tl, key, data[i], e, _cm_dead2)  # голос дальнего контекста (запись уже прочитана)
             else:  # первый голос — счётчик 0 (порог не пройдёт, но второй голос уже заметим)
                 tl[key] = [data[i], 0, False]  # новая запись дальнего ключа
                 if _bj and key not in _jl: _jl[key] = None  # журнал: ключа не было
