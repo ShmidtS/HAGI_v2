@@ -615,6 +615,17 @@ class HybridMuonAdamW:
 
 from hagi.base.compact_dict import CompactDict  # компактные словари точного обхода (память: L+4 Б на запись вместо ~250)
 
+def _rec_getter(d):  # геттер полей записи (pred, cnt, dead) или None: CompactDict.get3, для обычного dict — через список
+    """Словари обхода бывают CompactDict (живой путь) и обычным dict (клон evolve, загрузка состояния из pt)."""
+    g3 = getattr(d, "get3", None)  # быстрый путь: компактный словарь
+    if g3 is not None: return g3  # готовый метод — без обёртки
+    if d is None: return lambda k: None  # словаря нет — молчит
+    def _g(k, _d=d):  # обычный dict: запись — список [pred, cnt, dead]
+        e = _d.get(k)  # запись или None
+        return None if e is None else (e[0], e[1], e[2])  # поля кортежем
+    return _g  # обёртка
+
+
 def _ce_by_window(lg: t.Tensor, vyf: t.Tensor, n_win: int) -> "np.ndarray":  # CE по окнам на верном байте (log_softmax→exp, не exp(softmax))
     """Потери по окнам контроля: среднее по позициям окна CE верного байта.
     Прежнее t.softmax(...).exp() в ветке без смеси давало −log(exp(p)) = −p — не CE."""
@@ -1143,6 +1154,7 @@ class HagiOptimalLM:
 
         rows, cols, preds, w_, epses = [], [], [], [], []  # индексы, веса словаря и цель уверенности по позиции
         t3l = self.bypass_l  # дальний словарь
+        _g3l = _rec_getter(t3l); _g35 = _rec_getter(t5)  # геттеры полей записей: CompactDict — get3, обычный dict — через список
         _pos = (((xs.shape[1] - 1,) if xs.shape[1] >= 5 else ()) if only_last else range(4, xs.shape[1]))  # позиции: все от 4 либо только последняя (logits и logits_pair берут срез [:, -1] — 20 позиций впустую)
         for b in range(xs.shape[0]):  # по строкам пакета
             row = xs[b].tobytes()  # байты строки подряд
@@ -1158,10 +1170,10 @@ class HagiOptimalLM:
             for i in _pos:  # по позициям, где есть 5-байтовый контекст
                 k5_ = row[i - 4:i + 1]  # ключ 5-байтового словаря
                 if i >= BYPASS_L - 1:  # есть 24-байтовый контекст — ДАЛЬНИЙ СПРАШИВАЕТСЯ ПЕРВЫМ: A/B на живом словаре (8 доменов обучения / 4 held-out хвоста): L only −0.614 nat, t5 only −0.359, порядок t5→L −0.570
-                    kl_ = row[i - BYPASS_L + 1:i + 1]; e = t3l.get3(kl_)  # дальний словарь (поля записи кортежем: без обёртки _Rec)
+                    kl_ = row[i - BYPASS_L + 1:i + 1]; e = _g3l(kl_)  # дальний словарь (поля записи кортежем: без обёртки _Rec)
                     if e is not None and not e[2] and e[1] >= BYPASS_L_MIN:  # повторённый и не опровергнутый (слабые записи n < MIN не участвуют: A/B — калибровка вниз по одному голосу ВРЕДИТ: old CE 2.00 -> 2.08, worst 0.05 -> 0.35; CE inf на расходящихся прогнозах)
                         rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_L_W); epses.append(1.0 - BYPASS_L_W * self.bypass_rel(e, kl_)); continue  # цель = 1 − c(n), как для 5-байтового  # 3-байтовый не спрашивается
-                e = t5.get3(k5_)  # запись 5-байтового словаря (поля записи кортежем)
+                e = _g35(k5_)  # запись 5-байтового словаря (поля записи кортежем)
                 if e is not None and not e[2] and e[1] >= BYPASS_T5_MIN:  # словарь уверен
                     rows.append(b); cols.append(i); preds.append(e[0]); w_.append(BYPASS_T5_W); epses.append(1.0 - BYPASS_T5_W * self.bypass_rel(e, k5_))  # цель = 1 − w·c(n): надёжность c(n) = δ^(1/n) — Clopper–Pearson при нуле отказов (n успехов исключают отказ ≥ ε лишь с уверенностью 1 − δ^n)  # вес 5-байтового (прибавка — ниже)
                 # 3-байтовый словарь УДАЛЁН: A/B на живой книге (40 доменов, paired): t5+t3 против t5 — +0.264 nat, лучше на 0 из 40; 3-байтовый контекст неоднозначен, с бустом W = 0.65 уверенно ошибается

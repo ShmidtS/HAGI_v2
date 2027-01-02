@@ -1841,6 +1841,33 @@ def test_val_mix_off_window_ce_is_cross_entropy():
     assert not np.allclose(v, -p, atol=1e-3), "не прежняя формула −p"  # старая формула давала −p (≤ 0)
 
 
+def test_bypass_apply_tolerates_plain_dict():
+    """bypass_apply работает и с обычным dict (клон evolve, загрузка из pt): get3 есть только у CompactDict.
+
+    Клон модели в evolve заполнял bypass_t5/l пустыми dict, bypass_fit их наполнял, а get3 в
+    bypass_apply падал: AttributeError 'dict' object has no attribute 'get3' — эволюция молча пропускалась."""
+    import hagi.models.optimal_lm as OL  # модуль модели
+    import torch as _t  # тензоры
+    m = OL.HagiOptimalLM(dim=16, hidden=32, seed=1)  # крошечная модель на доступном устройстве
+    m.bypass_t5.clear(); m.bypass_l.clear()  # пустые словари обхода
+    data = bytes(range(65, 91)) * 8  # периодическая строка: словарь отвечает на многих позициях
+    m.bypass_fit(data)  # обучить словари обхода
+    X = _t.tensor([[data[i + j] for j in range(24)] for i in range(0, 40)])  # 40 окон по 24 байта
+    lg = _t.zeros((40, 256))  # нулевые логиты
+    with _t.no_grad(): ref = m.bypass_apply(X, lg, only_last=True)  # путь со словарями CompactDict
+    m.__dict__.pop("_bypass_cache_last", None)  # сбросить кэш строк
+    m.bypass_l = {k: list(v) for k, v in m.bypass_l.items()}  # переложить записи в обычные dict
+    m.bypass_t5 = {k: list(v) for k, v in m.bypass_t5.items()}  # то же для 5-байтового словаря
+    with _t.no_grad(): got = m.bypass_apply(X, lg, only_last=True)  # путь с plain dict — не должно падать
+    assert float(ref.abs().max()) > 0.0  # словарь ответил (иначе сравнение пусто)
+    assert _t.equal(ref, got)  # побитно тот же результат
+    from hagi.selfdev.evolve import _clone  # клон из эволюции
+    c = _clone(m)  # копия модели (словари обхода — пустые, того же типа)
+    assert isinstance(c.bypass_t5, type(m.bypass_t5)) or hasattr(c.bypass_t5, "get3")  # тип словарей сохранён
+    c.bypass_fit(data)  # обучение словарей на клоне
+    assert _t.isfinite(c.logits(_t.tensor([[65, 66, 67, 68, 69]]))).all()  # logits клона не падает с get3
+
+
 def test_tail_mean_only_when_tail_gate_enabled():
     """Замер _tail_mean в приёме — только при включённом гейте средней CE хвостов.
 

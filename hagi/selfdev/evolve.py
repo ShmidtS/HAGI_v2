@@ -102,6 +102,10 @@ def _clone(model):  # копия модели с теми же весами
     # а передаются пустыми.
     _skip = ("bypass_t5", "bypass_t3", "bypass_l", "bypass_fail", "gpm_left", "gpm_right")  # не копировать
     m.__dict__.update({k: ({} if (k in _skip and isinstance(v, __import__('collections').abc.Mapping)) else (v if isinstance(v, types.ModuleType) else copy.deepcopy(v))) for k, v in model.__dict__.items()})  # модули — по ссылке, словари обхода — пустые, остальное — глубоко
+    from hagi.base.compact_dict import CompactDict  # компактные словари: тип обязан совпадать с моделью (get3 в bypass_apply)
+    from hagi.models.optimal_lm import BYPASS_L  # длина ключа дальнего словаря
+    for _k, _L in (("bypass_t5", 5), ("bypass_t3", 3), ("bypass_l", BYPASS_L)):  # пустые словари того же типа, что у модели
+        if _k in model.__dict__: setattr(m, _k, CompactDict(_L))  # заменить {} на пустой CompactDict
     return m  # копия
 
 
