@@ -122,6 +122,9 @@ class CompactDict(collections.abc.MutableMapping):  # контракт слов�
     def get(self, k: bytes, default=None):  # значение или default
         i = self._find(k)  # индекс записи
         return default if i < 0 else _Rec(self, i)  # живое представление записи (как list): мутация e[1] += 1 пишется в таблицу (как у dict)
+    def get3(self, k: bytes):  # (pred, cnt, dead) или None: поля записи без обёртки _Rec (быстрое чтение без трёх вызовов __getitem__)
+        i = self._find(k)  # индекс записи
+        return None if i < 0 else (int(self._pred[i]), int(self._cnt[i]), bool(self._dead[i]))  # кортеж полей записи
     def __getitem__(self, k: bytes) -> "_Rec":  # значение
         i = self._find(k)  # индекс записи
         if i < 0: raise KeyError(k)  # нет ключа

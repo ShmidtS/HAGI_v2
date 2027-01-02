@@ -1812,6 +1812,17 @@ def test_predictor_hist_amortized_trim():
     assert P.hist == data[-len(P.hist):]  # история — ровно суффикс потока (не мусор)
 
 
+def test_compact_dict_get3_matches_get():
+    """get3 отдаёт кортеж (pred, cnt, dead) без обёртки _Rec — то же, что get + поля, и None при промахе."""
+    from hagi.base.compact_dict import CompactDict  # словарь обхода
+    d = CompactDict(5)  # ключи длиной 5
+    d[b"abcde"] = [65, 7, False]  # запись
+    e = d.get(b"abcde"); g = d.get3(b"abcde")  # оба пути чтения
+    assert g == (65, 7, False) and (e[0], e[1], e[2]) == g  # поля совпадают
+    assert d.get3(b"zzzzz") is None  # промах
+    assert d.get3(b"short") is None  # чужая длина ключа
+
+
 def test_tail_mean_only_when_tail_gate_enabled():
     """Замер _tail_mean в приёме — только при включённом гейте средней CE хвостов.
 
