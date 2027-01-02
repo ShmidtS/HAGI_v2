@@ -2110,9 +2110,8 @@ class MirrorHedgeStreamPredictor:
             tbl = self.ctx[order - 1].get(h)  # таблица продолжений
             if tbl:  # есть
                 tot = sum(tbl.values()); alpha = tot / (tot + len(tbl) + self.ppm_alpha_k)  # вес порядка (Witten–Bell)
-                p_ord = p * (1.0 - alpha); inv = alpha / tot  # сглаживание
-                for s_, c in tbl.items(): p_ord[s_] += c * inv  # добавить счётчики
-                p = p_ord  # следующий порядок опирается на этот
+                p *= (1.0 - alpha); inv = alpha / tot  # сглаживание in-place: p — свежий массив (uni / sum), делить его больше не с кем
+                for s_, c in tbl.items(): p[s_] += c * inv  # добавить счётчики
         return p  # распределение
 
     def _sem_probs(self) -> np.ndarray | None:  # распределение голоса соседей

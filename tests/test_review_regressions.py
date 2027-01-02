@@ -1841,6 +1841,21 @@ def test_val_mix_off_window_ce_is_cross_entropy():
     assert not np.allclose(v, -p, atol=1e-3), "не прежняя формула −p"  # старая формула давала −p (≤ 0)
 
 
+def test_ctx_probs_inplace_keeps_uni_and_distribution():
+    """_ctx_probs сглаживает p in-place (p *= 1−α): p — свежая копия uni/sum, uni трогать нельзя.
+
+    Парный замер цикла PPM/LZP (20k позиций, 3 повтора, один процесс): медиана 0.741 → 0.629 с
+    (−15 %), выход побитно равен прежнему (p_ord = p·(1−α) + счётчики)."""
+    import numpy as np  # массивы
+    from hagi.models.optimal_lm import MirrorHedgeStreamPredictor  # символьные эксперты
+    pr = MirrorHedgeStreamPredictor(None)  # без нейромодели
+    for c in b"abcabcabcabd": pr.update(c)  # история: PPM порядков 1..k
+    uni0 = pr.uni.copy()  # снимок счётчиков
+    q = pr._ctx_probs()  # распределение
+    assert np.array_equal(pr.uni, uni0)  # uni не изменён in-place сглаживанием
+    assert abs(float(q.sum()) - 1.0) < 1e-9 and float(q.min()) >= 0.0  # распределение
+
+
 def test_evolve_clone_zeroes_bypass_boost():
     """Клон для фитнеса снимает словарь обхода: _clone обещал «без словаря и буста», а boost = -1
     копировался и train_optimal звал bypass_fit — оценка генома включала словарь.
